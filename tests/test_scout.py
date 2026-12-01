@@ -405,3 +405,25 @@ class TestGoogleBackendFlow(unittest.TestCase):
         first = next(p["sheetId"] for p in order if p["index"] == 0)
         self.assertEqual(first, client.ss.ws[TAB_PRODUCTS].id)
         self.assertEqual(len(client.ss.ws[TAB_VIDEOS].values), 12)
+
+
+class TestGoogleFallback(unittest.TestCase):
+    def test_missing_google_credentials_falls_back_to_excel(self):
+        import os as _os
+        tmp = Path(tempfile.mkdtemp())
+        old = {k: _os.environ.pop(k, None) for k in ("GOOGLE_SERVICE_ACCOUNT_FILE", "PRODUCT_SCOUT_DATA")}
+        _os.environ["PRODUCT_SCOUT_DATA"] = str(tmp)
+        try:
+            cfg = load_config(ROOT / "config.example.toml")
+            cfg["run"]["mode"] = "sample"
+            cfg["sink"]["type"] = "google"
+            s = run_pipeline(cfg)
+            self.assertTrue(s["sink_ok"])
+            self.assertTrue(s["location"].endswith("ket_qua.xlsx"))
+            self.assertTrue(any("Google Sheets" in e["source"] for e in s["skipped"]))
+        finally:
+            _os.environ.pop("PRODUCT_SCOUT_DATA", None)
+            for k, v in old.items():
+                if v is not None:
+                    _os.environ[k] = v
+            shutil.rmtree(tmp)

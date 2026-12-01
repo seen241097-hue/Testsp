@@ -152,10 +152,12 @@ class GoogleSheetsBackend:
                 from ..paths import data_dir
                 creds_file = str(data_dir() / creds_file)
             if not creds_file or not Path(creds_file).exists():
-                raise RuntimeError("Không tìm thấy file service account (GOOGLE_SERVICE_ACCOUNT_FILE)")
+                raise RuntimeError("Chưa có file service account Google")
             client = gspread.service_account(filename=creds_file)
         self.client = client
         sheet_id = sheet_id or os.environ.get("GOOGLE_SHEET_ID")
+        if not sheet_id and not os.environ.get("GOOGLE_SHEET_TITLE"):
+            raise RuntimeError("Chưa có link Google Sheets")
         if sheet_id:
             self.ss = client.open_by_key(sheet_id)
         else:

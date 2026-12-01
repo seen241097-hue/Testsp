@@ -230,8 +230,14 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
     try:
         backend = backend or make_backend(cfg)
     except Exception as e:  # noqa: BLE001
-        log.add("Kết nối bảng tính", "LỖI", detail=f"{type(e).__name__}: {e}")
-        backend, sink_ok = None, False
+        # Chưa cấu hình xong Google Sheets → vẫn lưu kết quả ra file Excel để không mất lần chạy
+        try:
+            backend = make_backend(cfg, override="xlsx")
+            log.add("Kết nối Google Sheets", "BỎ QUA",
+                    detail=f"{e} → đã lưu tạm ra file Excel. Vào Cài đặt để chọn file service account và dán link Google Sheets.")
+        except Exception as e2:  # noqa: BLE001
+            log.add("Kết nối bảng tính", "LỖI", detail=f"{type(e).__name__}: {e}; Excel: {e2}")
+            backend, sink_ok = None, False
 
     failed_upstream = sorted(failed & {"1688", "thi_truong"})
     if failed_upstream:
