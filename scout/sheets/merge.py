@@ -53,6 +53,7 @@ def merge_table(tab: Tab, old_headers: list[str], old_rows: list[list], records:
     """Trả về (headers, rows, stats)."""
     schema = tab.names
     manual = {c.name for c in tab.cols if c.manual}
+    first_only = {c.name for c in tab.cols if c.first}
     extra = [h for h in old_headers if h and h not in schema]          # cột người dùng tự thêm
     headers = schema + extra
     keep_cols = manual | set(extra)
@@ -97,6 +98,8 @@ def merge_table(tab: Tab, old_headers: list[str], old_rows: list[list], records:
                 continue
             nv = rec.get(h)
             if is_blank(nv):
+                continue
+            if h in first_only and not is_blank(prev.get(h)):
                 continue
             if not _same(prev.get(h), nv):
                 if h != "Cập nhật lúc":

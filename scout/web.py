@@ -64,7 +64,7 @@ def _settings_status():
         "ai_provider": os.environ.get("SCOUT_AI_PROVIDER", "auto"), "ai_active": ai.provider(load_config(CFG_PATH)) or "",
         "sheet_id": os.environ.get("GOOGLE_SHEET_ID", ""), "sa_email": email,
         "sink": os.environ.get("SCOUT_SINK", ""), "data_dir": str(data_dir()), "history_count": n_hist,
-        "version": __version__,
+        "version": __version__, "user": os.environ.get("SCOUT_USER", ""),
     }
 
 
@@ -152,6 +152,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(202, {"ok": True})
         if self.path == "/api/settings":
             return self._save_settings(body)
+        if self.path == "/api/user":
+            name = " ".join(str(body.get("name", "")).split())[:40]
+            if not name:
+                return self._send(400, {"error": "Nhập tên của bạn"})
+            save_env({"SCOUT_USER": name})
+            return self._send(200, {"ok": True, "settings": _settings_status()})
+        if self.path == "/api/export-config":
+            return self._send(200, export_config())
+        if self.path == "/api/import-config":
+            try:
+                import_config(body.get("content", ""))
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(200, {"ok": True, "settings": _settings_status()})
         if self.path == "/api/open-folder":
             _open_path(data_dir())
             return self._send(200, {"ok": True})
@@ -181,6 +195,35 @@ class Handler(BaseHTTPRequestHandler):
             values["GOOGLE_SERVICE_ACCOUNT_FILE"] = "secrets/service_account.json"
         save_env(values)
         return self._send(200, {"ok": True, "settings": _settings_status()})
+
+
+SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
+
+
+def export_config() -> dict:
+    """Gói cấu hình chung (không gồm tên người dùng) để gửi cho nhân viên."""
+    sa = _sa_file()
+    return {
+        "format": "productscout-config", "version": 1, "created_by": os.environ.get("SCOUT_USER", ""),
+        "values": {k: os.environ.get(k, "") for k in SHARED_KEYS if os.environ.get(k)},
+        "service_account_json": sa.read_text(encoding="utf-8") if sa and sa.exists() else "",
+    }
+
+
+def import_config(content: str) -> None:
+    try:
+        data = json.loads(content)
+        assert data.get("format") == "productscout-config"
+    except (json.JSONDecodeError, AssertionError, AttributeError):
+        raise ValueError("File không phải cấu hình ProductScout (cau_hinh_ProductScout.json)")
+    values = {k: v for k, v in (data.get("values") or {}).items() if k in SHARED_KEYS}
+    sa = data.get("service_account_json") or ""
+    if sa:
+        d = data_dir() / "secrets"
+        d.mkdir(exist_ok=True)
+        (d / "service_account.json").write_text(sa, encoding="utf-8")
+        values["GOOGLE_SERVICE_ACCOUNT_FILE"] = "secrets/service_account.json"
+    save_env(values)
 
 
 def _sheet_id(v: str | None) -> str | None:
@@ -241,10 +284,13 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .s-uu{background:#d1fadf}.s-nho{background:#d6e4ff}.s-xm{background:#fef0c7}.s-bo{background:#fee4e2}
 .log{font-size:13px;max-height:300px;overflow:auto}.log div{padding:4px 0;border-bottom:1px dashed var(--line)}.LỖI{color:var(--bad)}.BỎ{color:var(--warn)}
 .muted{color:var(--mute);font-size:13px}a{color:var(--acc)}h2{font-size:15px;margin:0 0 8px}.note{background:var(--acc2);border-radius:8px;padding:10px 12px;font-size:13px;margin-top:10px}
-.hide{display:none}.steps{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
+.hide{display:none!important}.steps{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
 </style></head><body>
 <header><div><h1>Product Scout</h1><p>TikTok VN / Douyin → 1688 → Shopee → Google Sheets</p></div>
-<div class="tabs"><button id="t_run" class="on">Tìm sản phẩm</button><button id="t_set">Cài đặt</button></div></header>
+<div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_run" class="on">Tìm sản phẩm</button><button id="t_set">Cài đặt</button></div></header>
+<div id="namebox" class="hide" style="position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;z-index:9">
+ <div class="card" style="width:380px"><h2>Bạn là ai?</h2><p class="muted">Tên này được ghi vào Google Sheets để phân biệt ai đã tìm sản phẩm nào.</p>
+ <input id="uname" placeholder="Ví dụ: Lan" maxlength="40"><button id="usave">Lưu tên</button></div></div>
 <main>
 <div id="v_run" class="grid">
 <section class="card">
@@ -289,6 +335,13 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
     <li><b>Google Sheets</b>: Google Cloud → bật Google Sheets API → tạo Service account → Keys → JSON. Chọn file JSON ở đây, rồi chia sẻ file Sheets cho email service account (quyền Người chỉnh sửa).</li>
   </ol>
   <div class="note">Khóa được lưu trên máy này tại <span id="ddir"></span> (file .env), không gửi đi đâu ngoài nhà cung cấp tương ứng.</div>
+  <h2 style="margin-top:18px">Dùng chung cho nhân viên</h2>
+  <p class="muted">Người quản lý bấm <b>Xuất cấu hình</b> → gửi file cho nhân viên qua kênh riêng tư. Nhân viên mở ProductScout → Cài đặt → <b>Nhập cấu hình</b> → nhập tên của mình là dùng được, kết quả đổ chung về một Google Sheets.</p>
+  <div class="note" style="background:#fef0c7">File cấu hình chứa toàn bộ khóa (Apify, AI, Google). Chỉ gửi cho người tin cậy, không đăng lên nhóm chat công khai.</div>
+  <div class="row"><button class="ghost" id="expc" style="width:auto;padding:8px 14px">Xuất cấu hình</button>
+  <label class="ghost" style="margin:16px 0 0;padding:8px 14px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-weight:500">Nhập cấu hình<input type="file" id="impc" accept=".json" style="display:none"></label>
+  <button class="ghost" id="chname" style="width:auto;padding:8px 14px">Đổi tên người dùng</button></div>
+  <div class="muted" id="impmsg"></div>
   <h2 style="margin-top:18px">Lịch sử sản phẩm đã tìm</h2>
   <div class="muted" id="hist"></div>
   <div class="row"><button class="ghost" id="openf" style="width:auto;padding:8px 14px">Mở thư mục dữ liệu</button>
@@ -309,7 +362,8 @@ function showSettings(s){S=s;
   $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("aiprov").value=s.ai_provider||"auto";
   $("sheet").value=s.sheet_id||"";$("s_sa").innerHTML=s.sa_email?`Đã lưu. Chia sẻ Google Sheets cho: <b>${esc(s.sa_email)}</b>`:"Chưa có file service account.";
   if(s.sink)$("s_sink").value=s.sink;$("ddir").textContent=s.data_dir;
-  $("hist").textContent=`Đang nhớ ${s.history_count} sản phẩm đã tìm. Các sản phẩm này sẽ bị loại khi bật "Loại bỏ sản phẩm đã tìm thấy ở lần trước".`;
+  $("who").innerHTML=s.user?`Người dùng: <b>${esc(s.user)}</b>`:"";if(!s.user)$("namebox").classList.remove("hide");else $("namebox").classList.add("hide");
+  $("hist").textContent=`Máy này đang nhớ ${s.history_count} sản phẩm đã tìm (khi dùng Google Sheets chung, lịch sử của cả nhóm được đọc thêm từ Sheets mỗi lần chạy). Các sản phẩm này sẽ bị loại khi bật "Loại bỏ sản phẩm đã tìm thấy ở lần trước".`;
   const pill=(ok,t)=>`<span class="pill ${ok?'y':'n'}">${t}</span>`;
   $("ready").innerHTML='<div style="margin-top:10px">'+pill(!!s.apify,"Apify "+(s.apify?"✓":"chưa có"))+pill(!!s.ai_active,"AI nhận diện "+(s.ai_active?`✓ (${s.ai_active==="gemini"?"Gemini miễn phí":"Claude"})`:"chưa có"))+
     pill(!!(s.sa_email&&s.sheet_id),"Google Sheets "+(s.sa_email&&s.sheet_id?"✓":"chưa đủ"))+'</div>';
@@ -328,11 +382,20 @@ $("save").onclick=async()=>{
   if(j.settings.apify)$("mode").value="auto";$("saved").textContent="Đã lưu.";
 };
 $("openf").onclick=()=>post("/api/open-folder");
+$("usave").onclick=async()=>{const r=await post("/api/user",{name:$("uname").value});const j=await r.json();if(!r.ok){alert(j.error);return}showSettings(j.settings)};
+$("chname").onclick=()=>{$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
+$("expc").onclick=async()=>{const j=await (await post("/api/export-config")).json();
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:"application/json"}));
+  a.download="cau_hinh_ProductScout.json";a.click();$("impmsg").textContent="Đã xuất file cau_hinh_ProductScout.json (trong thư mục Tải về).";};
+$("impc").onchange=async()=>{const f=$("impc").files[0];if(!f)return;const r=await post("/api/import-config",{content:await f.text()});const j=await r.json();
+  $("impc").value="";if(!r.ok){$("impmsg").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
+  showSettings(j.settings);$("mode").value="auto";$("impmsg").textContent="Đã nhập cấu hình. Kiểm tra tên người dùng của bạn ở góc trên.";};
 $("clearh").onclick=async()=>{if(!confirm("Xóa lịch sử? Lần chạy sau sẽ coi mọi sản phẩm là mới (file cũ được giữ lại dạng backup)."))return;
   const j=await (await post("/api/history/clear")).json();showSettings(j.settings)};
 $("go").onclick=async()=>{
   const lines=id=>$(id).value.split("\n").map(s=>s.trim()).filter(Boolean);
   const plats=[];if($("p_tt").checked)plats.push("tiktok_vn");if($("p_dy").checked)plats.push("douyin");
+  if(!S.user){$("namebox").classList.remove("hide");return}
   const kws=lines("kw");if(!kws.length&&$("mode").value==="auto"){alert("Nhập ít nhất một từ khóa");return}
   if($("mode").value==="auto"&&!S.apify){alert("Chưa có Apify token – vào Cài đặt để nhập, hoặc chọn 'Dữ liệu minh họa' trong Tùy chọn khác.");return}
   const body={keywords:kws,categories:[],days_back:+$("days").value||30,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked};
@@ -351,7 +414,7 @@ async function poll(){
   const loc=m.location||"";
   $("loc").innerHTML=(loc.startsWith("http")?`Đã ghi vào <a href="${esc(loc)}" target="_blank" rel="noopener">Google Sheets</a>`:`Đã ghi vào ${esc(loc)}`)+
     ` · ${m.videos} video · ${m.products} sản phẩm mới/cập nhật · ${m.offers} nguồn 1688 · ${m.listings} listing`+(m.errors.length?` · <span class="LỖI">${m.errors.length} nguồn lỗi</span>`:"");
-  $("seen").innerHTML=m.seen_skipped&&m.seen_skipped.length?`<div class="note">Đã loại ${m.seen_skipped.length} sản phẩm trùng với lần trước: ${m.seen_skipped.map(esc).join(", ")}</div>`:"";
+  $("seen").innerHTML=m.seen_detail&&m.seen_detail.length?`<div class="note">Đã loại ${m.seen_detail.length} sản phẩm đã được tìm trước đó: ${m.seen_detail.map(x=>`${esc(x.name)} <span class="muted">(${esc(x.finder||"?")} tìm ${esc((x.first_seen||"").slice(0,10))})</span>`).join(", ")}</div>`:"";
   $("res").innerHTML=m.top.length?`<table><tr><th>Sản phẩm</th><th>Trạng thái</th><th>Điểm</th><th>Giá vốn</th><th>Giá bán DK</th><th>CPA hòa vốn</th></tr>`+
    m.top.map(p=>`<tr><td>${esc(p.name)}<div class="muted">${esc(p.reason)}</div></td><td><span class="st ${cls[p.status]||''}">${esc(p.status)}</span></td><td class="num">${p.score.toFixed(1)}</td><td class="num">${vnd(p.landed)}</td><td class="num">${vnd(p.price)}</td><td class="num">${vnd(p.cpa)}</td></tr>`).join("")+"</table>"
    :`<p class="muted">Không có sản phẩm mới trong lần chạy này.</p>`;

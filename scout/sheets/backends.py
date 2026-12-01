@@ -26,6 +26,7 @@ def _q(s: str) -> str:
 
 class MemoryBackend:
     """Mô phỏng một bảng tính trong bộ nhớ – dùng cho kiểm thử."""
+    shared = True
 
     def __init__(self):
         self.tabs: dict[str, tuple[list, list]] = {}
@@ -45,6 +46,8 @@ class MemoryBackend:
 
 
 class XlsxBackend:
+    shared = False          # file Excel trên từng máy – lịch sử chỉ lưu trên máy
+
     def __init__(self, path: str | Path):
         import openpyxl  # noqa: F401
         self.path = Path(path)
@@ -129,17 +132,21 @@ class XlsxBackend:
         order = [n for n in TAB_ORDER if n in self.wb.sheetnames]
         others = [n for n in self.wb.sheetnames if n not in order]
         self.wb._sheets = [self.wb[n] for n in order + others]
+        for n in others:
+            if n.startswith("_"):
+                self.wb[n].sheet_state = "hidden"     # tab hệ thống (lịch sử, khóa)
         self.wb.active = 0
         self.wb.save(self.path)
 
 
 class GoogleSheetsBackend:
-    """Ghi vào Google Sheets qua service account (gspread).
+    """Ghi vào Google Sheets qua service account (gspread). Nhiều người có thể ghi chung một file.
 
     Biến môi trường: GOOGLE_SHEET_ID, GOOGLE_SERVICE_ACCOUNT_FILE (đường dẫn file JSON).
     Nếu không có GOOGLE_SHEET_ID, công cụ sẽ tạo bảng tính mới tên GOOGLE_SHEET_TITLE
     (cần chia sẻ lại cho bạn – xem README).
     """
+    shared = True
 
     def __init__(self, sheet_id: str | None = None, creds_file: str | None = None, client=None):
         if client is None:
@@ -238,6 +245,10 @@ class GoogleSheetsBackend:
                 requests.append({"updateSheetProperties": {
                     "properties": {"sheetId": sheets[name].id, "index": index}, "fields": "index"}})
                 index += 1
+        for name, ws in sheets.items():
+            if name.startswith("_"):       # tab hệ thống (lịch sử chung, khóa ghi) – ẩn đi cho gọn
+                requests.append({"updateSheetProperties": {
+                    "properties": {"sheetId": ws.id, "hidden": True}, "fields": "hidden"}})
         meta = {s["properties"]["sheetId"]: s for s in self.ss.fetch_sheet_metadata()["sheets"]}
         for name, (tab, n_rows, n_cols) in self._written.items():
             sid = sheets[name].id

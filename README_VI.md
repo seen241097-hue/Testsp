@@ -25,6 +25,21 @@ Quy trình gồm 4 bước:
 
 Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\ProductScout`. Nút **Mở thư mục dữ liệu** trong tab Cài đặt mở thẳng thư mục này.
 
+### Dùng chung cho nhiều nhân viên (một Google Sheets chung)
+1. **Người quản lý** cấu hình đủ Apify, Gemini và Google Sheets trên máy mình, chạy thử một lần, rồi vào **Cài đặt → Xuất cấu hình**. App tạo file `cau_hinh_ProductScout.json`.
+2. Gửi file .exe và file cấu hình cho từng nhân viên **qua kênh riêng tư**. File cấu hình chứa toàn bộ khóa, nên không đăng vào nhóm chat chung.
+3. **Nhân viên** mở ProductScout, nhập **tên của mình** ở hộp hiện ra lần đầu, rồi vào **Cài đặt → Nhập cấu hình** và chọn file. Từ đó chỉ cần điền từ khóa và chạy.
+4. Kết quả của mọi người đổ về cùng một file Sheets:
+   - Cột **Người tìm** ghi người tìm ra đầu tiên và không bị ghi đè.
+   - Cột **Người đã gặp** (ở tab Sản phẩm đề xuất) liệt kê mọi người đã gặp sản phẩm đó.
+   - Tab NHẬT KÝ có cột **Người chạy**.
+5. **Lịch sử chung:** lịch sử sản phẩm được lưu ở các tab ẩn `_LICH_SU_SP` và `_LICH_SU_VIDEO` trong file Sheets. Sản phẩm một người đã tìm thì người khác không bị trùng, và app ghi rõ "đã được X tìm ngày …". Đừng xóa hay sửa các tab ẩn này.
+6. **Hai người chạy cùng lúc:** tab ẩn `_KHOA` bắt người đến sau chờ người trước ghi xong, thường chỉ vài giây đến 1 phút, để không ai ghi đè mất dữ liệu của nhau.
+
+**Chi phí khi dùng chung:** cả nhóm dùng chung 5 USD miễn phí mỗi tháng của Apify và chung giới hạn miễn phí của một khóa Gemini.
+- **Apify:** 5 người chạy đều đặn thì 5 USD sẽ hết nhanh. Nên nâng lên gói trả phí, hoặc mỗi người dùng tài khoản Apify riêng: sau khi nhập cấu hình, dán token của mình vào ô Apify.
+- **Gemini:** giới hạn tính theo từng project Google, nên mỗi người có thể tự tạo khóa Gemini miễn phí riêng và dán vào ô Gemini.
+
 ### Cách tool tự tìm
 1. **Video:** tìm theo từ khóa tiếng Việt trên TikTok VN (kèm bình luận) và theo từ khóa tiếng Trung tự sinh trên Douyin, thông qua các actor của Apify.
 2. **Nhận diện sản phẩm:** AI (Gemini miễn phí hoặc Claude) đọc caption và hashtag, rồi ghi lại tên mẫu, đặc điểm, từ khóa tìm 1688 và từ khóa tìm Shopee. Các video cùng một mẫu được gộp lại. Nếu chưa có khóa AI, video được gom theo từ khóa và ghi rõ "chưa nhận diện mẫu".
@@ -147,7 +162,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 28 trường hợp:
+Bộ kiểm thử gồm 33 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng
@@ -161,6 +176,7 @@ Bộ kiểm thử gồm 28 trường hợp:
 - Chế độ tự tìm (Apify và AI được mô phỏng): bỏ dòng hồ sơ và dòng gợi ý, chọn đúng bậc giá 1688, loại listing không liên quan
 - Lọc trùng qua 3 lần chạy: lần 2 không gọi lại AI và không tìm lại 1688 cho sản phẩm cũ; lần 3 chỉ xử lý sản phẩm mới; vẫn nhận ra mẫu cũ khi AI đặt tên khác
 - Thiếu khóa AI hoặc thiếu Apify token: tool báo bỏ qua, không dừng giữa chừng
+- Dùng chung: 2 nhân viên ở 2 máy dùng chung lịch sử qua Sheets, người sau không bị trùng sản phẩm người trước đã tìm, cột Người tìm giữ đúng người đầu tiên, khóa ghi chờ người trước và bỏ qua khóa quá hạn
 - Gemini: chọn đúng nhà cung cấp AI, tự chuyển mẫu khi mẫu không dùng được, chờ rồi thử lại khi vượt giới hạn miễn phí; chế độ tiết kiệm
 
 ## 9. Cấu trúc mã

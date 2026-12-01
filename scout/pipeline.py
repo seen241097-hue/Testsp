@@ -1,6 +1,7 @@
 """Điều phối toàn bộ quy trình 4 bước, cô lập lỗi theo từng nguồn và ghi nhật ký."""
 from __future__ import annotations
 
+import os
 import time
 import traceback
 from pathlib import Path
@@ -15,6 +16,7 @@ from .keywords import expand_keywords
 from .providers import CsvError, CsvProvider, NotConfigured, TikTokResearchProvider
 from .sheets import records
 from .sheets.backends import make_backend
+from .sheets import lock
 from .sheets.merge import merge_table
 from .sheets.schema import ALL_TABS, CONFIG, LOG, MARKET, PRODUCTS, SOURCES, VIDEOS
 from .util import fmt_vn, now_vn, parse_kv, short_hash
@@ -24,8 +26,9 @@ SAMPLE_LABEL = "Dữ liệu minh họa"
 
 
 class RunLog:
-    def __init__(self, run_id: str, progress: Callable[[dict], None] | None = None):
+    def __init__(self, run_id: str, progress: Callable[[dict], None] | None = None, user: str = ""):
         self.run_id = run_id
+        self.user = user
         self.entries: list[dict] = []
         self.progress = progress or (lambda e: None)
 
@@ -42,7 +45,7 @@ class RunLog:
         out = []
         for i, e in enumerate(self.entries, start=1):
             out.append({
-                "ID dòng": f"{self.run_id}-{i:03d}", "Thời điểm": fmt_vn(e["time"]), "Lần chạy": self.run_id,
+                "ID dòng": f"{self.run_id}-{i:03d}", "Thời điểm": fmt_vn(e["time"]), "Lần chạy": self.run_id, "Người chạy": self.user,
                 "Nguồn / bước": e["source"], "Kết quả": e["result"], "Số lần thử": e["attempts"],
                 "Thêm mới": e["added"], "Cập nhật": e["updated"], "Chi tiết lỗi / ghi chú": e["detail"],
             })
@@ -76,12 +79,38 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
                  data_dir: str | Path | None = None, history: History | None = None, ai_transport=None) -> dict:
     run = cfg.get("run", {})
     run_id = now_vn().strftime("%Y%m%d-%H%M%S") + "-" + short_hash(str(time.time()), n=4)
-    log = RunLog(run_id, progress)
+    user = (run.get("user") or os.environ.get("SCOUT_USER") or "").strip() or "Chưa đặt tên"
+    log = RunLog(run_id, progress, user)
     mode = run.get("mode", "sample")
     mode_label = {"sample": "Dữ liệu minh họa", "auto": "tự tìm", "live": "nhập tay / API"}.get(mode, mode)
-    log.step(2, f"Bắt đầu lần chạy {run_id} (chế độ {mode_label})")
+    log.step(2, f"Bắt đầu lần chạy {run_id} của {user} (chế độ {mode_label})")
     hide_seen = bool(run.get("hide_seen", mode == "auto"))
-    hist = history if history is not None else (History() if mode != "sample" else None)
+
+    # Mở bảng tính trước: lịch sử chung (để lọc trùng giữa các nhân viên) nằm trong đó
+    sink_ok = True
+    try:
+        backend = backend or make_backend(cfg)
+    except Exception as e:  # noqa: BLE001
+        # Chưa cấu hình xong Google Sheets → vẫn lưu kết quả ra file Excel để không mất lần chạy
+        try:
+            backend = make_backend(cfg, override="xlsx")
+            log.add("Kết nối Google Sheets", "BỎ QUA",
+                    detail=f"{e} → đã lưu tạm ra file Excel. Vào Cài đặt để chọn file service account và dán link Google Sheets.")
+        except Exception as e2:  # noqa: BLE001
+            log.add("Kết nối bảng tính", "LỖI", detail=f"{type(e).__name__}: {e}; Excel: {e2}")
+            backend, sink_ok = None, False
+    shared = bool(getattr(backend, "shared", False))
+    if history is not None:
+        hist = history
+    elif mode != "sample":
+        hist = History(backend=backend if shared else None)
+        if hist.pull_error:
+            log.add("Đọc lịch sử chung trên Sheets", "LỖI", detail=hist.pull_error + " – tạm dùng lịch sử trên máy này")
+        elif shared:
+            log.add("Đọc lịch sử chung trên Sheets", "OK", added=len(hist.data["products"]),
+                    detail=f"{len(hist.data['products'])} sản phẩm đã được cả nhóm tìm trước đó")
+    else:
+        hist = None
 
     # ---------- Bước 1: từ khóa + video ----------
     kws = expand_keywords(run.get("keywords", []), cfg)
@@ -160,11 +189,11 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
                    + (" (điền video_products.csv)" if unassigned and mode != "auto" else ""))
     seen: list = []
     if hist is not None:
-        products, seen = apply_history(products, hist, cfg, hide_seen)
+        products, seen = apply_history(products, hist, cfg, hide_seen, user)
         n_old = sum(1 for p in products if not p.is_new) + len(seen)
         log.add("Lọc trùng với các lần trước", "OK", added=sum(1 for p in products if p.is_new),
                 detail=f"{n_old} sản phẩm đã gặp trước đó"
-                       + (f" → đã loại khỏi lần chạy này: {', '.join(p.name for p in seen[:8])}" + ("…" if len(seen) > 8 else "")
+                       + (f" → đã loại khỏi lần chạy này: {', '.join(f'{p.name} ({p.first_finder or "?"} tìm)' for p in seen[:8])}" + ("…" if len(seen) > 8 else "")
                           if seen and hide_seen else " (cập nhật dòng cũ, không tạo dòng mới)" if n_old else ""))
         seen_vids = {v.id for p in seen for v in p.videos}
         videos = [v for v in videos if v.id not in seen_vids]
@@ -217,38 +246,41 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
     products.sort(key=lambda p: -p.score)
     if hist is not None:
         for p in products + seen:
-            hist.record(p, run_id)
-            p.times_seen = hist.info(p.id).get("times_seen", 1)
-        try:
-            hist.save()
-        except OSError as e:
-            log.add("Lưu lịch sử sản phẩm", "LỖI", detail=str(e))
+            hist.record(p, run_id, user)
+            info = hist.info(p.id)
+            p.times_seen = info.get("times_seen", 1)
+            p.finders = list(info.get("finders", p.finders))
+            p.first_finder = info.get("first_finder") or p.first_finder
 
     # ---------- Bước 4: đồng bộ ----------
     log.step(70, "Bước 4: đồng bộ bảng tính")
-    sink_ok = True
-    try:
-        backend = backend or make_backend(cfg)
-    except Exception as e:  # noqa: BLE001
-        # Chưa cấu hình xong Google Sheets → vẫn lưu kết quả ra file Excel để không mất lần chạy
+    locked = False
+    if backend is not None and shared:
         try:
-            backend = make_backend(cfg, override="xlsx")
-            log.add("Kết nối Google Sheets", "BỎ QUA",
-                    detail=f"{e} → đã lưu tạm ra file Excel. Vào Cài đặt để chọn file service account và dán link Google Sheets.")
-        except Exception as e2:  # noqa: BLE001
-            log.add("Kết nối bảng tính", "LỖI", detail=f"{type(e).__name__}: {e}; Excel: {e2}")
-            backend, sink_ok = None, False
+            note = lock.acquire(backend, user, run_id, on_wait=lambda m: log.step(70, m))
+            locked = True
+            if note:
+                log.add("Khóa ghi bảng tính", "BỎ QUA", detail=note)
+        except Exception as e:  # noqa: BLE001
+            log.add("Khóa ghi bảng tính", "LỖI", detail=f"{type(e).__name__}: {e} – vẫn ghi tiếp")
+    if hist is not None:
+        try:
+            err = hist.save()
+            if err:
+                log.add("Lưu lịch sử chung lên Sheets", "LỖI", detail=err + " – lịch sử vẫn được lưu trên máy này")
+        except OSError as e:
+            log.add("Lưu lịch sử sản phẩm", "LỖI", detail=str(e))
 
     failed_upstream = sorted(failed & {"1688", "thi_truong"})
     if failed_upstream:
         log.add("Sản phẩm đề xuất", "BỎ QUA",
                 detail="Giữ nguyên điểm/trạng thái/chi phí lần trước vì nguồn lỗi: " + ", ".join(failed_upstream))
     tab_records = {
-        PRODUCTS.name: [records.product_record(p, cfg, failed_upstream) for p in products],
+        PRODUCTS.name: [records.product_record(p, cfg, failed_upstream, user) for p in products],
         CONFIG.name: records.config_records(cfg, kws),
-        VIDEOS.name: [records.video_record(v) for v in videos],
-        SOURCES.name: [r for p in products for r in records.source_records(p)],
-        MARKET.name: [records.listing_record(l) for l in listings],
+        VIDEOS.name: [records.video_record(v, user) for v in videos],
+        SOURCES.name: [r for p in products for r in records.source_records(p, user)],
+        MARKET.name: [records.listing_record(l, user) for l in listings],
     }
     sync_stats = {}
     if backend is not None:
@@ -282,10 +314,13 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
             return st
         st, ok = with_retry(log, "Ghi tab NHẬT KÝ", _sync_log)
         sink_ok = sink_ok and ok
+    if locked:
+        lock.release(backend, run_id)
 
     summary = {
         "run_id": run_id, "mode": mode, "location": backend.location() if backend else None, "sink_ok": sink_ok,
-        "videos": len(videos), "products": len(products), "seen_skipped": [p.name for p in seen], "offers": len(offers), "listings": len(listings),
+        "videos": len(videos), "products": len(products), "seen_skipped": [p.name for p in seen], "user": user,
+        "seen_detail": [{"name": p.name, "finder": p.first_finder, "first_seen": p.first_seen} for p in seen], "offers": len(offers), "listings": len(listings),
         "errors": [e for e in log.entries if e["result"] in ("LỖI",)],
         "skipped": [e for e in log.entries if e["result"] == "BỎ QUA"],
         "sync": sync_stats,

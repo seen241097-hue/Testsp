@@ -25,6 +25,7 @@ class Col:
     manual: bool = False    # cột người dùng nhập tay – công cụ không bao giờ ghi đè
     width: int = 120
     color: bool = False     # tô màu theo STATUS_COLORS
+    first: bool = False     # chỉ ghi lần đầu (vd "Người tìm" = người tìm ra đầu tiên), không ghi đè
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,8 @@ PRODUCTS = Tab(TAB_PRODUCTS, "ID sản phẩm", (
     Col("Video tốt nhất", "link", width=140), Col("ID video liên quan", width=200),
     Col("ID nguồn 1688", width=200), Col("ID listing VN", width=200),
     Col("Thị trường VN (quan sát)", width=300), Col("Giả định đang dùng", width=300),
-    Col("Nhãn dữ liệu", width=130), Col("Mới / Đã gặp", width=110),
+    Col("Nhãn dữ liệu", width=130), Col("Người tìm", first=True, width=120), Col("Người đã gặp", width=160),
+    Col("Mới / Đã gặp", width=110),
     Col("Lần đầu tìm thấy", "datetime", width=130), Col("Số lần xuất hiện", "int", width=110),
     Col("Cập nhật lúc", "datetime", width=130),
 ) + MANUAL_PRODUCT, sort_by="Điểm (100)")
@@ -75,7 +77,7 @@ VIDEOS = Tab(TAB_VIDEOS, "ID video", (
     Col("Đạt ngưỡng lọc", width=200), Col("Từ khóa"), Col("Ngành hàng"),
     Col("ID sản phẩm", width=130), Col("Tên sản phẩm trong video", width=200),
     Col("Đặc điểm nhận dạng", width=300), Col("Mốc thời gian thấy SP", width=140),
-    Col("Nhãn dữ liệu", width=130), Col("Ghi chú", manual=True, width=200),
+    Col("Nhãn dữ liệu", width=130), Col("Người tìm", first=True, width=120), Col("Ghi chú", manual=True, width=200),
 ))
 
 SOURCES = Tab(TAB_SOURCES, "ID nguồn", (
@@ -84,7 +86,8 @@ SOURCES = Tab(TAB_SOURCES, "ID nguồn", (
     Col("Giá theo biến thể & SL (CNY)", "cny", width=150), Col("Cách lấy giá", width=260),
     Col("MOQ", "int"), Col("Ship nội địa TQ (CNY)", "cny"), Col("Cân nặng (kg)", "num"),
     Col("Mức độ khớp", color=True, width=160), Col("Điểm khớp", "pct"), Col("Bằng chứng đối chiếu", width=360),
-    Col("Thời điểm kiểm tra", "datetime"), Col("Nhãn dữ liệu", width=130), Col("Ghi chú", manual=True, width=200),
+    Col("Thời điểm kiểm tra", "datetime"), Col("Nhãn dữ liệu", width=130), Col("Người tìm", first=True, width=120),
+    Col("Ghi chú", manual=True, width=200),
 ))
 
 MARKET = Tab(TAB_MARKET, "ID listing", (
@@ -92,7 +95,7 @@ MARKET = Tab(TAB_MARKET, "ID listing", (
     Col("Tiêu đề", width=240), Col("Shop"), Col("Biến thể"), Col("Giá (VND)", "vnd"),
     Col("Đã bán", "int"), Col("Đánh giá (sao)", "num"), Col("Số đánh giá", "int"),
     Col("Loại", width=100), Col("Thời điểm lấy số liệu", "datetime", width=150),
-    Col("Nhãn dữ liệu", width=130), Col("Ghi chú", manual=True, width=200),
+    Col("Nhãn dữ liệu", width=130), Col("Người tìm", first=True, width=120), Col("Ghi chú", manual=True, width=200),
 ))
 
 CONFIG = Tab(TAB_CONFIG, "Khóa", (
@@ -101,7 +104,8 @@ CONFIG = Tab(TAB_CONFIG, "Khóa", (
 ))
 
 LOG = Tab(TAB_LOG, "ID dòng", (
-    Col("ID dòng", width=200), Col("Thời điểm", "datetime"), Col("Lần chạy"), Col("Nguồn / bước", width=200),
+    Col("ID dòng", width=200), Col("Thời điểm", "datetime"), Col("Lần chạy"), Col("Người chạy", width=120),
+    Col("Nguồn / bước", width=200),
     Col("Kết quả", color=True, width=180), Col("Số lần thử", "int"), Col("Thêm mới", "int"),
     Col("Cập nhật", "int"), Col("Chi tiết lỗi / ghi chú", width=420),
 ), mode="append")

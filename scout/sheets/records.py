@@ -33,7 +33,7 @@ def best_video(p: Product) -> Video | None:
     return max(p.videos, key=lambda v: (v.passes_filter, intent_ratio(v) or 0, v.views_per_day or 0))
 
 
-def product_record(p: Product, cfg: dict, failed_upstream: list[str]) -> dict:
+def product_record(p: Product, cfg: dict, failed_upstream: list[str], user: str = "") -> dict:
     sc = p.economics.get("scenarios", {})
     w = cfg.get("scoring", {}).get("weights", {})
     tot = sum(w.values()) or 1
@@ -64,6 +64,8 @@ def product_record(p: Product, cfg: dict, failed_upstream: list[str]) -> dict:
         "Thị trường VN (quan sát)": p.market.get("observed"),
         "Giả định đang dùng": "\n".join(assumptions),
         "Nhãn dữ liệu": ", ".join(sorted(p.data_labels)),
+        "Người tìm": p.first_finder or user or None,
+        "Người đã gặp": ", ".join(p.finders or ([user] if user else [])) or None,
         "Mới / Đã gặp": "Mới" if p.is_new else "Đã gặp trước",
         "Lần đầu tìm thấy": p.first_seen or None,
         "Số lần xuất hiện": p.times_seen,
@@ -79,7 +81,7 @@ def product_record(p: Product, cfg: dict, failed_upstream: list[str]) -> dict:
     return rec
 
 
-def video_record(v: Video) -> dict:
+def video_record(v: Video, user: str = "") -> dict:
     intent = sum(v.intent_counts.values()) if v.total_comments_analyzed else None
     return {
         "ID video": v.id, "Nền tảng": PLATFORM_LABEL.get(v.platform, v.platform), "Link": Link(v.url, "Mở video"),
@@ -92,11 +94,11 @@ def video_record(v: Video) -> dict:
         "Đạt ngưỡng lọc": v.filter_note, "Từ khóa": v.keyword, "Ngành hàng": v.category,
         "ID sản phẩm": v.product_id or "Chưa gán sản phẩm", "Tên sản phẩm trong video": v.product_name,
         "Đặc điểm nhận dạng": _feat(v.features) + (f" | biến thể: {_feat(v.variant)}" if v.variant else ""),
-        "Mốc thời gian thấy SP": v.product_timestamp, "Nhãn dữ liệu": v.data_label,
+        "Mốc thời gian thấy SP": v.product_timestamp, "Nhãn dữ liệu": v.data_label, "Người tìm": user or None,
     }
 
 
-def source_records(p: Product) -> list[dict]:
+def source_records(p: Product, user: str = "") -> list[dict]:
     out = []
     for o in p.sources:
         out.append({
@@ -107,16 +109,18 @@ def source_records(p: Product) -> list[dict]:
             "MOQ": o.moq, "Ship nội địa TQ (CNY)": o.cn_ship_cny, "Cân nặng (kg)": o.weight_kg,
             "Mức độ khớp": o.match_label, "Điểm khớp": round(o.match_score, 3),
             "Bằng chứng đối chiếu": o.evidence, "Thời điểm kiểm tra": fmt_vn(o.checked_at), "Nhãn dữ liệu": o.data_label,
+            "Người tìm": user or None,
         })
     return out
 
 
-def listing_record(l) -> dict:
+def listing_record(l, user: str = "") -> dict:
     return {
         "ID listing": l.id, "ID sản phẩm": l.product_id or "Chưa gán", "Sàn": PLATFORM_LABEL.get(l.platform, l.platform),
         "Link": Link(l.url, "Mở listing"), "Tiêu đề": l.title, "Shop": l.shop, "Biến thể": l.variant_text,
         "Giá (VND)": _r(l.price_vnd), "Đã bán": l.sold, "Đánh giá (sao)": l.rating, "Số đánh giá": l.reviews,
         "Loại": l.match_type, "Thời điểm lấy số liệu": fmt_vn(l.fetched_at), "Nhãn dữ liệu": l.data_label,
+        "Người tìm": user or None,
     }
 
 

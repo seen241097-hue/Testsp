@@ -164,4 +164,6 @@ class Product:
     data_labels: set = field(default_factory=set)
     is_new: bool = True
     first_seen: str = ""
+    first_finder: str = ""
+    finders: list = field(default_factory=list)
     times_seen: int = 1
