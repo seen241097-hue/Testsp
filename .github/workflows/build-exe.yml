@@ -38,12 +38,15 @@ jobs:
         with:
           name: ProductScout-windows
           path: dist/ProductScout.exe
-      - name: Đăng bản phát hành (khi đẩy tag v*)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Đăng bản phát hành (mỗi lần cập nhật nhánh main)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/ProductScout.exe
-          name: ProductScout ${{ github.ref_name }}
+          tag_name: v0.2.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: ProductScout 0.2.${{ github.run_number }}
+          make_latest: true
           body: |
             Tải **ProductScout.exe** bên dưới, bấm đúp để mở. Lần đầu vào tab **Cài đặt** để nhập Apify token, Claude API key và Google Sheets.
             Windows có thể cảnh báo "Windows protected your PC" vì file chưa ký số: bấm **More info → Run anyway**.
