@@ -24,7 +24,7 @@ jobs:
       - name: Đóng gói
         run: >
           pyinstaller --noconfirm --clean --onefile --name ProductScout --icon assets/icon.ico
-          --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input"
+          --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input" --collect-data tzdata
           app.py
       - name: Thử khởi động .exe (chế độ dòng lệnh, dữ liệu minh họa)
         shell: pwsh

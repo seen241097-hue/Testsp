@@ -4,10 +4,13 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone
 
-VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+try:
+    from zoneinfo import ZoneInfo
+    VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
+except Exception:  # Windows không có sẵn CSDL múi giờ (thiếu gói tzdata) – VN không đổi giờ theo mùa
+    VN_TZ = timezone(timedelta(hours=7), "Asia/Ho_Chi_Minh")
 
 
 def now_vn() -> datetime:

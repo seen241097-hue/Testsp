@@ -1,5 +1,7 @@
 # Bắt buộc để ghi Google Sheets
 gspread>=6.0,<7
+# Dữ liệu múi giờ (Windows không có sẵn)
+tzdata
 # Để xuất file Excel cục bộ (chạy thử không cần Google)
 openpyxl>=3.1
 # Kiểm thử (tùy chọn)

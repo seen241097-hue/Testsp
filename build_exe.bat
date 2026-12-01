@@ -29,7 +29,7 @@ echo [3/4] Kiem thu...
 
 echo [4/4] Dong goi .exe...
 "%VPY%" -m PyInstaller --noconfirm --clean --onefile --name ProductScout --icon assets\icon.ico ^
-  --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input" ^
+  --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input" --collect-data tzdata ^
   app.py || goto :fail
 
 copy /y dist\ProductScout.exe ProductScout.exe >nul
