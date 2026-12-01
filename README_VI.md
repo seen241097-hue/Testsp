@@ -18,7 +18,7 @@ Quy trình gồm 4 bước:
 1. Bấm đúp `ProductScout.exe`. Một cửa sổ đen hiện ra (đóng cửa sổ này là thoát app) và trình duyệt tự mở giao diện.
 2. Lần đầu, vào tab **Cài đặt** và nhập các thông tin sau, rồi bấm **Lưu cài đặt**:
    - **Apify token**: dùng để tự tìm video, nguồn 1688 và listing Shopee.
-   - **Claude API key**: dùng để tách đúng từng mẫu sản phẩm. Không bắt buộc nhưng nên có.
+   - **Gemini API key (miễn phí)**: dùng để AI tách đúng từng mẫu sản phẩm. Lấy tại https://aistudio.google.com/apikey. Nếu muốn dùng Claude (trả phí) thì nhập khóa Claude thay thế.
    - **Link Google Sheets** và **file service account .json** (cách lấy ở mục 3).
 3. Từ các lần sau, bạn chỉ cần **điền từ khóa** rồi bấm **Chạy phân tích**.
 4. Ô **"Loại bỏ sản phẩm đã tìm thấy ở lần trước"** được bật sẵn. Sản phẩm đã gặp ở các lần trước sẽ bị loại trước khi tìm 1688 và Shopee, nên không tốn phí cho chúng. Dòng cũ của sản phẩm đó trên Google Sheets (kèm ghi chú của bạn) được giữ nguyên.
@@ -27,7 +27,7 @@ Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\Produ
 
 ### Cách tool tự tìm
 1. **Video:** tìm theo từ khóa tiếng Việt trên TikTok VN (kèm bình luận) và theo từ khóa tiếng Trung tự sinh trên Douyin, thông qua các actor của Apify.
-2. **Nhận diện sản phẩm:** Claude đọc caption và hashtag, rồi ghi lại tên mẫu, đặc điểm, từ khóa tìm 1688 và từ khóa tìm Shopee. Các video cùng một mẫu được gộp lại. Nếu chưa có khóa AI, video được gom theo từ khóa và ghi rõ "chưa nhận diện mẫu".
+2. **Nhận diện sản phẩm:** AI (Gemini miễn phí hoặc Claude) đọc caption và hashtag, rồi ghi lại tên mẫu, đặc điểm, từ khóa tìm 1688 và từ khóa tìm Shopee. Các video cùng một mẫu được gộp lại. Nếu chưa có khóa AI, video được gom theo từ khóa và ghi rõ "chưa nhận diện mẫu".
 3. **Lọc trùng với lịch sử:** dựa trên các tiêu chí theo thứ tự: trùng ID, trùng video, trùng mã mẫu, đặc điểm giống từ 60% trở lên, hoặc tên gần trùng.
 4. **Tìm nguồn và thị trường:** với tối đa 10 sản phẩm có tín hiệu tốt nhất (đổi trong `config.toml`, mục `[auto]`), tool tìm 1688 theo từ khóa tiếng Trung và Shopee VN theo từ khóa tiếng Việt. AI đọc tiêu đề 1688 để đối chiếu đặc điểm, và loại các listing Shopee không liên quan.
 5. **Chấm điểm và ghi Google Sheets:** giống chế độ CSV.
@@ -36,7 +36,8 @@ Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\Produ
 - Nguồn 1688 tìm tự động chỉ có tiêu đề và bậc giá, không có chi tiết SKU, nên nhãn nguồn thường là **"Cần xác minh"**. Đây là chủ ý: tool không tự khẳng định đúng mẫu khi chưa có bằng chứng. Danh sách vẫn được xếp theo điểm, để bạn biết nên xin ảnh hoặc đặt mẫu sản phẩm nào trước.
 - TikTok Shop VN chưa có trong phần tự tìm. Bạn vẫn có thể nhập listing TikTok Shop qua CSV.
 - Các actor Apify do bên thứ ba viết và có thể đổi tên trường. Nếu một nguồn báo lỗi, xem tab NHẬT KÝ, rồi đổi `actor` hoặc `input` trong `config.toml`. Bạn tự chịu trách nhiệm tuân thủ điều khoản của nền tảng và của actor.
-- **Chi phí** tính theo bảng giá Apify và Anthropic. Với mặc định 30 video mỗi từ khóa và 10 sản phẩm mỗi lần chạy, mỗi từ khóa tốn khoảng vài chục cent đến khoảng 1 USD, tùy actor. Nên chạy thử 1 từ khóa trước để xem mức phí thực tế trên Apify Console.
+- **Chế độ tiết kiệm** (bật sẵn): 15 video/từ khóa, 10 bình luận/video, chỉ tìm nguồn cho 5 sản phẩm tốt nhất, để vừa 5 USD miễn phí mỗi tháng của Apify. Gemini gói miễn phí có giới hạn lượt gọi mỗi phút và mỗi ngày; app tự giãn cách và chờ khi chạm giới hạn.
+- **Chi phí** tính theo bảng giá Apify (và Anthropic nếu dùng Claude). Với mặc định 30 video mỗi từ khóa và 10 sản phẩm mỗi lần chạy, mỗi từ khóa tốn khoảng vài chục cent đến khoảng 1 USD, tùy actor. Nên chạy thử 1 từ khóa trước để xem mức phí thực tế trên Apify Console.
 
 ---
 
@@ -146,7 +147,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 23 trường hợp:
+Bộ kiểm thử gồm 28 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng
@@ -160,6 +161,7 @@ Bộ kiểm thử gồm 23 trường hợp:
 - Chế độ tự tìm (Apify và AI được mô phỏng): bỏ dòng hồ sơ và dòng gợi ý, chọn đúng bậc giá 1688, loại listing không liên quan
 - Lọc trùng qua 3 lần chạy: lần 2 không gọi lại AI và không tìm lại 1688 cho sản phẩm cũ; lần 3 chỉ xử lý sản phẩm mới; vẫn nhận ra mẫu cũ khi AI đặt tên khác
 - Thiếu khóa AI hoặc thiếu Apify token: tool báo bỏ qua, không dừng giữa chừng
+- Gemini: chọn đúng nhà cung cấp AI, tự chuyển mẫu khi mẫu không dùng được, chờ rồi thử lại khi vượt giới hạn miễn phí; chế độ tiết kiệm
 
 ## 9. Cấu trúc mã
 

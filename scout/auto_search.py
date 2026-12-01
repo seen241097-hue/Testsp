@@ -107,14 +107,14 @@ def identify_products(videos, cfg, hist, log, with_retry, transport=None):
         log.add("Nhận diện sản phẩm – dùng lại lịch sử", "OK", added=reused, detail="Video đã gặp ở lần trước, không gọi AI lại")
     if not todo:
         return
-    if not ai.configured() and transport is None:
+    if not ai.configured(cfg) and transport is None:
         for v in todo:
             zh, _ = to_chinese(v.keyword, cfg)
             v.product_key = "kw-" + _slug(v.keyword)
             v.product_name = f"Nhóm '{v.keyword}' (chưa nhận diện mẫu)"
             v.zh_query, v.vi_query = zh, v.keyword
         log.add("Nhận diện sản phẩm (AI)", "BỎ QUA", added=len(todo),
-                detail="Chưa có ANTHROPIC_API_KEY – gom video theo từ khóa; nên thêm khóa AI để tách đúng từng mẫu")
+                detail="Chưa có khóa AI (Gemini miễn phí hoặc Claude) – gom video theo từ khóa; nên thêm khóa AI để tách đúng từng mẫu")
         return
     batch = int(cfg.get("ai", {}).get("batch_size", 15))
     for i in range(0, len(todo), batch):
@@ -164,7 +164,7 @@ def search_sources_and_market(products, cfg, log, with_retry, transport=None):
         log.add("Giới hạn tìm nguồn", "BỎ QUA", added=len(skipped),
                 detail=f"Chỉ tìm 1688/Shopee cho {max_p} sản phẩm có tín hiệu tốt nhất (đổi trong [auto] max_products_per_run)")
     offers, listings = [], []
-    use_ai = ai.configured() or transport is not None
+    use_ai = ai.configured(cfg) or transport is not None
     for p in chosen:
         zh, vi = product_queries(p, cfg)
         pinfo = {"name": p.name, "features": p.features, "variant": p.variant}

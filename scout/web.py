@@ -11,7 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__
-from .config import load_config, save_env, with_overrides
+from . import ai
+from .config import apply_economy, load_config, save_env, with_overrides
 from .history import FILE_NAME as HISTORY_FILE
 from .paths import data_dir, ensure_user_files
 from .pipeline import safe_run
@@ -59,6 +60,8 @@ def _settings_status():
             pass
     return {
         "apify": _mask(os.environ.get("APIFY_TOKEN")), "ai": _mask(os.environ.get("ANTHROPIC_API_KEY")),
+        "gemini": _mask(os.environ.get("GEMINI_API_KEY")),
+        "ai_provider": os.environ.get("SCOUT_AI_PROVIDER", "auto"), "ai_active": ai.provider(load_config(CFG_PATH)) or "",
         "sheet_id": os.environ.get("GOOGLE_SHEET_ID", ""), "sa_email": email,
         "sink": os.environ.get("SCOUT_SINK", ""), "data_dir": str(data_dir()), "history_count": n_hist,
         "version": __version__,
@@ -78,6 +81,8 @@ def _job(params: dict):
                          platforms=params.get("platforms"), hide_seen=params.get("hide_seen"))
     if params.get("sink"):
         cfg.setdefault("sink", {})["type"] = params["sink"]
+    if params.get("economy"):
+        apply_economy(cfg)
     res = safe_run(cfg, progress=progress)
     with LOCK:
         STATE["running"] = False
@@ -160,6 +165,7 @@ class Handler(BaseHTTPRequestHandler):
     def _save_settings(self, body):
         values = {
             "APIFY_TOKEN": body.get("apify"), "ANTHROPIC_API_KEY": body.get("ai"),
+            "GEMINI_API_KEY": body.get("gemini"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
             "GOOGLE_SHEET_ID": _sheet_id(body.get("sheet_id")), "SCOUT_SINK": body.get("sink"),
         }
         sa = body.get("sa_json")
@@ -246,6 +252,8 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
   <label>Tìm video trong bao nhiêu ngày gần nhất</label><input id="days" type="number" min="1" max="180">
   <label>Nền tảng</label><div class="row"><label><input type="checkbox" id="p_tt" checked> TikTok VN</label><label><input type="checkbox" id="p_dy" checked> Douyin</label></div>
   <label class="chk"><input type="checkbox" id="hide" checked> Loại bỏ sản phẩm đã tìm thấy ở lần trước</label>
+  <label class="chk"><input type="checkbox" id="eco" checked> Chế độ tiết kiệm (vừa gói Apify miễn phí)</label>
+  <div class="muted" id="ecohint" style="margin:-2px 0 0 24px">15 video/từ khóa · 10 bình luận/video · tìm nguồn cho 5 sản phẩm tốt nhất</div>
   <details style="margin-top:6px"><summary class="muted">Tùy chọn khác</summary>
     <label>Nguồn dữ liệu</label><select id="mode"><option value="auto">Tự tìm (Apify + AI)</option><option value="live">File CSV nhập tay (thư mục input)</option><option value="sample">Dữ liệu minh họa (chạy thử)</option></select>
     <label>Xuất kết quả ra</label><select id="sink"><option value="google">Google Sheets</option><option value="xlsx">File Excel trong thư mục dữ liệu</option></select>
@@ -263,7 +271,9 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 <section class="card">
   <h2>Khóa truy cập</h2>
   <label>Apify API token <span class="muted" id="s_apify"></span></label><input id="apify" type="password" placeholder="apify_api_…" autocomplete="off">
-  <label>Anthropic (Claude) API key – nhận diện sản phẩm <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
+  <label>Google Gemini API key – AI nhận diện sản phẩm, <b>miễn phí</b> <span class="muted" id="s_gem"></span></label><input id="gem" type="password" placeholder="AIza…" autocomplete="off">
+  <label>Anthropic (Claude) API key – AI trả phí, không bắt buộc <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
+  <label>AI dùng để nhận diện</label><select id="aiprov"><option value="auto">Tự động (có Claude thì dùng Claude, không thì Gemini)</option><option value="gemini">Luôn dùng Gemini (miễn phí)</option><option value="claude">Luôn dùng Claude</option></select>
   <label>Link hoặc ID Google Sheets</label><input id="sheet" placeholder="https://docs.google.com/spreadsheets/d/…">
   <label>File service account Google (.json)</label><input id="sa" type="file" accept=".json,application/json">
   <div class="muted" id="s_sa"></div>
@@ -274,7 +284,8 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
   <h2>Hướng dẫn nhanh</h2>
   <ol class="steps">
     <li><b>Apify</b>: đăng ký apify.com → Settings → API &amp; Integrations → copy Personal API token.</li>
-    <li><b>Claude API</b>: console.anthropic.com → API Keys → Create key. Dùng để tách đúng từng mẫu sản phẩm từ video.</li>
+    <li><b>Gemini (miễn phí)</b>: aistudio.google.com/apikey → đăng nhập Google → Create API key → copy. Dùng để tách đúng từng mẫu sản phẩm từ video.</li>
+    <li><b>Claude (tùy chọn, trả phí)</b>: console.anthropic.com → Billing nạp credit → API Keys → Create key.</li>
     <li><b>Google Sheets</b>: Google Cloud → bật Google Sheets API → tạo Service account → Keys → JSON. Chọn file JSON ở đây, rồi chia sẻ file Sheets cho email service account (quyền Người chỉnh sửa).</li>
   </ol>
   <div class="note">Khóa được lưu trên máy này tại <span id="ddir"></span> (file .env), không gửi đi đâu ngoài nhà cung cấp tương ứng.</div>
@@ -295,11 +306,12 @@ function tab(r){$("v_run").classList.toggle("hide",!r);$("v_set").classList.togg
 $("t_run").onclick=()=>tab(true);$("t_set").onclick=()=>tab(false);
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
+  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("aiprov").value=s.ai_provider||"auto";
   $("sheet").value=s.sheet_id||"";$("s_sa").innerHTML=s.sa_email?`Đã lưu. Chia sẻ Google Sheets cho: <b>${esc(s.sa_email)}</b>`:"Chưa có file service account.";
   if(s.sink)$("s_sink").value=s.sink;$("ddir").textContent=s.data_dir;
   $("hist").textContent=`Đang nhớ ${s.history_count} sản phẩm đã tìm. Các sản phẩm này sẽ bị loại khi bật "Loại bỏ sản phẩm đã tìm thấy ở lần trước".`;
   const pill=(ok,t)=>`<span class="pill ${ok?'y':'n'}">${t}</span>`;
-  $("ready").innerHTML='<div style="margin-top:10px">'+pill(!!s.apify,"Apify "+(s.apify?"✓":"chưa có"))+pill(!!s.ai,"AI nhận diện "+(s.ai?"✓":"chưa có"))+
+  $("ready").innerHTML='<div style="margin-top:10px">'+pill(!!s.apify,"Apify "+(s.apify?"✓":"chưa có"))+pill(!!s.ai_active,"AI nhận diện "+(s.ai_active?`✓ (${s.ai_active==="gemini"?"Gemini miễn phí":"Claude"})`:"chưa có"))+
     pill(!!(s.sa_email&&s.sheet_id),"Google Sheets "+(s.sa_email&&s.sheet_id?"✓":"chưa đủ"))+'</div>';
 }
 fetch("/api/config").then(r=>r.json()).then(c=>{
@@ -308,11 +320,11 @@ fetch("/api/config").then(r=>r.json()).then(c=>{
   if(!c.settings.apify&&c.run.mode!=="sample")$("mode").value="sample";
 });
 $("save").onclick=async()=>{
-  const b={apify:$("apify").value,ai:$("ai").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
+  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,ai_provider:$("aiprov").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
   const f=$("sa").files[0];if(f)b.sa_json=await f.text();
   const r=await post("/api/settings",b);const j=await r.json();
   if(!r.ok){$("saved").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
-  $("apify").value="";$("ai").value="";$("sa").value="";showSettings(j.settings);$("sink").value=$("s_sink").value;
+  $("apify").value="";$("ai").value="";$("gem").value="";$("sa").value="";showSettings(j.settings);$("sink").value=$("s_sink").value;
   if(j.settings.apify)$("mode").value="auto";$("saved").textContent="Đã lưu.";
 };
 $("openf").onclick=()=>post("/api/open-folder");
@@ -323,7 +335,7 @@ $("go").onclick=async()=>{
   const plats=[];if($("p_tt").checked)plats.push("tiktok_vn");if($("p_dy").checked)plats.push("douyin");
   const kws=lines("kw");if(!kws.length&&$("mode").value==="auto"){alert("Nhập ít nhất một từ khóa");return}
   if($("mode").value==="auto"&&!S.apify){alert("Chưa có Apify token – vào Cài đặt để nhập, hoặc chọn 'Dữ liệu minh họa' trong Tùy chọn khác.");return}
-  const body={keywords:kws,categories:[],days_back:+$("days").value||30,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked};
+  const body={keywords:kws,categories:[],days_back:+$("days").value||30,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked};
   const r=await post("/api/run",body);
   if(!r.ok){alert((await r.json()).error);return}
   $("go").disabled=true;$("res").innerHTML="";$("seen").innerHTML="";$("loc").textContent="Đang chạy…";clearInterval(timer);timer=setInterval(poll,800);

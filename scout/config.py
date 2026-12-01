@@ -83,3 +83,16 @@ def video_filter(cfg: dict, platform: str, category: str | None) -> dict:
 
 def is_assumption(cfg: dict, key: str) -> bool:
     return key not in set(cfg.get("costs", {}).get("verified_cost_keys", []))
+
+
+ECONOMY = {"videos_per_keyword": 15, "comments_per_video": 10, "max_products_per_run": 5,
+           "offers_per_product": 6, "listings_per_product": 8}
+
+
+def apply_economy(cfg: dict) -> dict:
+    """Chế độ tiết kiệm: hạ số lượng lấy về để vừa gói miễn phí Apify (5 USD/tháng)."""
+    a = cfg.setdefault("auto", {})
+    for k, v in ECONOMY.items():
+        a[k] = min(int(a.get(k, v)), v)
+    cfg.setdefault("run", {})["economy"] = True
+    return cfg

@@ -139,9 +139,13 @@ input = { keywords = ["{query}"], maxItemsPerKeyword = "{limit}", searchType = "
 actor = "lentic_clockss/shopee-search-scraper"
 input = { keyword = "{query}", market = "VN", limit = "{limit}" }
 
-# Nhận diện sản phẩm bằng AI (Claude API, cần ANTHROPIC_API_KEY) – khuyến nghị bật
+# Nhận diện sản phẩm bằng AI – khuyến nghị bật.
+# provider: "auto" (có khóa Claude thì dùng Claude, không thì Gemini) | "gemini" | "claude"
 [ai]
-model = "claude-haiku-5-5"
+provider = "auto"
+model = "claude-haiku-5-5"                 # mẫu Claude (ANTHROPIC_API_KEY)
+gemini_model = "gemini-3.5-flash-lite"     # mẫu Gemini (GEMINI_API_KEY, có gói miễn phí); tự thử mẫu khác nếu không dùng được
+gemini_min_interval_sec = 6                # giãn cách giữa 2 lần gọi Gemini để không vượt giới hạn miễn phí
 batch_size = 15
 timeout = 120
 

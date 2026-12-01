@@ -1,4 +1,4 @@
-"""Nhận diện sản phẩm bằng Claude API (tùy chọn, cần ANTHROPIC_API_KEY).
+"""Nhận diện sản phẩm bằng AI: Google Gemini (có gói miễn phí, GEMINI_API_KEY) hoặc Claude (ANTHROPIC_API_KEY).
 
 Dùng cho 3 việc trong chế độ tự tìm:
 1. Đọc caption/hashtag video → tên sản phẩm, đặc điểm nhận dạng, từ khóa tìm 1688/Shopee.
@@ -13,6 +13,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import time
+import urllib.error
 import urllib.request
 
 API_URL = "https://api.anthropic.com/v1/messages"
@@ -27,8 +30,25 @@ class AINotConfigured(NotConfigured):
     pass
 
 
-def configured() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY"))
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+GEMINI_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite"]
+_last_call = [0.0]
+_lock = threading.Lock()
+
+
+def provider(cfg: dict | None = None) -> str | None:
+    """'claude' | 'gemini' | None. Mặc định (tự động): có khóa Claude thì dùng Claude, không thì Gemini."""
+    want = (os.environ.get("SCOUT_AI_PROVIDER") or (cfg or {}).get("ai", {}).get("provider") or "auto").lower()
+    has_c, has_g = bool(os.environ.get("ANTHROPIC_API_KEY")), bool(os.environ.get("GEMINI_API_KEY"))
+    if want == "claude":
+        return "claude" if has_c else ("gemini" if has_g else None)
+    if want == "gemini":
+        return "gemini" if has_g else ("claude" if has_c else None)
+    return "claude" if has_c else ("gemini" if has_g else None)
+
+
+def configured(cfg: dict | None = None) -> bool:
+    return provider(cfg) is not None
 
 
 def _extract_json(text: str):
@@ -41,23 +61,73 @@ def _extract_json(text: str):
     return json.loads(text[start:])
 
 
-def call_json(prompt: str, cfg: dict, max_tokens: int = 4000, transport=None):
-    key = os.environ.get("ANTHROPIC_API_KEY")
-    if not key and transport is None:
-        raise AINotConfigured("Chưa có ANTHROPIC_API_KEY")
+def _post(url: str, body: dict, headers: dict, timeout: int) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
+                                 headers={"content-type": "application/json", **headers})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _call_claude(prompt: str, cfg: dict, max_tokens: int) -> str:
     acfg = cfg.get("ai", {})
-    body = {
-        "model": acfg.get("model", "claude-haiku-5-5"),
-        "max_tokens": max_tokens,
-        "messages": [{"role": "user", "content": prompt}],
-    }
+    body = {"model": acfg.get("model", "claude-haiku-5-5"), "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": prompt}]}
+    data = _post(API_URL, body, {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
+                 int(acfg.get("timeout", 120)))
+    return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+
+
+def _throttle(min_interval: float):
+    """Giãn cách các lần gọi để không vượt giới hạn lượt/phút của gói miễn phí."""
+    with _lock:
+        wait = _last_call[0] + min_interval - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.monotonic()
+
+
+def _call_gemini(prompt: str, cfg: dict, max_tokens: int) -> str:
+    acfg = cfg.get("ai", {})
+    first = acfg.get("gemini_model", GEMINI_FALLBACK_MODELS[0])
+    models = [first] + [m for m in GEMINI_FALLBACK_MODELS if m != first]
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": max_tokens,
+                                 "temperature": 0.1}}
+    key = os.environ["GEMINI_API_KEY"]
+    last_err = None
+    for model in models:
+        for attempt in range(4):
+            _throttle(float(acfg.get("gemini_min_interval_sec", 6)))
+            try:
+                data = _post(GEMINI_URL.format(model=model), body, {"x-goog-api-key": key}, int(acfg.get("timeout", 120)))
+            except urllib.error.HTTPError as e:
+                last_err = e
+                if e.code == 404:            # mẫu không còn / không có quyền → thử mẫu kế tiếp
+                    break
+                if e.code in (429, 500, 503):  # vượt giới hạn miễn phí hoặc máy chủ bận → chờ rồi thử lại
+                    ra = e.headers.get("Retry-After") if e.headers else None
+                    time.sleep(float(ra) if ra and ra.isdigit() else 20 * (attempt + 1))
+                    continue
+                detail = e.read().decode("utf-8", "replace")[:300] if hasattr(e, "read") else ""
+                raise RuntimeError(f"Gemini lỗi {e.code}: {detail}") from e
+            cands = data.get("candidates") or []
+            if not cands:
+                raise RuntimeError(f"Gemini không trả kết quả: {str(data.get('promptFeedback', ''))[:200]}")
+            parts = cands[0].get("content", {}).get("parts", [])
+            return "".join(p.get("text", "") for p in parts)
+    if isinstance(last_err, urllib.error.HTTPError) and last_err.code == 429:
+        raise RuntimeError("Gemini: đã hết lượt miễn phí trong ngày/phút – thử lại sau hoặc giảm số từ khóa")
+    raise RuntimeError(f"Gemini: không gọi được mẫu nào ({', '.join(models)}): {last_err}")
+
+
+def call_json(prompt: str, cfg: dict, max_tokens: int = 4000, transport=None):
     if transport:                       # dùng cho kiểm thử
+        body = {"model": "test", "max_tokens": max_tokens, "messages": [{"role": "user", "content": prompt}]}
         return _extract_json(transport(body))
-    req = urllib.request.Request(API_URL, data=json.dumps(body).encode("utf-8"), method="POST", headers={
-        "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-    with urllib.request.urlopen(req, timeout=int(acfg.get("timeout", 120))) as r:
-        data = json.loads(r.read().decode("utf-8"))
-    text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+    prov = provider(cfg)
+    if prov is None:
+        raise AINotConfigured("Chưa có khóa AI (Gemini miễn phí hoặc Claude) – vào Cài đặt để nhập")
+    text = _call_claude(prompt, cfg, max_tokens) if prov == "claude" else _call_gemini(prompt, cfg, max_tokens)
     return _extract_json(text)
 
 
