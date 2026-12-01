@@ -279,10 +279,12 @@ class TestBackends(unittest.TestCase):
     def test_google_cell_encoding(self):
         self.assertEqual(GoogleSheetsBackend._cell("=IMPORTXML(x)"), "'=IMPORTXML(x)")
         self.assertEqual(GoogleSheetsBackend._cell("-5% giảm"), "'-5% giảm")
-        f = GoogleSheetsBackend._cell(Link('https://a.b/c?x="1"', "Mở"))
-        self.assertTrue(f.startswith("=HYPERLINK("))
-        m = HYPERLINK_RE.match(f)
+        self.assertEqual(GoogleSheetsBackend._cell(Link("https://detail.1688.com/offer/1.html", "Mở")),
+                         "https://detail.1688.com/offer/1.html")      # không dùng công thức (tránh #ERROR! theo ngôn ngữ)
+        m = HYPERLINK_RE.match('=HYPERLINK("https://a.b/c?x=""1""","Mở")')   # vẫn đọc được link cũ dạng công thức
         self.assertEqual(m.group(1).replace('""', '"'), 'https://a.b/c?x="1"')
+        m = HYPERLINK_RE.match('=HYPERLINK("https://a.b";"Mở")')
+        self.assertEqual(m.group(1), "https://a.b")
         self.assertEqual(GoogleSheetsBackend._cell(12.5), 12.5)
 
 
@@ -388,7 +390,8 @@ class TestGoogleBackendFlow(unittest.TestCase):
         run_pipeline(CFG, backend=GoogleSheetsBackend(sheet_id="x", client=client))
         ws = client.ss.ws[TAB_PRODUCTS]
         h = ws.values[0]
-        self.assertTrue(str(ws.values[1][h.index("Video tốt nhất")]).startswith("=HYPERLINK("))
+        self.assertTrue(str(ws.values[1][h.index("Video tốt nhất")]).startswith("https://"))
+        self.assertFalse(any(str(c).startswith("=") for r in ws.values for c in r))
         ws.values[1][h.index("Kết quả test")] = "ROAS 2.1"
         user_rule = {"ranges": [{"sheetId": ws.id}], "booleanRule": {"condition": {"type": "NUMBER_GREATER", "values": [{"userEnteredValue": "80"}]}}}
         client.ss.rules[ws.id].append(user_rule)

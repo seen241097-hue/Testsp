@@ -203,7 +203,9 @@ class GoogleSheetsBackend:
         if v is None:
             return ""
         if isinstance(v, Link):
-            return f'=HYPERLINK("{_q(v.url)}","{_q(v.label or v.url)}")'
+            # Ghi link dạng chữ: Sheets tự nhận thành link bấm được, không phụ thuộc ngôn ngữ của file
+            # (công thức HYPERLINK dùng dấu "," sẽ lỗi #ERROR! ở file đặt ngôn ngữ Tiếng Việt).
+            return v.url
         if isinstance(v, Formula):
             return str(v)
         if isinstance(v, datetime):
