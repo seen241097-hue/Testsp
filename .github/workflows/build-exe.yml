@@ -1,0 +1,38 @@
+# Tự động đóng gói ProductScout.exe trên máy Windows của GitHub (không cần cài Python trên máy bạn).
+# Tự chạy mỗi khi đẩy mã lên nhánh main (hoặc bấm Run workflow ở tab Actions).
+# Tải file: tab Actions → lần chạy mới nhất → mục Artifacts → "ProductScout-windows".
+name: Build ProductScout.exe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cài thư viện
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Kiểm thử
+        run: python -m pytest -q
+      - name: Đóng gói
+        run: >
+          pyinstaller --noconfirm --clean --onefile --name ProductScout --icon assets/icon.ico
+          --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input"
+          app.py
+      - name: Thử khởi động .exe (chế độ dòng lệnh, dữ liệu minh họa)
+        shell: pwsh
+        run: |
+          $env:PRODUCT_SCOUT_DATA = "$env:RUNNER_TEMP\scout-data"
+          .\dist\ProductScout.exe --mode sample --sink xlsx
+          if (!(Test-Path "$env:RUNNER_TEMP\scout-data\output\ket_qua.xlsx")) { throw "Không tạo được file kết quả" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProductScout-windows
+          path: dist/ProductScout.exe

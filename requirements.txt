@@ -1,0 +1,6 @@
+# Bắt buộc để ghi Google Sheets
+gspread>=6.0,<7
+# Để xuất file Excel cục bộ (chạy thử không cần Google)
+openpyxl>=3.1
+# Kiểm thử (tùy chọn)
+pytest>=8

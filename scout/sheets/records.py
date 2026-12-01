@@ -1,0 +1,158 @@
+"""Chuyển kết quả phân tích thành các dòng cho từng tab."""
+from __future__ import annotations
+
+from ..economics import COST_LABELS
+from ..matching import RANK_LABEL
+from ..models import PLATFORM_LABEL, Product, Video
+from ..scoring import COMPONENT_LABELS
+from ..signals import intent_ratio
+from ..util import fmt_vn, now_vn
+from .merge import Link
+
+# Cột phụ thuộc nguồn 1688 / thị trường – để trống (giữ số cũ) nếu nguồn đó lỗi trong lần chạy này
+DERIVED_COLS = [
+    "Trạng thái", "Điểm (100)", "Giá vốn về kho", "Giá bán dự kiến",
+    "CPA hòa vốn – Thận trọng", "CPA hòa vốn – Cơ sở", "CPA hòa vốn – Lạc quan",
+    "Lãi sau QC – Thận trọng", "Lãi sau QC – Cơ sở", "Lãi sau QC – Lạc quan",
+    "Lý do đề xuất", "Rủi ro chính", "Cần kiểm tra trước khi nhập", "Góc quảng cáo thử",
+    "Chi tiết chấm điểm", "Nguồn 1688 khớp nhất", "Nhãn nguồn", "Thị trường VN (quan sát)", "Giả định đang dùng",
+]
+
+
+def _r(x, nd=0):
+    return None if x is None else round(x, nd) if nd else int(round(x))
+
+
+def _feat(d: dict) -> str:
+    return "; ".join(f"{k}={v}" for k, v in d.items())
+
+
+def best_video(p: Product) -> Video | None:
+    if not p.videos:
+        return None
+    return max(p.videos, key=lambda v: (v.passes_filter, intent_ratio(v) or 0, v.views_per_day or 0))
+
+
+def product_record(p: Product, cfg: dict, failed_upstream: list[str]) -> dict:
+    sc = p.economics.get("scenarios", {})
+    w = cfg.get("scoring", {}).get("weights", {})
+    tot = sum(w.values()) or 1
+    detail = [f"{COMPONENT_LABELS[k]}: {v:.0f} × {w.get(k, 0) / tot:.0%}" for k, v in p.score_parts.items()]
+    bv = best_video(p)
+    s = p.best_source
+    assumptions = []
+    if p.economics.get("price_basis"):
+        assumptions.append("Giá bán: " + p.economics["price_basis"])
+    if p.economics.get("assumptions"):
+        assumptions.append("GIẢ ĐỊNH: " + ", ".join(p.economics["assumptions"]))
+    if p.economics.get("missing_soft"):
+        assumptions.append("Dùng mặc định cho: " + ", ".join(p.economics["missing_soft"]))
+    rec = {
+        "ID sản phẩm": p.id, "Tên sản phẩm": p.name, "Ngành hàng": p.category,
+        "Trạng thái": p.status, "Điểm (100)": p.score,
+        "Giá vốn về kho": _r(p.economics.get("landed_cost")), "Giá bán dự kiến": _r(p.expected_price),
+        "Lý do đề xuất": p.reason, "Rủi ro chính": "\n".join(f"• {x}" for x in p.risks),
+        "Cần kiểm tra trước khi nhập": "\n".join(f"• {x}" for x in p.to_verify) or "—",
+        "Góc quảng cáo thử": p.ad_angle,
+        "Chi tiết chấm điểm": "\n".join(detail + ["—"] + p.score_reasons),
+        "Nguồn 1688 khớp nhất": Link(s.url, s.supplier or "1688") if s else None,
+        "Nhãn nguồn": s.match_label if s else ("Không có biến thể phù hợp" if p.sources else "Chưa có nguồn"),
+        "Video tốt nhất": Link(bv.url, PLATFORM_LABEL.get(bv.platform, bv.platform)) if bv else None,
+        "ID video liên quan": ", ".join(v.id for v in p.videos),
+        "ID nguồn 1688": ", ".join(o.id for o in sorted(p.sources, key=lambda o: (o.rank == 0, o.rank)) if o.rank) or None,
+        "ID listing VN": ", ".join(l.id for l in p.listings) or None,
+        "Thị trường VN (quan sát)": p.market.get("observed"),
+        "Giả định đang dùng": "\n".join(assumptions),
+        "Nhãn dữ liệu": ", ".join(sorted(p.data_labels)),
+        "Mới / Đã gặp": "Mới" if p.is_new else "Đã gặp trước",
+        "Lần đầu tìm thấy": p.first_seen or None,
+        "Số lần xuất hiện": p.times_seen,
+        "Cập nhật lúc": fmt_vn(now_vn()),
+    }
+    for key, label in (("than_trong", "Thận trọng"), ("co_so", "Cơ sở"), ("lac_quan", "Lạc quan")):
+        x = sc.get(key)
+        rec[f"CPA hòa vốn – {label}"] = _r(x["breakeven_cpa"]) if x else None
+        rec[f"Lãi sau QC – {label}"] = _r(x["profit_after_ads"]) if x else None
+    if failed_upstream:
+        for c in DERIVED_COLS:
+            rec[c] = None
+    return rec
+
+
+def video_record(v: Video) -> dict:
+    intent = sum(v.intent_counts.values()) if v.total_comments_analyzed else None
+    return {
+        "ID video": v.id, "Nền tảng": PLATFORM_LABEL.get(v.platform, v.platform), "Link": Link(v.url, "Mở video"),
+        "Kênh": v.channel, "Ngày đăng": fmt_vn(v.posted_at), "Thời điểm lấy số liệu": fmt_vn(v.fetched_at),
+        "Lượt xem": v.views, "Thích": v.likes, "Bình luận": v.comments, "Chia sẻ": v.shares,
+        "Tỷ lệ tương tác": _r(v.engagement_rate, 4), "Xem TB/ngày": _r(v.views_per_day),
+        "Cách tính / chỉ số thiếu": v.calc_note,
+        "BL đã phân tích": v.total_comments_analyzed or None, "BL ý định mua": intent,
+        "Chi tiết ý định": ", ".join(f"{k}: {n}" for k, n in v.intent_counts.items()) or ("Chỉ có BL xã giao" if v.total_comments_analyzed else "Chưa có bình luận"),
+        "Đạt ngưỡng lọc": v.filter_note, "Từ khóa": v.keyword, "Ngành hàng": v.category,
+        "ID sản phẩm": v.product_id or "Chưa gán sản phẩm", "Tên sản phẩm trong video": v.product_name,
+        "Đặc điểm nhận dạng": _feat(v.features) + (f" | biến thể: {_feat(v.variant)}" if v.variant else ""),
+        "Mốc thời gian thấy SP": v.product_timestamp, "Nhãn dữ liệu": v.data_label,
+    }
+
+
+def source_records(p: Product) -> list[dict]:
+    out = []
+    for o in p.sources:
+        out.append({
+            "ID nguồn": o.id, "ID sản phẩm": p.id, "Vai trò": RANK_LABEL.get(o.rank, ""),
+            "Link 1688": Link(o.url, "Mở 1688"), "Nhà cung cấp": o.supplier, "Tiêu đề": o.title,
+            "Mã mẫu": o.model_code, "Biến thể": o.variant_text,
+            "Giá theo biến thể & SL (CNY)": o.unit_price_cny, "Cách lấy giá": o.price_note,
+            "MOQ": o.moq, "Ship nội địa TQ (CNY)": o.cn_ship_cny, "Cân nặng (kg)": o.weight_kg,
+            "Mức độ khớp": o.match_label, "Điểm khớp": round(o.match_score, 3),
+            "Bằng chứng đối chiếu": o.evidence, "Thời điểm kiểm tra": fmt_vn(o.checked_at), "Nhãn dữ liệu": o.data_label,
+        })
+    return out
+
+
+def listing_record(l) -> dict:
+    return {
+        "ID listing": l.id, "ID sản phẩm": l.product_id or "Chưa gán", "Sàn": PLATFORM_LABEL.get(l.platform, l.platform),
+        "Link": Link(l.url, "Mở listing"), "Tiêu đề": l.title, "Shop": l.shop, "Biến thể": l.variant_text,
+        "Giá (VND)": _r(l.price_vnd), "Đã bán": l.sold, "Đánh giá (sao)": l.rating, "Số đánh giá": l.reviews,
+        "Loại": l.match_type, "Thời điểm lấy số liệu": fmt_vn(l.fetched_at), "Nhãn dữ liệu": l.data_label,
+    }
+
+
+def config_records(cfg: dict, keywords: list[dict]) -> list[dict]:
+    t = fmt_vn(now_vn())
+    rows = []
+
+    def add(group, key, value, kind, desc=""):
+        if isinstance(value, list):
+            value = ", ".join(str(x) for x in value)
+        rows.append({"Nhóm": group, "Khóa": key, "Giá trị": value, "Loại dữ liệu": kind, "Mô tả": desc, "Cập nhật lúc": t})
+
+    run = cfg.get("run", {})
+    for k in ("keywords", "categories", "days_back", "platforms", "mode", "order_qty"):
+        add("Chạy", f"run.{k}", run.get(k), "Thiết lập")
+    for kw in keywords:
+        add("Từ khóa", f"kw.{kw['vi']}", kw["zh"] or "(chưa dịch được)", "Sinh tự động",
+            "Thiếu từ điển: " + ", ".join(kw["missing"]) if kw["missing"] else "Từ khóa tiếng Trung để tìm Douyin/1688")
+    for plat, f in cfg.get("filters", {}).items():
+        for k, v in f.items():
+            if k == "categories":
+                for cat, cf in v.items():
+                    for k2, v2 in cf.items():
+                        add("Ngưỡng lọc", f"filters.{plat}.{cat}.{k2}", v2, "Thiết lập")
+            else:
+                add("Ngưỡng lọc", f"filters.{plat}.{k}", v, "Thiết lập")
+    verified = set(cfg.get("costs", {}).get("verified_cost_keys", []))
+    for k, v in cfg.get("costs", {}).items():
+        if k == "verified_cost_keys":
+            continue
+        add("Chi phí", f"costs.{k}", v, "Dữ liệu thực tế" if k in verified else "GIẢ ĐỊNH", COST_LABELS.get(k, ""))
+    for sk, sc in cfg.get("scenarios", {}).items():
+        for k, v in sc.items():
+            add("Kịch bản", f"scenarios.{sk}.{k}", v, "GIẢ ĐỊNH" if k != "label" else "Thiết lập")
+    for k, v in cfg.get("scoring", {}).get("weights", {}).items():
+        add("Trọng số", f"weights.{k}", v, "Thiết lập", COMPONENT_LABELS.get(k, ""))
+    for k, v in cfg.get("scoring", {}).get("thresholds", {}).items():
+        add("Ngưỡng trạng thái", f"thresholds.{k}", v, "Thiết lập")
+    return rows

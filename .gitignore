@@ -1,0 +1,12 @@
+.env
+config.toml
+secrets/
+output/
+__pycache__/
+.pytest_cache/
+.build-venv/
+build/
+dist/
+*.spec
+ProductScout.exe
+lich_su_san_pham*.json

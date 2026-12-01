@@ -1,0 +1,187 @@
+# Product Scout: TikTok VN / Douyin → 1688 → Thị trường VN → Google Sheets
+
+Công cụ này giúp trả lời 4 câu hỏi cho từng mẫu sản phẩm: **có đáng bỏ tiền ra test không, vì sao, nhập ở đâu, và được chi tối đa bao nhiêu tiền quảng cáo cho mỗi đơn trước khi hòa vốn (CPA hòa vốn)**.
+
+Quy trình gồm 4 bước:
+1. **Video**: lấy số liệu video TikTok VN và Douyin, tính tỷ lệ tương tác và lượt xem trung bình mỗi ngày, tách bình luận có ý định mua (hỏi giá, hỏi nơi mua, hỏi màu/size) khỏi bình luận xã giao, rồi gộp các video nói về cùng một mẫu.
+2. **1688**: đối chiếu từng đặc điểm với sản phẩm trong video và gắn một trong 3 nhãn *Đã xác minh đúng mẫu*, *Cần xác minh* hoặc *Mẫu tương tự*. Giá được lấy theo **đúng biến thể và bậc số lượng đặt**.
+3. **Thị trường VN**: tham chiếu listing trên Shopee và TikTok Shop, tính giá vốn về kho, lãi trước quảng cáo, CPA hòa vốn và lãi sau quảng cáo theo 3 kịch bản, chấm điểm trên thang 100 rồi gắn trạng thái.
+4. **Google Sheets**: ghi ra 6 tab. Mỗi bản ghi có ID cố định nên chạy lại chỉ cập nhật dòng cũ, không sinh dòng trùng và không đụng đến các cột bạn nhập tay.
+
+## 0. Dùng như ứng dụng Windows (.exe)
+
+**Tạo file .exe (chỉ cần làm một lần), chọn một trong hai cách:**
+- **Cách A – trên máy bạn:** bấm đúp `build_exe.bat`. Nếu máy chưa có Python 3.11 trở lên, script sẽ thử cài bằng winget. Sau khoảng 3–5 phút, file `ProductScout.exe` xuất hiện ngay trong thư mục.
+- **Cách B – không cần cài gì:** đẩy thư mục này lên một repo GitHub (để chế độ riêng tư), vào tab **Actions**, chọn **Build ProductScout.exe**, bấm **Run workflow**, rồi tải `ProductScout-windows` ở mục Artifacts.
+
+**Dùng hằng ngày:**
+1. Bấm đúp `ProductScout.exe`. Một cửa sổ đen hiện ra (đóng cửa sổ này là thoát app) và trình duyệt tự mở giao diện.
+2. Lần đầu, vào tab **Cài đặt** và nhập các thông tin sau, rồi bấm **Lưu cài đặt**:
+   - **Apify token**: dùng để tự tìm video, nguồn 1688 và listing Shopee.
+   - **Claude API key**: dùng để tách đúng từng mẫu sản phẩm. Không bắt buộc nhưng nên có.
+   - **Link Google Sheets** và **file service account .json** (cách lấy ở mục 3).
+3. Từ các lần sau, bạn chỉ cần **điền từ khóa** rồi bấm **Chạy phân tích**.
+4. Ô **"Loại bỏ sản phẩm đã tìm thấy ở lần trước"** được bật sẵn. Sản phẩm đã gặp ở các lần trước sẽ bị loại trước khi tìm 1688 và Shopee, nên không tốn phí cho chúng. Dòng cũ của sản phẩm đó trên Google Sheets (kèm ghi chú của bạn) được giữ nguyên.
+
+Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\ProductScout`. Nút **Mở thư mục dữ liệu** trong tab Cài đặt mở thẳng thư mục này.
+
+### Cách tool tự tìm
+1. **Video:** tìm theo từ khóa tiếng Việt trên TikTok VN (kèm bình luận) và theo từ khóa tiếng Trung tự sinh trên Douyin, thông qua các actor của Apify.
+2. **Nhận diện sản phẩm:** Claude đọc caption và hashtag, rồi ghi lại tên mẫu, đặc điểm, từ khóa tìm 1688 và từ khóa tìm Shopee. Các video cùng một mẫu được gộp lại. Nếu chưa có khóa AI, video được gom theo từ khóa và ghi rõ "chưa nhận diện mẫu".
+3. **Lọc trùng với lịch sử:** dựa trên các tiêu chí theo thứ tự: trùng ID, trùng video, trùng mã mẫu, đặc điểm giống từ 60% trở lên, hoặc tên gần trùng.
+4. **Tìm nguồn và thị trường:** với tối đa 10 sản phẩm có tín hiệu tốt nhất (đổi trong `config.toml`, mục `[auto]`), tool tìm 1688 theo từ khóa tiếng Trung và Shopee VN theo từ khóa tiếng Việt. AI đọc tiêu đề 1688 để đối chiếu đặc điểm, và loại các listing Shopee không liên quan.
+5. **Chấm điểm và ghi Google Sheets:** giống chế độ CSV.
+
+**Giới hạn cần biết:**
+- Nguồn 1688 tìm tự động chỉ có tiêu đề và bậc giá, không có chi tiết SKU, nên nhãn nguồn thường là **"Cần xác minh"**. Đây là chủ ý: tool không tự khẳng định đúng mẫu khi chưa có bằng chứng. Danh sách vẫn được xếp theo điểm, để bạn biết nên xin ảnh hoặc đặt mẫu sản phẩm nào trước.
+- TikTok Shop VN chưa có trong phần tự tìm. Bạn vẫn có thể nhập listing TikTok Shop qua CSV.
+- Các actor Apify do bên thứ ba viết và có thể đổi tên trường. Nếu một nguồn báo lỗi, xem tab NHẬT KÝ, rồi đổi `actor` hoặc `input` trong `config.toml`. Bạn tự chịu trách nhiệm tuân thủ điều khoản của nền tảng và của actor.
+- **Chi phí** tính theo bảng giá Apify và Anthropic. Với mặc định 30 video mỗi từ khóa và 10 sản phẩm mỗi lần chạy, mỗi từ khóa tốn khoảng vài chục cent đến khoảng 1 USD, tùy actor. Nên chạy thử 1 từ khóa trước để xem mức phí thực tế trên Apify Console.
+
+---
+
+## 1. Cài đặt (một lần)
+
+Cần Python 3.11 trở lên.
+
+```bash
+cd product-scout
+python -m venv .venv
+# Windows:  .venv\Scripts\activate      macOS/Linux:  source .venv/bin/activate
+pip install -r requirements.txt
+copy config.example.toml config.toml      # macOS/Linux: cp config.example.toml config.toml
+copy .env.example .env                    # macOS/Linux: cp .env.example .env
+```
+
+## 2. Chạy thử ngay bằng "Dữ liệu minh họa" (không cần tài khoản nào)
+
+```bash
+python run.py --mode sample --sink xlsx
+```
+Kết quả được ghi ra `output/ket_qua.xlsx`. File có 6 tab giống hệt bản Google Sheets, tab **SẢN PHẨM ĐỀ XUẤT** nằm đầu tiên.
+Toàn bộ link, số liệu và nhà cung cấp trong `sample_data/` đều là **giả lập**, cột "Nhãn dữ liệu" của mọi dòng đều ghi "Dữ liệu minh họa".
+
+Để mở giao diện, chạy `python run.py --web` (hoặc bấm đúp `chay_giao_dien.bat` trên Windows), rồi vào http://127.0.0.1:8765.
+Trên giao diện, bạn chọn từ khóa, ngành hàng, khoảng thời gian, nền tảng và nơi xuất kết quả, sau đó bấm **Chạy phân tích**. Giao diện hiển thị thanh tiến độ, bảng kết quả và danh sách nguồn đang lỗi hoặc bị bỏ qua.
+
+## 3. Cấp quyền ghi Google Sheets
+
+1. Vào https://console.cloud.google.com, tạo một Project mới (hoặc dùng Project có sẵn).
+2. Vào **APIs & Services → Library** và bật **Google Sheets API**. Nếu muốn công cụ tự tạo file mới, bật thêm **Google Drive API**.
+3. Vào **APIs & Services → Credentials → Create credentials → Service account**. Đặt tên rồi bấm Done.
+4. Mở service account vừa tạo, chọn **Keys → Add key → JSON**. Lưu file tải về vào `secrets/service_account.json`.
+5. Tạo một Google Sheets trống, bấm **Chia sẻ** và thêm email của service account (dạng `ten@project.iam.gserviceaccount.com`) với quyền **Người chỉnh sửa**.
+6. Lấy ID trong link `https://docs.google.com/spreadsheets/d/<ID>/edit` rồi điền vào `.env`:
+   ```
+   GOOGLE_SERVICE_ACCOUNT_FILE=secrets/service_account.json
+   GOOGLE_SHEET_ID=<ID>
+   ```
+7. Chạy:
+   ```bash
+   python run.py --mode sample --sink google
+   ```
+   Lệnh này kiểm tra quyền ghi bằng dữ liệu minh họa. Khi chạy thật, đặt `mode = "live"` (xem mục 5).
+
+> Mọi thông tin xác thực đều nằm trong `.env` và thư mục `secrets/`. Cả hai đã có trong `.gitignore`.
+
+## 4. Phần nào tự động, phần nào cần tài khoản, phần nào nhập tay
+
+| Nền tảng | Tự động được ngay | Cần tài khoản/API | Chế độ nhập thay thế (đã chạy được) |
+|---|---|---|---|
+| **TikTok VN – video** | Chưa | API chính thức duy nhất có tìm kiếm video là **TikTok Research API**. API này chỉ cấp cho nhà nghiên cứu phi lợi nhuận ở Mỹ, châu Âu, Canada và Brazil, nên **doanh nghiệp bán hàng tại VN gần như không đủ điều kiện**. Mã kết nối đã có sẵn và tự chạy nếu `.env` có `TIKTOK_CLIENT_KEY/SECRET`. Cách thực tế hơn là mua dữ liệu từ nhà cung cấp được cấp phép, xuất CSV rồi đưa vào `videos.csv` | `input/videos.csv` (dán link và số liệu, hoặc file xuất từ nhà cung cấp dữ liệu) |
+| **TikTok VN – bình luận** | Chưa | Như trên (endpoint bình luận của Research API) | `input/comments.csv` |
+| **Douyin** | Không | Douyin không có API tìm kiếm công khai cho bên thứ ba | `input/videos.csv` + `comments.csv` |
+| **Nhận diện sản phẩm trong video** | Một phần: tự gộp video theo mã mẫu hoặc độ giống đặc điểm | Có thể gắn thêm mô hình thị giác sau | Ghi đặc điểm vào cột `features` (hoặc `video_products.csv` đối với video lấy từ API) |
+| **1688** (từ khóa, tìm bằng ảnh) | Chưa | 1688 Open Platform hoặc nhà cung cấp dữ liệu được cấp phép | `input/nguon_1688.csv` |
+| **Shopee VN** | Không: Open Platform chỉ cho phép đọc dữ liệu shop của chính bạn | Nhà cung cấp dữ liệu được cấp phép | `input/thi_truong_vn.csv` |
+| **TikTok Shop VN** | Không: Partner API chỉ dùng cho shop của bạn | Như trên | `input/thi_truong_vn.csv` |
+| **Đối chiếu, chi phí, CPA, chấm điểm, Google Sheets, nhật ký** | **Có** | Chỉ cần Google service account | – |
+
+Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong thư mục `input/` (đã có sẵn dòng tiêu đề). Từ đó trở đi, toàn bộ phần phân tích chạy tự động.
+
+## 5. Chạy với dữ liệu thật
+
+1. Điền các file trong `input/`. Có thể mở `sample_data/*.csv` để xem ví dụ từng cột.
+2. Trong `config.toml`, đặt `mode = "live"` và `type = "google"`. Chỉnh từ khóa, ngưỡng lọc và chi phí theo thực tế.
+3. Chạy `python run.py` hoặc dùng giao diện.
+
+### Định dạng các cột quan trọng
+- `features` (đặc điểm nhận dạng) và `attributes` (đặc điểm nguồn 1688): viết theo dạng `khóa=giá trị`, ngăn cách bằng `;`. Hai bên **phải dùng cùng tên khóa** thì mới đối chiếu được. Ví dụ:
+  `kiểu=kẹp nách; khóa=khóa kéo; dây=xích tháo rời móc 2 đầu; ngăn=1 ngăn chính + 1 ngăn khóa kéo trong`
+  Với túi xách, ba khóa `ngăn`, `khóa`, `dây` được tính trọng số gấp đôi. Có thể đổi trong `[matching]`.
+- `variant` (biến thể): ví dụ `màu=đen; size=nhỏ`. Giá nhập chỉ lấy từ dòng 1688 có cùng biến thể.
+- `price_tiers` (bậc giá 1688, đơn vị CNY): `2-49:28|50-199:25|200+:23`. Bậc giá được chọn theo `order_qty` trong cấu hình.
+- `link_to` (trong nguon_1688.csv và thi_truong_vn.csv): ghi **mã mẫu**, `product_key` hoặc **link video** để gắn dòng đó vào đúng sản phẩm.
+- `sample_checked`: ghi `có` nếu bạn đã kiểm tra hàng mẫu.
+- `match_type` (listing VN): `cùng mẫu` hoặc `tương tự`.
+- Ô nào chưa có số liệu thì để trống. Công cụ sẽ ghi rõ chỉ số bị thiếu và cách tính đã dùng.
+
+## 6. Quy tắc tính toán
+
+- **Tỷ lệ tương tác** = (thích + bình luận + chia sẻ) / lượt xem. Thiếu chỉ số nào thì bỏ chỉ số đó và ghi rõ trong cột "Cách tính / chỉ số thiếu".
+- **Xem TB/ngày** = lượt xem / số ngày từ lúc đăng đến lúc lấy số liệu (tối thiểu tính là 1 ngày).
+- **Giá vốn về kho** = tiền hàng + ship nội địa TQ + phí dịch vụ (% tiền hàng) + cước TQ→VN theo kg + thuế/phí nhập khẩu (% tiền hàng).
+- **Lãi trước quảng cáo** = giá bán − giá vốn − phí sàn − phí thanh toán − đóng gói − hỗ trợ ship − dự phòng hoàn (tỷ lệ hoàn × chi phí mỗi đơn hoàn) − chi phí khác. Mỗi khoản chỉ được tính đúng một lần.
+- **CPA hòa vốn** = lãi trước quảng cáo của một đơn thành công (nếu âm thì ghi 0). Đây là số tiền quảng cáo tối đa cho một đơn để đơn đó hòa vốn.
+- **3 kịch bản** (Thận trọng / Cơ sở / Lạc quan): khác nhau ở giá bán (p25, trung vị hoặc p75 của các listing cùng mẫu), tỷ lệ hoàn, hệ số cước và CPA dự kiến dùng để tính lãi sau quảng cáo.
+- **Điểm 100** gồm 5 thành phần: nhu cầu, biên lợi nhuận, cạnh tranh, độ chắc chắn nguồn hàng và khả năng làm nội dung. Trọng số chỉnh trong `[scoring.weights]`. Lượt xem chỉ chiếm một phần nhỏ của điểm nhu cầu, phần chính là lượt bán trên sàn và bình luận có ý định mua.
+- **Trạng thái**:
+  - *Cần xác minh*: nguồn hàng chưa đạt nhãn "Đã xác minh đúng mẫu" hoặc chưa có giá đúng biến thể.
+  - *Tạm bỏ*: lỗ ngay từ trước quảng cáo, hoặc điểm dưới ngưỡng.
+  - *Ưu tiên test*: điểm ≥ 70.
+  - *Test nhỏ*: điểm ≥ 50.
+- Mọi khoản chi phí chưa được khai trong `verified_cost_keys` đều được ghi là **GIẢ ĐỊNH** trên tab CẤU HÌNH và trong cột "Giả định đang dùng".
+
+## 7. Cách đồng bộ bảng tính
+
+- Mỗi bản ghi có ID cố định: `P-…` cho sản phẩm, `V-<nền tảng>-<id video>` cho video, `S-1688-<offer>-<biến thể>` cho nguồn hàng, `L-<sàn>-<id>` cho listing. Chạy lại thì cập nhật đúng dòng đó.
+- **Các cột nhập tay có tiêu đề nền vàng**: Quyết định test, Ngày test, Ngân sách thực tế, Kết quả test, Ghi chú. Công cụ không bao giờ ghi vào các cột này. Cột bạn tự thêm vào bảng cũng được giữ nguyên.
+- Nếu lần chạy mới không lấy được một giá trị, giá trị cũ được giữ lại. Nếu nguồn 1688 hoặc nguồn thị trường bị lỗi cả lần, các cột điểm, trạng thái, chi phí và CPA giữ nguyên số của lần trước, và nhật ký ghi rõ lý do.
+- Mỗi nguồn được thử lại tối đa 3 lần. Một nguồn lỗi thì các nguồn còn lại vẫn chạy tiếp. Tab NHẬT KÝ ghi từng nguồn và từng tab: thêm mới bao nhiêu dòng, cập nhật bao nhiêu dòng, lỗi gì, thử lại mấy lần.
+- Giờ hiển thị theo múi giờ Việt Nam. Bảng có sẵn bộ lọc, định dạng tiền ₫ và ¥, và tô màu theo trạng thái.
+- Dữ liệu chữ bắt đầu bằng `=`, `+`, `-`, `@` được ghi dưới dạng văn bản, không bao giờ thành công thức.
+
+## 8. Kiểm thử
+
+```bash
+python -m pytest -q
+```
+Bộ kiểm thử gồm 23 trường hợp:
+- Dữ liệu thiếu chỉ số
+- Phân loại bình luận tiếng Việt và tiếng Trung
+- Ngưỡng lọc riêng theo nền tảng và ngành hàng
+- Mẫu 1688 gần giống: khác kiểu khóa thì bị gắn "Mẫu tương tự"
+- Biến thể rẻ hơn không bị lấy làm giá nhập
+- Tính CPA hòa vốn khớp với số tính tay
+- Chạy đồng bộ hai lần: không trùng dòng, không mất ghi chú nhập tay hay cột tự thêm
+- Một nguồn lỗi: các nguồn khác vẫn chạy và số cũ không bị xóa
+- Xuất Excel
+- Luồng Google Sheets trên bản mô phỏng: không nhân bản quy tắc màu, giữ quy tắc của người dùng, tab đề xuất nằm đầu
+- Chế độ tự tìm (Apify và AI được mô phỏng): bỏ dòng hồ sơ và dòng gợi ý, chọn đúng bậc giá 1688, loại listing không liên quan
+- Lọc trùng qua 3 lần chạy: lần 2 không gọi lại AI và không tìm lại 1688 cho sản phẩm cũ; lần 3 chỉ xử lý sản phẩm mới; vẫn nhận ra mẫu cũ khi AI đặt tên khác
+- Thiếu khóa AI hoặc thiếu Apify token: tool báo bỏ qua, không dừng giữa chừng
+
+## 9. Cấu trúc mã
+
+```
+app.py                       điểm khởi động ProductScout.exe
+run.py                       CLI và giao diện web (--web)
+build_exe.bat                đóng gói .exe trên Windows
+.github/workflows/           đóng gói .exe trên GitHub Actions
+scout/auto_search.py         tự tìm: video → nhận diện → 1688 → Shopee
+scout/history.py             lịch sử, lọc sản phẩm đã tìm
+scout/ai.py                  Claude API: nhận diện sản phẩm
+scout/providers/apify.py     kết nối Apify
+scout/pipeline.py            điều phối 4 bước, thử lại, nhật ký
+scout/signals.py             chỉ số video, phân loại bình luận, ngưỡng lọc
+scout/dedupe.py              gộp video cùng mẫu
+scout/matching.py            đối chiếu 1688, nhãn khớp, giá đúng biến thể
+scout/economics.py           giá vốn, lãi, CPA hòa vốn, 3 kịch bản
+scout/scoring.py             thị trường VN, điểm 100, trạng thái, góc quảng cáo
+scout/keywords.py            từ khóa Việt → Trung
+scout/providers/             CSV nhập tay, TikTok Research API
+scout/sheets/                schema các tab, hợp nhất dòng, Google Sheets / Excel
+sample_data/                 Dữ liệu minh họa
+input/                       mẫu CSV trống cho dữ liệu thật
+tests/                       kiểm thử
+```

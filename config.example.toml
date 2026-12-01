@@ -1,0 +1,149 @@
+# =====================================================================
+# CẤU HÌNH MẪU – sao chép thành config.toml rồi chỉnh theo nhu cầu.
+# Mọi chi phí có ghi "GIẢ ĐỊNH" là số ước tính, chưa phải dữ liệu thực tế.
+# Thông tin xác thực (API key, file service account) KHÔNG để ở đây,
+# mà để trong file .env (xem .env.example).
+# =====================================================================
+
+[run]
+keywords = ["túi xách nữ", "túi du lịch", "phụ kiện túi"]
+categories = ["túi xách nữ", "túi du lịch", "phụ kiện"]
+days_back = 30                 # mặc định ưu tiên video 30 ngày gần nhất
+platforms = ["tiktok_vn", "douyin"]
+mode = "sample"                # "auto" = tự tìm (Apify + AI); "live" = CSV nhập tay/API; "sample" = Dữ liệu minh họa
+hide_seen = true               # loại bỏ sản phẩm đã tìm thấy ở các lần chạy trước (chế độ auto/live)
+order_qty = 50                 # số lượng định nhập test (để chọn đúng bậc giá 1688)
+timezone = "Asia/Ho_Chi_Minh"
+
+[input]
+# Thư mục chứa file CSV nhập tay (chế độ live) – cùng cấu trúc với sample_data/
+manual_dir = "input"
+
+# ---------------------------------------------------------------------
+# Ngưỡng lọc video. Thứ tự ưu tiên: ngành hàng của nền tảng > nền tảng > default
+# ---------------------------------------------------------------------
+[filters.default]
+max_age_days = 30
+min_views = 10000
+min_engagement_rate = 0.02     # (thích + bình luận + chia sẻ) / lượt xem
+
+[filters.tiktok_vn]
+min_views = 20000
+
+[filters.douyin]
+min_views = 50000              # Douyin lượt xem lớn hơn nên đặt ngưỡng cao hơn
+
+[filters.tiktok_vn.categories."phụ kiện"]
+min_views = 8000
+
+# ---------------------------------------------------------------------
+# Chi phí. Đơn vị ghi rõ trong tên khóa.
+# ---------------------------------------------------------------------
+[costs]
+exchange_rate_vnd_per_cny = 3700        # GIẢ ĐỊNH – cập nhật theo tỷ giá thực tế
+cn_domestic_ship_cny_per_unit = 1.5     # GIẢ ĐỊNH – chỉ dùng khi nguồn 1688 không ghi phí nội địa
+order_service_fee_pct = 0.03            # GIẢ ĐỊNH – phí dịch vụ đặt hàng, % trên tiền hàng
+freight_vnd_per_kg = 32000              # GIẢ ĐỊNH – cước TQ→VN theo kg
+default_weight_kg = 0.4                 # GIẢ ĐỊNH – dùng khi nguồn không có cân nặng
+import_tax_pct = 0.0                    # GIẢ ĐỊNH – thuế/phí NK % trên tiền hàng (nếu nhập chính ngạch)
+platform_fee_pct = 0.14                 # GIẢ ĐỊNH – phí sàn (hoa hồng cố định + dịch vụ), % giá bán
+payment_fee_pct = 0.04                  # GIẢ ĐỊNH – phí thanh toán, % giá bán
+packaging_vnd_per_order = 4000          # GIẢ ĐỊNH
+shipping_subsidy_vnd_per_order = 8000   # GIẢ ĐỊNH – hỗ trợ phí ship cho khách
+return_cost_vnd_per_returned_order = 35000  # GIẢ ĐỊNH – phí ship hoàn + hao hụt mỗi đơn hoàn
+other_vnd_per_order = 2000              # GIẢ ĐỊNH
+fallback_markup = 3.0                   # GIẢ ĐỊNH – giá bán = giá vốn × hệ số khi không có listing tham chiếu
+
+# Danh sách khóa chi phí đã có dữ liệu thực tế (các khóa khác sẽ bị ghi là GIẢ ĐỊNH)
+verified_cost_keys = []
+
+# ---------------------------------------------------------------------
+# 3 kịch bản. price_basis: p25 | median | p75 của giá listing tham chiếu.
+# assumed_cpa_pct_of_price: CPA dự kiến (% giá bán) để tính lãi sau quảng cáo.
+# ---------------------------------------------------------------------
+[scenarios.than_trong]
+label = "Thận trọng"
+price_basis = "p25"
+return_rate = 0.15
+freight_multiplier = 1.2
+assumed_cpa_pct_of_price = 0.30
+
+[scenarios.co_so]
+label = "Cơ sở"
+price_basis = "median"
+return_rate = 0.10
+freight_multiplier = 1.0
+assumed_cpa_pct_of_price = 0.22
+
+[scenarios.lac_quan]
+label = "Lạc quan"
+price_basis = "p75"
+return_rate = 0.06
+freight_multiplier = 1.0
+assumed_cpa_pct_of_price = 0.15
+
+# ---------------------------------------------------------------------
+# Chấm điểm (thang 100). Trọng số tự được chuẩn hóa về tổng = 1.
+# ---------------------------------------------------------------------
+[scoring.weights]
+nhu_cau = 0.25
+bien_loi_nhuan = 0.25
+canh_tranh = 0.15
+nguon_hang = 0.20
+noi_dung = 0.15
+
+[scoring.thresholds]
+uu_tien_test = 70
+test_nho = 50
+
+[matching]
+# Với túi xách: ưu tiên vị trí ngăn, kiểu khóa, cách gắn dây
+priority_keys = ["ngăn", "khóa", "dây"]
+priority_weight = 2.0
+dedupe_similarity = 0.6        # ngưỡng Jaccard đặc điểm để gộp video cùng mẫu
+
+[sink]
+type = "xlsx"                  # "google" hoặc "xlsx" (xuất file Excel cục bộ để chạy thử)
+xlsx_path = "output/ket_qua.xlsx"
+# google_sheet_id lấy từ biến môi trường GOOGLE_SHEET_ID
+
+# Từ khóa Việt → Trung bổ sung (ghi đè/bổ sung từ điển có sẵn)
+[keyword_map]
+"túi kẹp nách" = "腋下包"
+
+# =====================================================================
+# TỰ TÌM (mode = "auto") – nguồn dữ liệu Apify, cần APIFY_TOKEN.
+# Có thể đổi sang actor khác: sửa "actor" và "input". Ký hiệu thay thế:
+# {query} từ khóa, {limit} số kết quả, {comments} số bình luận/video, {days} số ngày.
+# =====================================================================
+[auto]
+videos_per_keyword = 30
+comments_per_video = 20        # 0 = không lấy bình luận (rẻ hơn)
+max_products_per_run = 10      # số sản phẩm tối đa được tìm 1688/Shopee mỗi lần chạy
+offers_per_product = 8
+listings_per_product = 10
+
+[auto.tiktok]
+actor = "clockworks/tiktok-scraper"
+input = { searchQueries = ["{query}"], resultsPerPage = "{limit}", commentsPerPost = "{comments}", proxyCountryCode = "VN" }
+
+[auto.douyin]
+actor = "khadinakbar/douyin-search-scraper"
+input = { searchQueries = ["{query}"], maxResults = "{limit}", mode = "full", includePlayCounts = true, sortBy = "relevance", publishTime = "month" }
+
+[auto.source_1688]
+actor = "datacach/1688-search-scraper"
+input = { keywords = ["{query}"], maxItemsPerKeyword = "{limit}", searchType = "pcmarket", sortBy = "relevance" }
+
+[auto.market_shopee]
+actor = "lentic_clockss/shopee-search-scraper"
+input = { keyword = "{query}", market = "VN", limit = "{limit}" }
+
+# Nhận diện sản phẩm bằng AI (Claude API, cần ANTHROPIC_API_KEY) – khuyến nghị bật
+[ai]
+model = "claude-haiku-5-5"
+batch_size = 15
+timeout = 120
+
+[history]
+similarity = 0.6               # độ giống đặc điểm để coi là cùng sản phẩm đã tìm trước đó

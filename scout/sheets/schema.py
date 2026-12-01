@@ -1,0 +1,109 @@
+"""Định nghĩa các tab và cột trong Google Sheets / file Excel."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+TAB_PRODUCTS = "SẢN PHẨM ĐỀ XUẤT"
+TAB_CONFIG = "CẤU HÌNH"
+TAB_VIDEOS = "VIDEO"
+TAB_SOURCES = "NGUỒN 1688"
+TAB_MARKET = "THỊ TRƯỜNG VN"
+TAB_LOG = "NHẬT KÝ"
+TAB_ORDER = [TAB_PRODUCTS, TAB_CONFIG, TAB_VIDEOS, TAB_SOURCES, TAB_MARKET, TAB_LOG]
+
+STATUS_COLORS = {  # màu nền theo trạng thái / nhãn
+    "Ưu tiên test": "#b7e1cd", "Test nhỏ": "#d2e3fc", "Cần xác minh": "#fce8b2", "Tạm bỏ": "#f4c7c3",
+    "Đã xác minh đúng mẫu": "#b7e1cd", "Mẫu tương tự": "#f4c7c3",
+    "OK": "#b7e1cd", "LỖI": "#f4c7c3", "BỎ QUA": "#eeeeee", "THÀNH CÔNG SAU THỬ LẠI": "#fce8b2",
+}
+
+
+@dataclass(frozen=True)
+class Col:
+    name: str
+    type: str = "text"      # text | link | vnd | cny | pct | int | num | datetime
+    manual: bool = False    # cột người dùng nhập tay – công cụ không bao giờ ghi đè
+    width: int = 120
+    color: bool = False     # tô màu theo STATUS_COLORS
+
+
+@dataclass(frozen=True)
+class Tab:
+    name: str
+    id_col: str
+    cols: tuple
+    mode: str = "upsert"    # upsert | append
+    sort_by: str | None = None
+    sort_desc: bool = True
+
+    @property
+    def names(self):
+        return [c.name for c in self.cols]
+
+
+MANUAL_PRODUCT = (
+    Col("Quyết định test", manual=True, width=130), Col("Ngày test", manual=True, width=110),
+    Col("Ngân sách thực tế", "vnd", manual=True, width=130), Col("Kết quả test", manual=True, width=180),
+    Col("Ghi chú", manual=True, width=200),
+)
+
+PRODUCTS = Tab(TAB_PRODUCTS, "ID sản phẩm", (
+    Col("ID sản phẩm", width=130), Col("Tên sản phẩm", width=220), Col("Ngành hàng"),
+    Col("Trạng thái", color=True, width=120), Col("Điểm (100)", "num", width=90),
+    Col("Giá vốn về kho", "vnd"), Col("Giá bán dự kiến", "vnd"),
+    Col("CPA hòa vốn – Thận trọng", "vnd", width=150), Col("CPA hòa vốn – Cơ sở", "vnd", width=150),
+    Col("CPA hòa vốn – Lạc quan", "vnd", width=150),
+    Col("Lãi sau QC – Thận trọng", "vnd", width=150), Col("Lãi sau QC – Cơ sở", "vnd", width=150),
+    Col("Lãi sau QC – Lạc quan", "vnd", width=150),
+    Col("Lý do đề xuất", width=320), Col("Rủi ro chính", width=300), Col("Cần kiểm tra trước khi nhập", width=300),
+    Col("Góc quảng cáo thử", width=300), Col("Chi tiết chấm điểm", width=360),
+    Col("Nguồn 1688 khớp nhất", "link", width=160), Col("Nhãn nguồn", color=True, width=150),
+    Col("Video tốt nhất", "link", width=140), Col("ID video liên quan", width=200),
+    Col("ID nguồn 1688", width=200), Col("ID listing VN", width=200),
+    Col("Thị trường VN (quan sát)", width=300), Col("Giả định đang dùng", width=300),
+    Col("Nhãn dữ liệu", width=130), Col("Mới / Đã gặp", width=110),
+    Col("Lần đầu tìm thấy", "datetime", width=130), Col("Số lần xuất hiện", "int", width=110),
+    Col("Cập nhật lúc", "datetime", width=130),
+) + MANUAL_PRODUCT, sort_by="Điểm (100)")
+
+VIDEOS = Tab(TAB_VIDEOS, "ID video", (
+    Col("ID video", width=200), Col("Nền tảng"), Col("Link", "link"), Col("Kênh"),
+    Col("Ngày đăng", "datetime"), Col("Thời điểm lấy số liệu", "datetime", width=150),
+    Col("Lượt xem", "int"), Col("Thích", "int"), Col("Bình luận", "int"), Col("Chia sẻ", "int"),
+    Col("Tỷ lệ tương tác", "pct"), Col("Xem TB/ngày", "int"), Col("Cách tính / chỉ số thiếu", width=300),
+    Col("BL đã phân tích", "int"), Col("BL ý định mua", "int"), Col("Chi tiết ý định", width=220),
+    Col("Đạt ngưỡng lọc", width=200), Col("Từ khóa"), Col("Ngành hàng"),
+    Col("ID sản phẩm", width=130), Col("Tên sản phẩm trong video", width=200),
+    Col("Đặc điểm nhận dạng", width=300), Col("Mốc thời gian thấy SP", width=140),
+    Col("Nhãn dữ liệu", width=130), Col("Ghi chú", manual=True, width=200),
+))
+
+SOURCES = Tab(TAB_SOURCES, "ID nguồn", (
+    Col("ID nguồn", width=200), Col("ID sản phẩm", width=130), Col("Vai trò"), Col("Link 1688", "link"),
+    Col("Nhà cung cấp", width=160), Col("Tiêu đề", width=220), Col("Mã mẫu"), Col("Biến thể", width=150),
+    Col("Giá theo biến thể & SL (CNY)", "cny", width=150), Col("Cách lấy giá", width=260),
+    Col("MOQ", "int"), Col("Ship nội địa TQ (CNY)", "cny"), Col("Cân nặng (kg)", "num"),
+    Col("Mức độ khớp", color=True, width=160), Col("Điểm khớp", "pct"), Col("Bằng chứng đối chiếu", width=360),
+    Col("Thời điểm kiểm tra", "datetime"), Col("Nhãn dữ liệu", width=130), Col("Ghi chú", manual=True, width=200),
+))
+
+MARKET = Tab(TAB_MARKET, "ID listing", (
+    Col("ID listing", width=200), Col("ID sản phẩm", width=130), Col("Sàn"), Col("Link", "link"),
+    Col("Tiêu đề", width=240), Col("Shop"), Col("Biến thể"), Col("Giá (VND)", "vnd"),
+    Col("Đã bán", "int"), Col("Đánh giá (sao)", "num"), Col("Số đánh giá", "int"),
+    Col("Loại", width=100), Col("Thời điểm lấy số liệu", "datetime", width=150),
+    Col("Nhãn dữ liệu", width=130), Col("Ghi chú", manual=True, width=200),
+))
+
+CONFIG = Tab(TAB_CONFIG, "Khóa", (
+    Col("Nhóm"), Col("Khóa", width=220), Col("Giá trị", width=220), Col("Loại dữ liệu", width=160),
+    Col("Mô tả", width=320), Col("Cập nhật lúc", "datetime"),
+))
+
+LOG = Tab(TAB_LOG, "ID dòng", (
+    Col("ID dòng", width=200), Col("Thời điểm", "datetime"), Col("Lần chạy"), Col("Nguồn / bước", width=200),
+    Col("Kết quả", color=True, width=180), Col("Số lần thử", "int"), Col("Thêm mới", "int"),
+    Col("Cập nhật", "int"), Col("Chi tiết lỗi / ghi chú", width=420),
+), mode="append")
+
+ALL_TABS = {t.name: t for t in (PRODUCTS, CONFIG, VIDEOS, SOURCES, MARKET, LOG)}
