@@ -18,7 +18,7 @@ from .sheets import records
 from .sheets.backends import make_backend
 from .sheets import lock
 from .sheets.merge import merge_table
-from .sheets.schema import ALL_TABS, CONFIG, LOG, MARKET, PRODUCTS, SOURCES, VIDEOS
+from .sheets.schema import ALL_TABS, CONFIG, LOG, MARKET, PRODUCTS, SOURCES, SUMMARY, VIDEOS
 from .util import fmt_vn, now_vn, parse_kv, short_hash
 
 SAMPLE_DIR = RES / "sample_data"
@@ -276,6 +276,7 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
         log.add("Sản phẩm đề xuất", "BỎ QUA",
                 detail="Giữ nguyên điểm/trạng thái/chi phí lần trước vì nguồn lỗi: " + ", ".join(failed_upstream))
     tab_records = {
+        SUMMARY.name: [] if failed_upstream else [records.summary_record(p, run_id, user) for p in products],
         PRODUCTS.name: [records.product_record(p, cfg, failed_upstream, user) for p in products],
         CONFIG.name: records.config_records(cfg, kws),
         VIDEOS.name: [records.video_record(v, user) for v in videos],

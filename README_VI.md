@@ -25,6 +25,16 @@ Quy trình gồm 4 bước:
 
 Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\ProductScout`. Nút **Mở thư mục dữ liệu** trong tab Cài đặt mở thẳng thư mục này.
 
+### Tab TỔNG HỢP (bảng chung, nằm đầu file)
+Mỗi lần ai đó chạy, mỗi sản phẩm được xử lý sẽ có thêm **một dòng**. Dòng mới nhất ở trên cùng và các dòng cũ được giữ nguyên, nên tab này cho thấy cả nhóm đã tìm được gì qua từng ngày. Các cột gồm:
+- Ngày, Người chạy, Tên sản phẩm;
+- Link sản phẩm (nguồn 1688 khớp nhất), Giá nhập 1688 (¥, đúng biến thể và số lượng đặt), Giá bán dự kiến (₫);
+- Link video (video có tín hiệu tốt nhất của mẫu đó) và Lượt xem của video đó;
+- Điểm đánh giá (thang 100), Trạng thái, ID sản phẩm (để tra chi tiết ở các tab khác);
+- Ghi chú (nhập tay, app không ghi đè).
+
+Sản phẩm bị loại vì trùng với lần trước sẽ không tạo dòng mới.
+
 ### Điều kiện sản phẩm (chiều ngang, giá nhập, số ngăn)
 Khung **Điều kiện sản phẩm** trên tab Tìm sản phẩm cho phép đặt khoảng "từ – đến" cho ba thông số. Ô nào để trống thì không giới hạn. App nhớ lần đặt gần nhất.
 - **Chiều ngang túi (cm):** app đọc từ "kích thước" (dạng ngang x cao x rộng, ví dụ 25x14x7cm thì chiều ngang là 25), hoặc từ tiêu đề 1688 (ví dụ 长25cm, 25*14*7).
@@ -174,7 +184,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 41 trường hợp:
+Bộ kiểm thử gồm 42 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng

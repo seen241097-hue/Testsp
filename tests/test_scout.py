@@ -16,7 +16,7 @@ from scout.models import PriceTier, Product, SourceOffer, Video  # noqa: E402
 from scout.pipeline import run_pipeline  # noqa: E402
 from scout.sheets.backends import GoogleSheetsBackend, HYPERLINK_RE, MemoryBackend, XlsxBackend  # noqa: E402
 from scout.sheets.merge import Link, merge_table  # noqa: E402
-from scout.sheets.schema import PRODUCTS, TAB_LOG, TAB_MARKET, TAB_PRODUCTS, TAB_SOURCES, TAB_VIDEOS  # noqa: E402
+from scout.sheets.schema import PRODUCTS, TAB_LOG, TAB_MARKET, TAB_PRODUCTS, TAB_SOURCES, TAB_SUMMARY, TAB_VIDEOS  # noqa: E402
 from scout.signals import apply_filter, classify_comment, compute_metrics  # noqa: E402
 from scout.util import VN_TZ, parse_kv  # noqa: E402
 
@@ -265,7 +265,7 @@ class TestBackends(unittest.TestCase):
             b2.finalize()
             run_pipeline(CFG, backend=XlsxBackend(tmp))
             b3 = XlsxBackend(tmp)
-            self.assertEqual(b3.wb.sheetnames[0], TAB_PRODUCTS)
+            self.assertEqual(b3.wb.sheetnames[:2], [TAB_SUMMARY, TAB_PRODUCTS])
             h, rows = b3.read(TAB_PRODUCTS)
             self.assertEqual(len(rows), 5)
             ws = b3.wb[TAB_PRODUCTS]
@@ -406,7 +406,9 @@ class TestGoogleBackendFlow(unittest.TestCase):
         order = [r["updateSheetProperties"]["properties"] for r in client.ss.requests[-1]
                  if "updateSheetProperties" in r and "index" in r["updateSheetProperties"]["properties"]]
         first = next(p["sheetId"] for p in order if p["index"] == 0)
-        self.assertEqual(first, client.ss.ws[TAB_PRODUCTS].id)
+        self.assertEqual(first, client.ss.ws[TAB_SUMMARY].id)
+        second = next(p["sheetId"] for p in order if p["index"] == 1)
+        self.assertEqual(second, client.ss.ws[TAB_PRODUCTS].id)
         self.assertEqual(len(client.ss.ws[TAB_VIDEOS].values), 12)
 
 
@@ -430,3 +432,32 @@ class TestGoogleFallback(unittest.TestCase):
                 if v is not None:
                     _os.environ[k] = v
             shutil.rmtree(tmp)
+
+
+class TestSummaryTab(unittest.TestCase):
+    def test_summary_rows_per_run_newest_first(self):
+        mem = MemoryBackend()
+        cfg = load_config(ROOT / "config.example.toml")
+        cfg["run"].update(mode="sample", user="Lan")
+        s1 = run_pipeline(cfg, backend=mem)
+        cfg["run"]["user"] = "Minh"
+        s2 = run_pipeline(cfg, backend=mem)
+        h, rows = mem.tabs[TAB_SUMMARY]
+        self.assertEqual(h[:9], ["Ngày", "Người chạy", "Tên sản phẩm", "Link sản phẩm (1688)", "Giá nhập 1688 (¥)",
+                                 "Giá bán dự kiến (₫)", "Link video", "Lượt xem video", "Điểm đánh giá (100)"])
+        self.assertEqual(len(rows), 10)                                   # 5 sản phẩm × 2 lần chạy
+        rows = [dict(zip(h, r)) for r in rows]
+        self.assertEqual([r["Người chạy"] for r in rows[:5]], ["Minh"] * 5)  # lần chạy mới nhất ở trên
+        kep = next(r for r in rows if r["ID sản phẩm"] == "P-XM2381")
+        self.assertEqual(str(kep["Link sản phẩm (1688)"]), "https://detail.1688.com/offer/600000000001.html")
+        self.assertEqual(kep["Giá nhập 1688 (¥)"], 25)
+        self.assertEqual(kep["Lượt xem video"], 1350000)                  # video tốt nhất của mẫu này
+        self.assertTrue(str(kep["Link video"]).startswith("https://www.douyin.com/video/"))
+        self.assertGreater(kep["Điểm đánh giá (100)"], 0)
+        # ghi chú nhập tay ở dòng cũ được giữ khi chạy tiếp
+        h, rr = mem.tabs[TAB_SUMMARY]
+        rr[-1][h.index("Ghi chú")] = "đã gọi xưởng"
+        run_pipeline(cfg, backend=mem)
+        h, rr = mem.tabs[TAB_SUMMARY]
+        self.assertEqual(len(rr), 15)
+        self.assertIn("đã gọi xưởng", [r[h.index("Ghi chú")] for r in rr])

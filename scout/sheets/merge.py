@@ -114,6 +114,8 @@ def merge_table(tab: Tab, old_headers: list[str], old_rows: list[list], records:
     if tab.sort_by:
         def sk(k):
             v = old[k].get(tab.sort_by)
+            if tab.sort_text:
+                return str(v or "")
             try:
                 return float(v)
             except (TypeError, ValueError):

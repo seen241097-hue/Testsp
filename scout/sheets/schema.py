@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+TAB_SUMMARY = "TỔNG HỢP"
 TAB_PRODUCTS = "SẢN PHẨM ĐỀ XUẤT"
 TAB_CONFIG = "CẤU HÌNH"
 TAB_VIDEOS = "VIDEO"
 TAB_SOURCES = "NGUỒN 1688"
 TAB_MARKET = "THỊ TRƯỜNG VN"
 TAB_LOG = "NHẬT KÝ"
-TAB_ORDER = [TAB_PRODUCTS, TAB_CONFIG, TAB_VIDEOS, TAB_SOURCES, TAB_MARKET, TAB_LOG]
+TAB_ORDER = [TAB_SUMMARY, TAB_PRODUCTS, TAB_CONFIG, TAB_VIDEOS, TAB_SOURCES, TAB_MARKET, TAB_LOG]
 
 STATUS_COLORS = {  # màu nền theo trạng thái / nhãn
     "Ưu tiên test": "#b7e1cd", "Test nhỏ": "#d2e3fc", "Cần xác minh": "#fce8b2", "Tạm bỏ": "#f4c7c3",
@@ -36,6 +37,7 @@ class Tab:
     mode: str = "upsert"    # upsert | append
     sort_by: str | None = None
     sort_desc: bool = True
+    sort_text: bool = False  # sắp theo chữ (vd ID bắt đầu bằng ngày giờ) thay vì theo số
 
     @property
     def names(self):
@@ -112,4 +114,14 @@ LOG = Tab(TAB_LOG, "ID dòng", (
     Col("Cập nhật", "int"), Col("Chi tiết lỗi / ghi chú", width=420),
 ), mode="append")
 
-ALL_TABS = {t.name: t for t in (PRODUCTS, CONFIG, VIDEOS, SOURCES, MARKET, LOG)}
+# Bảng chung: mỗi lần chạy thêm 1 dòng cho mỗi sản phẩm được xử lý; dòng mới nhất ở trên cùng.
+SUMMARY = Tab(TAB_SUMMARY, "ID dòng", (
+    Col("Ngày", "datetime", width=130), Col("Người chạy", width=120), Col("Tên sản phẩm", width=240),
+    Col("Link sản phẩm (1688)", "link", width=220), Col("Giá nhập 1688 (¥)", "cny", width=120),
+    Col("Giá bán dự kiến (₫)", "vnd", width=140), Col("Link video", "link", width=220),
+    Col("Lượt xem video", "int", width=120), Col("Điểm đánh giá (100)", "num", width=130),
+    Col("Trạng thái", color=True, width=120), Col("ID sản phẩm", width=150), Col("ID dòng", width=230),
+    Col("Ghi chú", manual=True, width=200),
+), mode="append", sort_by="ID dòng", sort_text=True)
+
+ALL_TABS = {t.name: t for t in (SUMMARY, PRODUCTS, CONFIG, VIDEOS, SOURCES, MARKET, LOG)}

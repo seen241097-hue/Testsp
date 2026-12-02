@@ -93,6 +93,22 @@ def product_record(p: Product, cfg: dict, failed_upstream: list[str], user: str 
     return rec
 
 
+def summary_record(p: Product, run_id: str, user: str) -> dict:
+    """Dòng cho tab TỔNG HỢP: ngày, người chạy, link sản phẩm, giá, link video, lượt xem, điểm."""
+    bv = best_video(p)
+    s = p.best_source
+    return {
+        "ID dòng": f"{run_id}|{p.id}", "Ngày": fmt_vn(now_vn()), "Người chạy": user or None,
+        "Tên sản phẩm": p.name,
+        "Link sản phẩm (1688)": Link(s.url, "1688") if s else None,
+        "Giá nhập 1688 (¥)": s.unit_price_cny if s else None,
+        "Giá bán dự kiến (₫)": _r(p.expected_price),
+        "Link video": Link(bv.url, "video") if bv else None,
+        "Lượt xem video": bv.views if bv else None,
+        "Điểm đánh giá (100)": p.score, "Trạng thái": p.status, "ID sản phẩm": p.id,
+    }
+
+
 def video_record(v: Video, user: str = "") -> dict:
     intent = sum(v.intent_counts.values()) if v.total_comments_analyzed else None
     return {
