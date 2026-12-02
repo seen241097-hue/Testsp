@@ -126,3 +126,38 @@ class TestAutoSkipsFailing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMaterialAndDate(unittest.TestCase):
+    def test_material_matching(self):
+        t = cnd.material_terms("canvas, da PU")
+        self.assertEqual(cnd.check_material(t, "da pu")[0], cnd.PASS)
+        self.assertEqual(cnd.check_material(t, "vải canvas")[0], cnd.PASS)
+        self.assertEqual(cnd.check_material(t, "nylon chống nước")[0], cnd.FAIL)
+        self.assertEqual(cnd.check_material(t, "", "帆布托特包 多隔层")[0], cnd.PASS)       # tiêu đề 1688
+        self.assertEqual(cnd.check_material(t, "", "尼龙旅行包")[0], cnd.FAIL)
+        self.assertEqual(cnd.check_material(t, "", "斜挎包 女")[0], cnd.UNKNOWN)
+        self.assertEqual(cnd.check_material(cnd.material_terms("vải"), "nylon chống nước")[0], cnd.FAIL)
+        self.assertEqual(cnd.check_material(cnd.material_terms("vải"), "", "尼龙旅行包")[0], cnd.PASS)
+        self.assertEqual(cnd.check_material([], "da")[0], None)
+
+    def test_material_condition_in_pipeline(self):
+        s = run_pipeline(cfg_with(materials="canvas"), backend=MemoryBackend())
+        prods = {p.id: p for p in s["products_obj"]}
+        self.assertEqual(prods["P-XM2381"].status, "Tạm bỏ")                 # da PU
+        self.assertIn("chất liệu", prods["P-XM2381"].reason)
+        tote = next(p for p in prods.values() if "tote" in p.name)
+        self.assertEqual(tote.cond_status, cnd.PASS)
+
+    def test_video_date_range(self):
+        cfg = cfg_with()
+        cfg["run"].update(date_from="2026-11-20", date_to="2026-11-30")
+        s = run_pipeline(cfg, backend=MemoryBackend())
+        vids = {v.url[-2:]: v for p in s["products_obj"] for v in p.videos}
+        self.assertFalse(vids["02"].passes_filter)                           # Douyin đăng 10/11
+        self.assertIn("trước 20/11/2026", vids["02"].filter_note)
+        self.assertFalse(vids["01"].passes_filter)                           # TikTok đăng 18/11
+        self.assertTrue(vids["03"].passes_filter)                            # TikTok đăng 25/11, đủ lượt xem
+        from scout.signals import days_needed, video_date_range
+        self.assertEqual(video_date_range(cfg)[1].isoformat(), "2026-11-30")
+        self.assertGreaterEqual(days_needed(cfg), 1)

@@ -40,10 +40,13 @@ Mỗi lần ai đó chạy, mỗi sản phẩm được xử lý sẽ có thêm 
 
 Sản phẩm bị loại vì trùng với lần trước sẽ không tạo dòng mới.
 
-### Điều kiện sản phẩm (chiều ngang, giá nhập, số ngăn)
+### Điều kiện sản phẩm (chiều ngang, giá nhập, số ngăn, chất liệu) và ngày đăng video
+**Ngày đăng video (từ ngày – đến ngày):** chỉ tính những video đăng trong khoảng này (mặc định là 30 ngày gần nhất; có nút chọn nhanh 7, 30 hoặc 90 ngày). Video ngoài khoảng vẫn được lưu ở tab VIDEO, nhưng ghi "đăng … trước/sau …" và không được tính là đạt ngưỡng.
+
 Khung **Điều kiện sản phẩm** trên tab Tìm sản phẩm cho phép đặt khoảng "từ – đến" cho ba thông số. Ô nào để trống thì không giới hạn. App nhớ lần đặt gần nhất.
 - **Chiều ngang túi (cm):** app đọc từ "kích thước" (dạng ngang x cao x rộng, ví dụ 25x14x7cm thì chiều ngang là 25), hoặc từ tiêu đề 1688 (ví dụ 长25cm, 25*14*7).
 - **Giá nhập 1688 (mỗi chiếc):** dùng giá của **đúng biến thể và đúng bậc số lượng đặt**. Có thể nhập theo ¥ hoặc ₫; nếu nhập ₫, app quy đổi theo tỷ giá trong cấu hình.
+- **Chất liệu:** nhập các chất liệu muốn lấy, cách nhau bằng dấu phẩy (ví dụ "canvas, da PU"). App so với chất liệu của sản phẩm trong video và trên 1688, hiểu cả tên tiếng Trung (帆布 = canvas, PU皮 = da PU, 尼龙 = nylon, 牛津布 = oxford…). Nhập "vải" hoặc "da" nghĩa là chấp nhận mọi loại vải hoặc mọi loại da.
 - **Số ngăn:** app cộng các ngăn được mô tả. Ví dụ "1 ngăn chính + 1 ngăn khóa kéo trong" tính là 2 ngăn; tiêu đề 1688 ghi "3个隔层" tính là 3 ngăn.
 
 **Cách app xử lý kết quả kiểm tra:**
@@ -189,7 +192,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 46 trường hợp:
+Bộ kiểm thử gồm 49 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng

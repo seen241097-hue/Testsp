@@ -14,6 +14,59 @@ from dataclasses import dataclass
 
 from .util import norm, to_float
 
+# Nhóm chất liệu: từ tiếng Việt (đã bỏ dấu) và từ tiếng Trung hay gặp trên tiêu đề 1688
+MATERIALS = {
+    "canvas": (["canvas", "vai canvas", "vai bo"], ["帆布"]),
+    "da pu": (["da pu", "pu", "da tong hop", "simili", "gia da"], ["PU", "pu皮", "人造革", "仿皮"]),
+    "da that": (["da that", "da bo", "da cuu"], ["真皮", "牛皮", "头层", "羊皮"]),
+    "nylon": (["nylon", "vai du", "du"], ["尼龙"]),
+    "oxford": (["oxford", "vai oxford"], ["牛津布"]),
+    "polyester": (["polyester", "poly"], ["涤纶"]),
+    "cotton": (["cotton", "vai bong", "vai cotton"], ["棉", "纯棉"]),
+    "jean": (["jean", "denim", "vai bo jean"], ["牛仔"]),
+    "long nhung": (["long", "nhung", "long xu", "long cuu"], ["毛绒", "绒", "羊羔毛"]),
+    "coi": (["coi", "dan", "co", "may tre"], ["草编", "编织", "藤编"]),
+    "nhua": (["nhua", "pvc", "silicon", "thach"], ["PVC", "塑料", "果冻", "硅胶"]),
+    "vai": (["vai"], ["布", "帆布", "牛津布", "尼龙", "涤纶", "棉", "牛仔"]),
+    "da": (["da"], ["皮", "PU", "真皮", "牛皮"]),
+}
+
+
+def _material_group(term: str):
+    t = norm(term)
+    for key, (vi, zh) in MATERIALS.items():
+        if t == key or t in vi:
+            return key, vi, zh
+    return t, [t], []
+
+
+def material_terms(materials) -> list[tuple]:
+    if isinstance(materials, str):
+        materials = [x for x in re.split(r"[,;/\n]", materials)]
+    return [_material_group(m) for m in (materials or []) if str(m).strip()]
+
+
+def check_material(terms, vi_text: str = "", zh_text: str = ""):
+    """(trạng thái, ghi chú). vi_text: chất liệu bằng tiếng Việt; zh_text: tiêu đề tiếng Trung."""
+    if not terms:
+        return None, None
+    want = ", ".join(k for k, _, _ in terms)
+    v = norm(vi_text)
+    if v:
+        for key, vi, _ in terms:
+            if any(re.search(rf"\b{re.escape(x)}\b", v) for x in vi):
+                return PASS, f"chất liệu {vi_text} ✓"
+        return FAIL, f"chất liệu '{vi_text}' ∉ {want}"
+    if zh_text:
+        low = zh_text.lower()
+        for key, _, zh in terms:
+            if any(z.lower() in low for z in zh):
+                return PASS, f"chất liệu ({key}) ✓"
+        known = [k for k, (_, zh) in MATERIALS.items() if k not in ("vai", "da") and any(z.lower() in low for z in zh)]
+        if known:
+            return FAIL, f"chất liệu {', '.join(known)} ∉ {want}"
+    return UNKNOWN, "chưa rõ chất liệu"
+
 PASS, FAIL, UNKNOWN, NONE = "Đạt", "Không đạt", "Chưa rõ", ""
 
 _NUM = r"(\d+(?:[.,]\d+)?)"
@@ -40,11 +93,12 @@ class Conditions:
     price_unit: str = "CNY"
     price_min_raw: float | None = None
     price_max_raw: float | None = None
+    materials: list = None
 
     @property
     def active(self) -> bool:
-        return any(v is not None for v in (self.width_min, self.width_max, self.price_min_cny,
-                                           self.price_max_cny, self.comp_min, self.comp_max))
+        return bool(self.materials) or any(v is not None for v in (self.width_min, self.width_max, self.price_min_cny,
+                                                                    self.price_max_cny, self.comp_min, self.comp_max))
 
     def describe(self) -> str:
         def rng(a, b, unit):
@@ -64,6 +118,8 @@ class Conditions:
         c = rng(self.comp_min, self.comp_max, " ngăn")
         if c:
             parts.append(c)
+        if self.materials:
+            parts.append("chất liệu: " + ", ".join(k for k, _, _ in self.materials))
         return "; ".join(parts)
 
 
@@ -79,6 +135,7 @@ def from_cfg(cfg: dict) -> Conditions:
         price_min_cny=conv(pmin) if pmin else None, price_max_cny=conv(pmax) if pmax else None,
         comp_min=int(cmin) if cmin else None, comp_max=int(cmax) if cmax else None,
         price_unit="VND" if unit == "VND" else "CNY", price_min_raw=pmin, price_max_raw=pmax,
+        materials=material_terms(c.get("materials")),
     )
 
 
@@ -138,13 +195,15 @@ def _check(value, lo, hi, label, unit):
     return PASS, f"{label} {value:g}{unit} ✓"
 
 
-def evaluate(cond: Conditions, width=None, comps=None, price_cny=None, check_price: bool = True):
+def evaluate(cond: Conditions, width=None, comps=None, price_cny=None, check_price: bool = True,
+             material_vi: str = "", material_zh: str = ""):
     """Trả về (trạng thái, ghi chú)."""
     if not cond.active:
         return NONE, ""
     results = [
         _check(width, cond.width_min, cond.width_max, "ngang", " cm"),
         _check(comps, cond.comp_min, cond.comp_max, "số ngăn", ""),
+        check_material(cond.materials, material_vi, material_zh),
     ]
     if check_price:
         results.append(_check(price_cny, cond.price_min_cny, cond.price_max_cny, "giá", " ¥"))
@@ -159,11 +218,13 @@ def evaluate(cond: Conditions, width=None, comps=None, price_cny=None, check_pri
 def check_offer(offer, cond: Conditions):
     w = parse_width(offer.attributes, offer.title)
     c = parse_compartments(offer.attributes, offer.title)
-    return evaluate(cond, w, c, offer.unit_price_cny)
+    return evaluate(cond, w, c, offer.unit_price_cny,
+                    material_vi=str(_get(offer.attributes, "chất liệu") or ""), material_zh=offer.title or "")
 
 
 def check_product(product, cond: Conditions):
     """Kiểm tra sản phẩm trong video (chỉ kích thước, số ngăn – giá nhập kiểm ở nguồn 1688)."""
     w = parse_width(product.features, "")
     c = parse_compartments(product.features, "")
-    return evaluate(cond, w, c, None, check_price=False)
+    return evaluate(cond, w, c, None, check_price=False,
+                    material_vi=str(_get(product.features, "chất liệu") or ""))

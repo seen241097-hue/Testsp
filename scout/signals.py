@@ -5,7 +5,22 @@ import re
 
 from .config import video_filter
 from .models import Comment, Video
-from .util import norm
+from .util import VN_TZ, norm, now_vn, parse_dt
+
+
+def video_date_range(cfg: dict):
+    """(từ ngày, đến ngày) đăng video người dùng chọn; None nếu không đặt."""
+    run = cfg.get("run", {})
+    a, b = parse_dt(run.get("date_from")), parse_dt(run.get("date_to"))
+    return (a.date() if a else None), (b.date() if b else None)
+
+
+def days_needed(cfg: dict) -> int:
+    """Số ngày cần lùi lại để tìm (dùng cho bộ tìm): từ 'từ ngày' đến hôm nay, hoặc days_back."""
+    d_from, _ = video_date_range(cfg)
+    if d_from:
+        return max(1, (now_vn().date() - d_from).days + 1)
+    return int(cfg.get("run", {}).get("days_back", 30))
 
 # Mẫu so khớp trên văn bản đã bỏ dấu (tiếng Việt) và nguyên văn (tiếng Trung)
 INTENT_PATTERNS = {
@@ -85,7 +100,17 @@ def compute_metrics(v: Video) -> None:
 def apply_filter(v: Video, cfg: dict) -> None:
     f = video_filter(cfg, v.platform, v.category)
     reasons = []
-    if v.posted_at and v.fetched_at and f.get("max_age_days"):
+    d_from, d_to = video_date_range(cfg)
+    if d_from or d_to:
+        if not v.posted_at:
+            reasons.append("không rõ ngày đăng (vẫn giữ)")
+        else:
+            d = v.posted_at.astimezone(VN_TZ).date()
+            if d_from and d < d_from:
+                reasons.append(f"đăng {d:%d/%m/%Y} trước {d_from:%d/%m/%Y}")
+            if d_to and d > d_to:
+                reasons.append(f"đăng {d:%d/%m/%Y} sau {d_to:%d/%m/%Y}")
+    elif v.posted_at and v.fetched_at and f.get("max_age_days"):
         age = (v.fetched_at - v.posted_at).days
         if age > f["max_age_days"]:
             reasons.append(f"đăng {age} ngày > {f['max_age_days']}")

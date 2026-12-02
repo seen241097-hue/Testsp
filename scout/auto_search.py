@@ -40,7 +40,8 @@ def search_videos(cfg, keyword_rows, platforms, log, with_retry):
     n_vid, n_cmt, *_ = _limits(cfg)
     videos: list[Video] = []
     comments: list[Comment] = []
-    days = int(cfg.get("run", {}).get("days_back", 30))
+    from .signals import days_needed
+    days = days_needed(cfg)
     for kw in keyword_rows:
         cat = kw["vi"]
         if "tiktok_vn" in platforms:

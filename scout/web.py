@@ -17,7 +17,8 @@ from .history import FILE_NAME as HISTORY_FILE
 from .paths import data_dir, ensure_user_files
 from .pipeline import safe_run
 
-COND_KEYS = ["width_min_cm", "width_max_cm", "price_unit", "price_min", "price_max", "compartments_min", "compartments_max"]
+COND_KEYS = ["width_min_cm", "width_max_cm", "price_unit", "price_min", "price_max", "compartments_min", "compartments_max",
+             "materials"]
 
 
 def COND_FILE() -> Path:  # noqa: N802
@@ -92,7 +93,8 @@ def _job(params: dict):
 
     cfg = with_overrides(load_config(CFG_PATH), mode=params.get("mode"), days_back=params.get("days_back"),
                          keywords=params.get("keywords"), categories=params.get("categories"),
-                         platforms=params.get("platforms"), hide_seen=params.get("hide_seen"))
+                         platforms=params.get("platforms"), hide_seen=params.get("hide_seen"),
+                         date_from=params.get("date_from") or None, date_to=params.get("date_to") or None)
     if params.get("sink"):
         cfg.setdefault("sink", {})["type"] = params["sink"]
     if params.get("economy"):
@@ -327,13 +329,17 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 <div id="v_run" class="grid">
 <section class="card">
   <label>Từ khóa (mỗi dòng một từ khóa)</label><textarea id="kw" placeholder="túi xách nữ&#10;túi du lịch"></textarea>
-  <label>Tìm video trong bao nhiêu ngày gần nhất</label><input id="days" type="number" min="1" max="180">
+  <label>Ngày đăng video</label><div class="two"><input id="dfrom" type="date"><span>–</span><input id="dto" type="date"></div>
+  <div class="muted" style="margin-top:4px">Mặc định 30 ngày gần nhất. <a href="#" id="d7">7 ngày</a> · <a href="#" id="d30">30 ngày</a> · <a href="#" id="d90">90 ngày</a></div>
   <label>Nền tảng</label><div class="row"><label><input type="checkbox" id="p_tt" checked> TikTok VN</label><label><input type="checkbox" id="p_dy" checked> Douyin</label></div>
   <fieldset class="cond"><legend>Điều kiện sản phẩm <span class="muted">(để trống = không giới hạn)</span></legend>
     <label>Chiều ngang túi (cm)</label><div class="two"><input id="c_wmin" type="number" min="0" step="0.5" placeholder="từ"><span>–</span><input id="c_wmax" type="number" min="0" step="0.5" placeholder="đến"></div>
     <label>Giá nhập 1688 (mỗi chiếc)</label><div class="two"><input id="c_pmin" type="number" min="0" step="any" placeholder="từ"><span>–</span><input id="c_pmax" type="number" min="0" step="any" placeholder="đến">
       <select id="c_unit" style="width:70px"><option value="CNY">¥</option><option value="VND">₫</option></select></div>
     <label>Số ngăn</label><div class="two"><input id="c_cmin" type="number" min="0" step="1" placeholder="từ"><span>–</span><input id="c_cmax" type="number" min="0" step="1" placeholder="đến"></div>
+    <label>Chất liệu <span class="muted">(chỉ lấy các chất liệu này, cách nhau bằng dấu phẩy)</span></label>
+    <input id="c_mat" list="matlist" placeholder="vd: canvas, da PU, nylon">
+    <datalist id="matlist"><option value="canvas"><option value="da PU"><option value="da thật"><option value="nylon"><option value="oxford"><option value="polyester"><option value="cotton"><option value="jean"><option value="lông nhung"><option value="cói"><option value="nhựa"><option value="vải"><option value="da"></datalist>
     <div class="muted" style="margin-top:6px">Nguồn 1688 không đạt sẽ không được chọn; sản phẩm không đạt bị loại trước khi tìm 1688 (không tốn phí).</div>
   </fieldset>
   <label class="chk"><input type="checkbox" id="hide" checked> Loại bỏ sản phẩm đã tìm thấy ở lần trước</label>
@@ -396,6 +402,9 @@ const vnd=x=>x==null?"—":Math.round(x).toLocaleString("vi-VN")+" ₫";
 const cls={"Ưu tiên test":"s-uu","Test nhỏ":"s-nho","Cần xác minh":"s-xm","Tạm bỏ":"s-bo"};
 const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json","X-Scout":"1"},body:JSON.stringify(b||{})});
 let timer=null,S={};
+const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+function setRange(n){const t=new Date();$("dto").value=iso(t);$("dfrom").value=iso(new Date(t.getTime()-(n-1)*864e5));return false}
+document.addEventListener("click",e=>{const m={d7:7,d30:30,d90:90}[e.target.id];if(m){e.preventDefault();setRange(m)}});
 function tab(r){$("v_run").classList.toggle("hide",!r);$("v_set").classList.toggle("hide",r);$("t_run").classList.toggle("on",r);$("t_set").classList.toggle("on",!r)}
 $("t_run").onclick=()=>tab(true);$("t_set").onclick=()=>tab(false);
 function showSettings(s){S=s;
@@ -410,11 +419,11 @@ function showSettings(s){S=s;
     pill(!!(s.sa_email&&s.sheet_id),"Google Sheets "+(s.sa_email&&s.sheet_id?"✓":"chưa đủ"))+'</div>';
 }
 fetch("/api/config").then(r=>r.json()).then(c=>{
-  $("kw").value=(c.run.keywords||[]).join("\n");$("days").value=c.run.days_back||30;$("mode").value=c.run.mode||"sample";
+  $("kw").value=(c.run.keywords||[]).join("\n");setRange(c.run.days_back||30);$("mode").value=c.run.mode||"sample";
   $("sink").value=c.sink||"xlsx";$("hide").checked=c.run.hide_seen!==false;showSettings(c.settings);
   const k=c.conditions||{},v=x=>(x&&+x>0)?x:"";$("c_wmin").value=v(k.width_min_cm);$("c_wmax").value=v(k.width_max_cm);
   $("c_pmin").value=v(k.price_min);$("c_pmax").value=v(k.price_max);$("c_unit").value=k.price_unit||"CNY";
-  $("c_cmin").value=v(k.compartments_min);$("c_cmax").value=v(k.compartments_max);
+  $("c_cmin").value=v(k.compartments_min);$("c_cmax").value=v(k.compartments_max);$("c_mat").value=k.materials||"";
   if(!c.settings.apify&&c.run.mode!=="sample")$("mode").value="sample";
 });
 $("save").onclick=async()=>{
@@ -444,10 +453,12 @@ $("go").onclick=async()=>{
   if(!S.user){$("namebox").classList.remove("hide");return}
   const kws=lines("kw");if(!kws.length&&$("mode").value==="auto"&&!window._fill){alert("Nhập ít nhất một từ khóa");return}
   if($("mode").value==="auto"&&!S.apify){alert("Chưa có Apify token – vào Cài đặt để nhập, hoặc chọn 'Dữ liệu minh họa' trong Tùy chọn khác.");return}
-  const body={keywords:kws,categories:[],days_back:+$("days").value||30,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked,max_products:$("maxp").value,
+  if($("dfrom").value&&$("dto").value&&$("dfrom").value>$("dto").value){alert("Ngày đăng video: 'từ ngày' đang sau 'đến ngày'");return}
+  const days=$("dfrom").value?Math.max(1,Math.round((Date.now()-new Date($("dfrom").value).getTime())/864e5)+1):30;
+  const body={keywords:kws,categories:[],days_back:days,date_from:$("dfrom").value,date_to:$("dto").value,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked,max_products:$("maxp").value,
     fill_missing:window._fill===true,
     conditions:{width_min_cm:$("c_wmin").value,width_max_cm:$("c_wmax").value,price_unit:$("c_unit").value,price_min:$("c_pmin").value,
-      price_max:$("c_pmax").value,compartments_min:$("c_cmin").value,compartments_max:$("c_cmax").value}};
+      price_max:$("c_pmax").value,compartments_min:$("c_cmin").value,compartments_max:$("c_cmax").value,materials:$("c_mat").value}};
   const bad=[["c_wmin","c_wmax","Chiều ngang"],["c_pmin","c_pmax","Giá nhập"],["c_cmin","c_cmax","Số ngăn"]].find(([a,b])=>$(a).value&&$(b).value&&+$(a).value>+$(b).value);
   if(bad){alert(`${bad[2]}: giá trị "từ" đang lớn hơn "đến"`);return}
   const r=await post("/api/run",body);

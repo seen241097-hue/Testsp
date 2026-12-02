@@ -167,7 +167,7 @@ def config_records(cfg: dict, keywords: list[dict]) -> list[dict]:
         rows.append({"Nhóm": group, "Khóa": key, "Giá trị": value, "Loại dữ liệu": kind, "Mô tả": desc, "Cập nhật lúc": t})
 
     run = cfg.get("run", {})
-    for k in ("keywords", "categories", "days_back", "platforms", "mode", "order_qty"):
+    for k in ("keywords", "categories", "days_back", "date_from", "date_to", "platforms", "mode", "order_qty"):
         add("Chạy", f"run.{k}", run.get(k), "Thiết lập")
     for kw in keywords:
         add("Từ khóa", f"kw.{kw['vi']}", kw["zh"] or "(chưa dịch được)", "Sinh tự động",
@@ -182,7 +182,8 @@ def config_records(cfg: dict, keywords: list[dict]) -> list[dict]:
                 add("Ngưỡng lọc", f"filters.{plat}.{k}", v, "Thiết lập")
     cond_labels = {"width_min_cm": "Chiều ngang tối thiểu (cm)", "width_max_cm": "Chiều ngang tối đa (cm)",
                    "price_unit": "Đơn vị giá nhập", "price_min": "Giá nhập tối thiểu", "price_max": "Giá nhập tối đa",
-                   "compartments_min": "Số ngăn tối thiểu", "compartments_max": "Số ngăn tối đa"}
+                   "compartments_min": "Số ngăn tối thiểu", "compartments_max": "Số ngăn tối đa",
+                   "materials": "Chất liệu được chấp nhận"}
     for k, v in (cfg.get("conditions") or {}).items():
         add("Điều kiện sản phẩm", f"conditions.{k}", v if v not in (None, "", 0) else "(không giới hạn)", "Thiết lập",
             cond_labels.get(k, ""))
