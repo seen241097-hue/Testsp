@@ -97,6 +97,15 @@ def _job(params: dict):
         cfg.setdefault("sink", {})["type"] = params["sink"]
     if params.get("economy"):
         apply_economy(cfg)
+    try:
+        n = int(params.get("max_products") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    if n > 0:
+        cfg.setdefault("auto", {})["max_products_per_run"] = min(n, 50)
+    if params.get("fill_missing"):
+        cfg["run"]["fill_missing"] = True
+        cfg["run"]["mode"] = "auto"
     if isinstance(params.get("conditions"), dict):
         cfg["conditions"] = {k: params["conditions"].get(k) for k in COND_KEYS}
         try:
@@ -332,10 +341,12 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
   <div class="muted" id="ecohint" style="margin:-2px 0 0 24px">15 video/từ khóa · 10 bình luận/video · tìm nguồn cho 5 sản phẩm tốt nhất</div>
   <details style="margin-top:6px"><summary class="muted">Tùy chọn khác</summary>
     <label>Nguồn dữ liệu</label><select id="mode"><option value="auto">Tự tìm (Apify + AI)</option><option value="live">File CSV nhập tay (thư mục input)</option><option value="sample">Dữ liệu minh họa (chạy thử)</option></select>
+    <label>Số sản phẩm được tìm nguồn 1688 mỗi lần</label><input id="maxp" type="number" min="1" max="50" placeholder="mặc định: 5 khi tiết kiệm, 10 khi không">
     <label>Xuất kết quả ra</label><select id="sink"><option value="google">Google Sheets</option><option value="xlsx">File Excel trong thư mục dữ liệu</option></select>
   </details>
   <div id="ready"></div>
   <button id="go">Chạy phân tích</button>
+  <button id="fillbtn" class="ghost" style="margin-top:8px">Tìm nguồn 1688 cho sản phẩm còn thiếu link</button>
   <div class="bar"><i id="bar"></i></div><div class="muted" id="msg">Sẵn sàng</div>
 </section>
 <section>
@@ -425,27 +436,30 @@ $("impc").onchange=async()=>{const f=$("impc").files[0];if(!f)return;const r=awa
   showSettings(j.settings);$("mode").value="auto";$("impmsg").textContent="Đã nhập cấu hình. Kiểm tra tên người dùng của bạn ở góc trên.";};
 $("clearh").onclick=async()=>{if(!confirm("Xóa lịch sử? Lần chạy sau sẽ coi mọi sản phẩm là mới (file cũ được giữ lại dạng backup)."))return;
   const j=await (await post("/api/history/clear")).json();showSettings(j.settings)};
+$("fillbtn").onclick=()=>{if(!S.apify){alert("Chưa có Apify token – vào Cài đặt để nhập.");return}
+  window._fill=true;$("go").onclick().finally(()=>{window._fill=false})};
 $("go").onclick=async()=>{
   const lines=id=>$(id).value.split("\n").map(s=>s.trim()).filter(Boolean);
   const plats=[];if($("p_tt").checked)plats.push("tiktok_vn");if($("p_dy").checked)plats.push("douyin");
   if(!S.user){$("namebox").classList.remove("hide");return}
-  const kws=lines("kw");if(!kws.length&&$("mode").value==="auto"){alert("Nhập ít nhất một từ khóa");return}
+  const kws=lines("kw");if(!kws.length&&$("mode").value==="auto"&&!window._fill){alert("Nhập ít nhất một từ khóa");return}
   if($("mode").value==="auto"&&!S.apify){alert("Chưa có Apify token – vào Cài đặt để nhập, hoặc chọn 'Dữ liệu minh họa' trong Tùy chọn khác.");return}
-  const body={keywords:kws,categories:[],days_back:+$("days").value||30,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked,
+  const body={keywords:kws,categories:[],days_back:+$("days").value||30,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked,max_products:$("maxp").value,
+    fill_missing:window._fill===true,
     conditions:{width_min_cm:$("c_wmin").value,width_max_cm:$("c_wmax").value,price_unit:$("c_unit").value,price_min:$("c_pmin").value,
       price_max:$("c_pmax").value,compartments_min:$("c_cmin").value,compartments_max:$("c_cmax").value}};
   const bad=[["c_wmin","c_wmax","Chiều ngang"],["c_pmin","c_pmax","Giá nhập"],["c_cmin","c_cmax","Số ngăn"]].find(([a,b])=>$(a).value&&$(b).value&&+$(a).value>+$(b).value);
   if(bad){alert(`${bad[2]}: giá trị "từ" đang lớn hơn "đến"`);return}
   const r=await post("/api/run",body);
   if(!r.ok){alert((await r.json()).error);return}
-  $("go").disabled=true;$("res").innerHTML="";$("seen").innerHTML="";$("loc").textContent="Đang chạy…";clearInterval(timer);timer=setInterval(poll,800);
+  $("go").disabled=true;$("fillbtn").disabled=true;$("res").innerHTML="";$("seen").innerHTML="";$("loc").textContent="Đang chạy…";clearInterval(timer);timer=setInterval(poll,800);
 };
 async function poll(){
   const s=await (await fetch("/api/status")).json();
   $("bar").style.width=s.pct+"%";$("msg").textContent=s.msg;
   $("log").innerHTML=s.logs.map(e=>`<div class="${esc(e.result.split(' ')[0])}"><b>${esc(e.result)}</b> · ${esc(e.source)}${e.added!=null?` · ${e.added}`:""}${e.updated?` · cập nhật ${e.updated}`:""}${e.detail?`<br><span class="muted">${esc(e.detail)}</span>`:""}</div>`).join("");
   if(s.running)return;
-  clearInterval(timer);$("go").disabled=false;
+  clearInterval(timer);$("go").disabled=false;$("fillbtn").disabled=false;
   if(s.fatal){$("loc").innerHTML=`<span class="LỖI">Lỗi: ${esc(s.fatal)}</span>`;return}
   const m=s.summary;if(!m)return;
   const loc=m.location||"";

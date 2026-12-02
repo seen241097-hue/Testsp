@@ -34,7 +34,7 @@ def parse_dt(value) -> datetime | None:
     s = str(value).strip()
     if re.fullmatch(r"\d{9,11}", s):
         return datetime.fromtimestamp(int(s), tz=timezone.utc).astimezone(VN_TZ)
-    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?", s)
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?)?", s)
     if m:
         d, mo, y, hh, mm = m.groups()
         return datetime(int(y), int(mo), int(d), int(hh or 0), int(mm or 0), tzinfo=VN_TZ)

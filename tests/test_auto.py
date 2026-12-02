@@ -250,3 +250,57 @@ class TestDouyin(unittest.TestCase):
         e = [x for x in log.entries if x["source"].startswith("Apify Douyin")][-1]
         self.assertEqual(e["result"], "BỎ QUA")
         self.assertIn("0 kết quả", e["detail"])
+
+
+class TestPendingSources(unittest.TestCase):
+    """Sản phẩm chưa kịp tìm nguồn 1688 (vượt giới hạn) không bị coi là 'đã tìm xong'."""
+
+    def setUp(self):
+        os.environ["APIFY_TOKEN"] = "t"
+        self.orig = apify.run_actor
+        self.tmp = Path(tempfile.mkdtemp())
+        self.mem = MemoryBackend()
+
+    def tearDown(self):
+        apify.run_actor = self.orig
+        os.environ.pop("APIFY_TOKEN", None)
+
+    def _run(self, tiktok, **run):
+        cfg = load_config(ROOT / "config.example.toml")
+        cfg["run"].update(mode="auto", keywords=["túi kẹp nách"], categories=[], hide_seen=True, user="Lan", **run)
+        cfg["auto"]["max_products_per_run"] = 1
+        f = Fake(tiktok)
+        apify.run_actor = f.run_actor
+        s = run_pipeline(cfg, backend=self.mem, data_dir=self.tmp, history=History(self.tmp / "h.json", backend=self.mem),
+                         ai_transport=f.ai)
+        return s, f
+
+    def _sourced(self):
+        h, rows = self.mem.tabs[TAB_PRODUCTS]
+        return {r[h.index("Tên sản phẩm")]: str(r[h.index("Nguồn 1688 khớp nhất")] or "") for r in rows}
+
+    def test_pending_product_is_not_hidden_next_time(self):
+        self._run(TIKTOK_RUN1 + [NEW_VIDEO])
+        links = self._sourced()
+        self.assertEqual(sum(1 for v in links.values() if v), 1)             # chỉ 1 sản phẩm được tìm nguồn
+        s2, f2 = self._run(TIKTOK_RUN1 + [NEW_VIDEO])
+        self.assertEqual(len(s2["seen_skipped"]), 1)                          # sản phẩm đã có nguồn → loại
+        self.assertEqual(s2["products"], 1)                                   # sản phẩm còn thiếu → xử lý tiếp
+        self.assertTrue(all(self._sourced().values()))
+
+    def test_fill_missing_sources_without_video_search(self):
+        self._run(TIKTOK_RUN1 + [NEW_VIDEO])
+        missing = [k for k, v in self._sourced().items() if not v]
+        self.assertEqual(len(missing), 1)
+        s, f = self._run([], fill_missing=True)
+        self.assertFalse(any("tiktok" in a or "douyin" in a for a, _ in f.calls["actor"]))   # không tìm lại video
+        self.assertTrue(any("1688" in a for a, _ in f.calls["actor"]))
+        self.assertEqual([t["name"] for t in s["top"]], missing)
+        self.assertTrue(all(self._sourced().values()))
+        h, rows = self.mem.tabs["TỔNG HỢP"]
+        newest = dict(zip(h, rows[0]))
+        self.assertEqual(newest["Tên sản phẩm"], missing[0])
+        self.assertTrue(str(newest["Link sản phẩm (1688)"]).startswith("https://detail.1688.com/"))
+        self.assertTrue(newest["Lượt xem TikTok"])                            # số liệu video lấy lại từ tab VIDEO
+        s3, _ = self._run([], fill_missing=True)
+        self.assertEqual(s3["products"], 0)                                   # không còn sản phẩm thiếu link

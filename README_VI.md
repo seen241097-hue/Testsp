@@ -25,6 +25,11 @@ Quy trình gồm 4 bước:
 
 Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\ProductScout`. Nút **Mở thư mục dữ liệu** trong tab Cài đặt mở thẳng thư mục này.
 
+### Sản phẩm chưa có link 1688
+Mỗi lần chạy, app chỉ tìm nguồn 1688 cho một số sản phẩm có tín hiệu tốt nhất: 5 sản phẩm khi bật chế độ tiết kiệm, 10 khi tắt. Bạn đổi con số này ở **Tùy chọn khác → Số sản phẩm được tìm nguồn 1688 mỗi lần**.
+- Sản phẩm chưa được tìm nguồn **không bị coi là đã tìm xong**. Lần chạy sau, nếu sản phẩm đó xuất hiện lại, app sẽ tiếp tục tìm nguồn cho nó.
+- Nút **"Tìm nguồn 1688 cho sản phẩm còn thiếu link"** đọc các sản phẩm đang thiếu link trên bảng tính rồi tìm 1688 và Shopee cho chúng. App **không tìm lại video**, nên chỉ tốn phí cho phần tìm nguồn. Mỗi lần bấm vẫn theo giới hạn số sản phẩm ở trên; bấm nhiều lần cho đến khi hết sản phẩm thiếu link.
+
 ### Tab TỔNG HỢP (bảng chung, nằm đầu file)
 Mỗi lần ai đó chạy, mỗi sản phẩm được xử lý sẽ có thêm **một dòng**. Dòng mới nhất ở trên cùng và các dòng cũ được giữ nguyên, nên tab này cho thấy cả nhóm đã tìm được gì qua từng ngày. Các cột gồm:
 - Ngày, Người chạy, Tên sản phẩm;
@@ -184,7 +189,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 44 trường hợp:
+Bộ kiểm thử gồm 46 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng

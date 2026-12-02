@@ -186,6 +186,8 @@ def search_sources_and_market(products, cfg, log, with_retry, transport=None):
                            + "; ".join(f"{p.name} – {p.cond_note}" for p in failed_cond[:6]))
     ranked = sorted([p for p in products if p not in failed_cond], key=_prelim, reverse=True)
     chosen, skipped = ranked[:max_p], ranked[max_p:]
+    for p in failed_cond + chosen:
+        p.sourced = True                 # đã xử lý xong phần nguồn (hoặc bị loại vì điều kiện)
     for p in skipped:
         p.to_verify.append(f"Chưa tìm nguồn tự động (vượt giới hạn {max_p} sản phẩm mỗi lần chạy)")
     if skipped:

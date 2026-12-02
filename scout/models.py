@@ -170,4 +170,5 @@ class Product:
     finders: list = field(default_factory=list)
     cond_status: str = ""
     cond_note: str = ""
+    sourced: bool = False              # đã tìm nguồn 1688 (dù có tìm được hay không)
     times_seen: int = 1

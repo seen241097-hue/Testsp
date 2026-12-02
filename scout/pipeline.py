@@ -11,6 +11,7 @@ from . import dedupe, economics, matching, scoring, signals
 from .paths import RES
 from .paths import data_dir as user_data_dir
 from . import auto_search
+from . import fill as fill_mod
 from .history import History, apply_history
 from .keywords import expand_keywords
 from .providers import CsvError, CsvProvider, NotConfigured, TikTokResearchProvider
@@ -125,9 +126,10 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
     categories = {c.strip().lower() for c in run.get("categories", []) if c.strip()}
     failed: set[str] = set()
 
-    log.step(10, "Bước 1: đọc video")
+    fill = bool(run.get("fill_missing")) and mode == "auto"
+    log.step(10, "Bước 1: đọc video" if not fill else "Đọc sản phẩm còn thiếu link 1688 từ bảng tính")
     videos = []
-    res, ok = with_retry(log, f"Video – CSV ({folder.name}/videos.csv)", csvp.videos)
+    res, ok = ([], False) if fill else with_retry(log, f"Video – CSV ({folder.name}/videos.csv)", csvp.videos)
     if ok:
         videos += res or []
         log.add(f"Video – CSV ({folder.name}/videos.csv)", "OK", added=len(res or []),
@@ -154,7 +156,7 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
                 v.features = v.features or parse_kv(m.get("features"))
                 v.variant = v.variant or parse_kv(m.get("variant"))
                 v.product_timestamp = v.product_timestamp or m.get("product_timestamp", "")
-    if mode == "auto":
+    if mode == "auto" and not fill:
         log.step(12, "Bước 1: tự tìm video TikTok VN / Douyin")
         found, auto_comments = auto_search.search_videos(cfg, kws, platforms, log, with_retry)
         known = {v.id for v in videos}
@@ -189,7 +191,18 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
             detail=f"{len(videos)} video → {len(products)} mẫu; {len(unassigned)} video chưa gán sản phẩm"
                    + (" (điền video_products.csv)" if unassigned and mode != "auto" else ""))
     seen: list = []
-    if hist is not None:
+    if fill:
+        if backend is None:
+            raise RuntimeError("Chưa kết nối được bảng tính để đọc sản phẩm còn thiếu link")
+        products = fill_mod.pending_products(backend, hist)
+        videos = [v for p in products for v in p.videos]
+        for v in videos:
+            signals.compute_metrics(v)
+            signals.apply_filter(v, cfg)
+        log.add("Sản phẩm còn thiếu link 1688", "OK" if products else "BỎ QUA", added=len(products),
+                detail=", ".join(p.name for p in products[:10]) + ("…" if len(products) > 10 else "")
+                if products else "Mọi sản phẩm trên bảng tính đều đã có link 1688 (hoặc đã bị loại vì điều kiện)")
+    elif hist is not None:
         products, seen = apply_history(products, hist, cfg, hide_seen, user)
         n_old = sum(1 for p in products if not p.is_new) + len(seen)
         log.add("Lọc trùng với các lần trước", "OK", added=sum(1 for p in products if p.is_new),
@@ -211,6 +224,9 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
     if not ok:
         failed.add("1688")
     offers = (offers or []) + auto_offers
+    if mode != "auto":
+        for p in products:
+            p.sourced = True             # chế độ CSV: nguồn do người dùng tự nhập
     orphans = matching.link_offers(products, offers)
     pmap = {p.id: p for p in products}
     for o in offers:

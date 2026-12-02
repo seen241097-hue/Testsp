@@ -39,6 +39,9 @@ def merge_product_entry(a: dict | None, b: dict | None) -> dict:
         return dict(b or {})
     if not b:
         return dict(a)
+    sourced = None
+    if "sourced" in a or "sourced" in b:
+        sourced = bool(a.get("sourced")) or bool(b.get("sourced"))
     newer, older = (a, b) if (a.get("last_seen", "") >= b.get("last_seen", "")) else (b, a)
     out = {**older, **newer}
     firsts = sorted([x for x in (a, b) if x.get("first_seen")], key=lambda x: x["first_seen"])
@@ -49,6 +52,8 @@ def merge_product_entry(a: dict | None, b: dict | None) -> dict:
     out["runs"] = runs[-30:]
     out["times_seen"] = max(len(runs), a.get("times_seen", 0), b.get("times_seen", 0))
     out["finders"] = list(dict.fromkeys((older.get("finders") or []) + (newer.get("finders") or [])))
+    if sourced is not None:
+        out["sourced"] = sourced
     return out
 
 
@@ -140,6 +145,8 @@ class History:
         h = self.data["products"].setdefault(p.id, {"first_seen": now, "first_finder": user, "times_seen": 0,
                                                      "runs": [], "finders": []})
         h.update(name=p.name, category=p.category, model_code=p.model_code, features=nkv(p.features), last_seen=now)
+        # Chưa tìm nguồn 1688 → lần sau vẫn xử lý tiếp, không bị loại vì trùng
+        h["sourced"] = bool(h.get("sourced")) or bool(getattr(p, "sourced", True))
         h.setdefault("first_finder", user)
         if user and user not in h.setdefault("finders", []):
             h["finders"].append(user)
@@ -201,7 +208,8 @@ def apply_history(products: list[Product], hist: History, cfg: dict, hide_seen: 
             p.finders = list(info.get("finders", []))
             p.is_new = False
             used[old] = p
-            (seen if hide_seen else keep).append(p)
+            pending = info.get("sourced") is False       # lần trước chưa kịp tìm nguồn 1688
+            (seen if hide_seen and not pending else keep).append(p)
         else:
             p.is_new = True
             p.first_seen = fmt_vn(now_vn())
