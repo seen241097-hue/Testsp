@@ -25,6 +25,18 @@ Quy trình gồm 4 bước:
 
 Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\ProductScout`. Nút **Mở thư mục dữ liệu** trong tab Cài đặt mở thẳng thư mục này.
 
+### Điều kiện sản phẩm (chiều ngang, giá nhập, số ngăn)
+Khung **Điều kiện sản phẩm** trên tab Tìm sản phẩm cho phép đặt khoảng "từ – đến" cho ba thông số. Ô nào để trống thì không giới hạn. App nhớ lần đặt gần nhất.
+- **Chiều ngang túi (cm):** app đọc từ "kích thước" (dạng ngang x cao x rộng, ví dụ 25x14x7cm thì chiều ngang là 25), hoặc từ tiêu đề 1688 (ví dụ 长25cm, 25*14*7).
+- **Giá nhập 1688 (mỗi chiếc):** dùng giá của **đúng biến thể và đúng bậc số lượng đặt**. Có thể nhập theo ¥ hoặc ₫; nếu nhập ₫, app quy đổi theo tỷ giá trong cấu hình.
+- **Số ngăn:** app cộng các ngăn được mô tả. Ví dụ "1 ngăn chính + 1 ngăn khóa kéo trong" tính là 2 ngăn; tiêu đề 1688 ghi "3个隔层" tính là 3 ngăn.
+
+**Cách app xử lý kết quả kiểm tra:**
+- Mỗi nguồn 1688 được chấm **Đạt / Không đạt / Chưa rõ**, ghi ở cột "Điều kiện" của tab NGUỒN 1688. Nguồn **Không đạt** không bao giờ được chọn làm nguồn nhập.
+- Nếu chính sản phẩm trong video đã không đạt (ví dụ ngang 30 cm trong khi giới hạn tối đa là 26 cm), sản phẩm bị **Tạm bỏ** và app không tìm 1688 cho nó, nên không tốn phí.
+- Nếu mọi nguồn 1688 đúng biến thể đều không đạt, sản phẩm cũng bị Tạm bỏ, kèm lý do cụ thể.
+- Nếu một điều kiện **Chưa rõ** (tiêu đề không ghi kích thước hoặc số ngăn), nguồn vẫn được giữ. Phần "Cần kiểm tra trước khi nhập" sẽ ghi rõ cần hỏi nhà cung cấp thông số nào.
+
 ### Dùng chung cho nhiều nhân viên (một Google Sheets chung)
 1. **Người quản lý** cấu hình đủ Apify, Gemini và Google Sheets trên máy mình, chạy thử một lần, rồi vào **Cài đặt → Xuất cấu hình**. App tạo file `cau_hinh_ProductScout.json`.
 2. Gửi file .exe và file cấu hình cho từng nhân viên **qua kênh riêng tư**. File cấu hình chứa toàn bộ khóa, nên không đăng vào nhóm chat chung.
@@ -162,7 +174,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 33 trường hợp:
+Bộ kiểm thử gồm 41 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng
@@ -176,6 +188,7 @@ Bộ kiểm thử gồm 33 trường hợp:
 - Chế độ tự tìm (Apify và AI được mô phỏng): bỏ dòng hồ sơ và dòng gợi ý, chọn đúng bậc giá 1688, loại listing không liên quan
 - Lọc trùng qua 3 lần chạy: lần 2 không gọi lại AI và không tìm lại 1688 cho sản phẩm cũ; lần 3 chỉ xử lý sản phẩm mới; vẫn nhận ra mẫu cũ khi AI đặt tên khác
 - Thiếu khóa AI hoặc thiếu Apify token: tool báo bỏ qua, không dừng giữa chừng
+- Điều kiện sản phẩm: đọc chiều ngang và số ngăn từ đặc điểm hoặc tiêu đề tiếng Trung, quy đổi giá ₫/¥, loại nguồn quá giá, Tạm bỏ sản phẩm quá khổ và không tìm 1688 cho nó
 - Dùng chung: 2 nhân viên ở 2 máy dùng chung lịch sử qua Sheets, người sau không bị trùng sản phẩm người trước đã tìm, cột Người tìm giữ đúng người đầu tiên, khóa ghi chờ người trước và bỏ qua khóa quá hạn
 - Gemini: chọn đúng nhà cung cấp AI, tự chuyển mẫu khi mẫu không dùng được, chờ rồi thử lại khi vượt giới hạn miễn phí; chế độ tiết kiệm
 

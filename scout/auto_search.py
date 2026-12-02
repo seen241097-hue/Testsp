@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 from . import ai
+from . import conditions as cnd
 from .keywords import to_chinese
 from .models import Comment, Product, Video
 from .providers import apify
@@ -156,7 +157,17 @@ def _prelim(p: Product) -> float:
 def search_sources_and_market(products, cfg, log, with_retry, transport=None):
     a = cfg.get("auto", {})
     _, _, max_p, n_off, n_lst = _limits(cfg)
-    ranked = sorted(products, key=_prelim, reverse=True)
+    cond = cnd.from_cfg(cfg)
+    failed_cond = []
+    if cond.active:
+        for p in products:
+            p.cond_status, p.cond_note = cnd.check_product(p, cond)
+        failed_cond = [p for p in products if p.cond_status == cnd.FAIL]
+        if failed_cond:
+            log.add("Điều kiện sản phẩm", "BỎ QUA", added=len(failed_cond),
+                    detail="Không tìm nguồn cho sản phẩm không đạt điều kiện (" + cond.describe() + "): "
+                           + "; ".join(f"{p.name} – {p.cond_note}" for p in failed_cond[:6]))
+    ranked = sorted([p for p in products if p not in failed_cond], key=_prelim, reverse=True)
     chosen, skipped = ranked[:max_p], ranked[max_p:]
     for p in skipped:
         p.to_verify.append(f"Chưa tìm nguồn tự động (vượt giới hạn {max_p} sản phẩm mỗi lần chạy)")
@@ -180,7 +191,11 @@ def search_sources_and_market(products, cfg, log, with_retry, transport=None):
                 for r in res or []:
                     i = r.get("i")
                     if isinstance(i, int) and 0 <= i < len(got):
-                        attrs = r.get("attributes") or {}
+                        attrs = dict(r.get("attributes") or {})
+                        if r.get("chieu_ngang_cm"):
+                            attrs["chiều ngang"] = r["chieu_ngang_cm"]
+                        if r.get("so_ngan"):
+                            attrs["số ngăn"] = r["so_ngan"]
                         got[i].attributes = parse_kv("; ".join(f"{k}={v}" for k, v in attrs.items()))
                         got[i].model_code = r.get("model_code") or ""
             offers += got

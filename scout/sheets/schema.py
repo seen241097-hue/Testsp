@@ -58,6 +58,7 @@ PRODUCTS = Tab(TAB_PRODUCTS, "ID sản phẩm", (
     Col("Lãi sau QC – Lạc quan", "vnd", width=150),
     Col("Lý do đề xuất", width=320), Col("Rủi ro chính", width=300), Col("Cần kiểm tra trước khi nhập", width=300),
     Col("Góc quảng cáo thử", width=300), Col("Chi tiết chấm điểm", width=360),
+    Col("Điều kiện sản phẩm", width=260),
     Col("Nguồn 1688 khớp nhất", "link", width=160), Col("Nhãn nguồn", color=True, width=150),
     Col("Video tốt nhất", "link", width=140), Col("ID video liên quan", width=200),
     Col("ID nguồn 1688", width=200), Col("ID listing VN", width=200),
@@ -85,7 +86,8 @@ SOURCES = Tab(TAB_SOURCES, "ID nguồn", (
     Col("Nhà cung cấp", width=160), Col("Tiêu đề", width=220), Col("Mã mẫu"), Col("Biến thể", width=150),
     Col("Giá theo biến thể & SL (CNY)", "cny", width=150), Col("Cách lấy giá", width=260),
     Col("MOQ", "int"), Col("Ship nội địa TQ (CNY)", "cny"), Col("Cân nặng (kg)", "num"),
-    Col("Mức độ khớp", color=True, width=160), Col("Điểm khớp", "pct"), Col("Bằng chứng đối chiếu", width=360),
+    Col("Mức độ khớp", color=True, width=160), Col("Điểm khớp", "pct"), Col("Điều kiện", width=240),
+    Col("Bằng chứng đối chiếu", width=360),
     Col("Thời điểm kiểm tra", "datetime"), Col("Nhãn dữ liệu", width=130), Col("Người tìm", first=True, width=120),
     Col("Ghi chú", manual=True, width=200),
 ))

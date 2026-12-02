@@ -139,6 +139,7 @@ Với MỖI video, xác định sản phẩm vật lý chính đang được gi�
 Quy tắc:
 - Chỉ ghi đặc điểm có bằng chứng trong caption/hashtag. KHÔNG suy đoán. Thiếu thì bỏ khóa đó.
 - features dùng đúng các khóa tiếng Việt sau (chữ thường): {", ".join(FEATURE_KEYS)}. Giá trị ngắn, tiếng Việt, chữ thường.
+- "kích thước" ghi dạng "ngang x cao x rộng cm" (vd "25x14x7cm"), số đầu tiên là chiều ngang túi. "ngăn" ghi số lượng, vd "2 ngăn chính + 1 ngăn khóa kéo".
 - variant chỉ dùng khóa: {", ".join(VARIANT_KEYS)}.
 - canonical_key: slug ASCII chữ thường nối bằng gạch ngang, gồm loại sản phẩm + 2-3 đặc điểm định danh, ví dụ "tui-kep-nach-chan-bong-day-xich". Các video cùng một mẫu phải có CÙNG canonical_key.
 - product_name_vi: tên ngắn gọn tiếng Việt.
@@ -159,7 +160,9 @@ Dưới đây là tiêu đề (tiếng Trung) các nguồn hàng 1688. Với m�
 dịch sang tiếng Việt chữ thường, dùng đúng các khóa: {", ".join(keys)}.
 Cách diễn đạt giá trị phải nhất quán với sản phẩm cần tìm khi cùng nghĩa (ví dụ 拉链 → "khóa kéo", 磁扣 → "nam châm").
 Không suy đoán; thiếu thì bỏ khóa. model_code = mã mẫu nếu tiêu đề có (vd "XM-2381"), không có thì "".
-Chỉ trả JSON: {{"items":[{{"i":0,"attributes":{{}},"model_code":""}}]}}
+chieu_ngang_cm = chiều ngang/dài túi (cm) nếu tiêu đề ghi (vd "长25cm" hoặc "25*14*7" → 25), không có thì null.
+so_ngan = tổng số ngăn nếu tiêu đề ghi (vd "3个隔层" → 3), không có thì null.
+Chỉ trả JSON: {{"items":[{{"i":0,"attributes":{{}},"model_code":"","chieu_ngang_cm":null,"so_ngan":null}}]}}
 
 Nguồn: {json.dumps(offers, ensure_ascii=False)}"""
     return call_json(prompt, cfg, transport=transport).get("items", [])

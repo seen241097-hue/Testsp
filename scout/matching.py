@@ -10,6 +10,7 @@ Giá nhập lấy theo đúng biến thể và bậc số lượng đặt, khôn
 """
 from __future__ import annotations
 
+from . import conditions as cnd
 from .models import Product, SourceOffer
 from .util import nkv, norm, norm_code
 
@@ -127,9 +128,13 @@ def evaluate_offers(product: Product, cfg: dict) -> None:
             ev.append(o.evidence)
         o.evidence = " | ".join(ev)
 
+    cond = cnd.from_cfg(cfg)
+    for o in product.sources:
+        o.cond_status, o.cond_note = cnd.check_offer(o, cond)
+    ok = lambda o: o.variant_ok and o.cond_status != cnd.FAIL  # noqa: E731
     ranked = sorted(
         product.sources,
-        key=lambda o: (not o.variant_ok, LABEL_RANK.get(o.match_label, 9), -o.match_score,
+        key=lambda o: (not ok(o), o.cond_status == cnd.UNKNOWN, LABEL_RANK.get(o.match_label, 9), -o.match_score,
                        o.unit_price_cny if o.unit_price_cny is not None else 1e9),
     )
     product.best_source = None
@@ -137,13 +142,13 @@ def evaluate_offers(product: Product, cfg: dict) -> None:
     alt = 0
     for o in ranked:
         o.rank = 0
-        if product.best_source is None and o.variant_ok:
+        if product.best_source is None and ok(o):
             product.best_source, o.rank = o, 1
             used_urls.add(o.url)
-        elif o.url not in used_urls and alt < 3 and o.variant_ok:
+        elif o.url not in used_urls and alt < 3 and ok(o):
             alt += 1
             o.rank = 1 + alt
             used_urls.add(o.url)
 
 
-RANK_LABEL = {0: "Không dùng (biến thể khác/dư)", 1: "Khớp nhất", 2: "Thay thế 1", 3: "Thay thế 2", 4: "Thay thế 3"}
+RANK_LABEL = {0: "Không dùng (biến thể khác / không đạt điều kiện / dư)", 1: "Khớp nhất", 2: "Thay thế 1", 3: "Thay thế 2", 4: "Thay thế 3"}

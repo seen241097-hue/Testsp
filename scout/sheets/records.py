@@ -14,9 +14,20 @@ DERIVED_COLS = [
     "Trạng thái", "Điểm (100)", "Giá vốn về kho", "Giá bán dự kiến",
     "CPA hòa vốn – Thận trọng", "CPA hòa vốn – Cơ sở", "CPA hòa vốn – Lạc quan",
     "Lãi sau QC – Thận trọng", "Lãi sau QC – Cơ sở", "Lãi sau QC – Lạc quan",
-    "Lý do đề xuất", "Rủi ro chính", "Cần kiểm tra trước khi nhập", "Góc quảng cáo thử",
+    "Lý do đề xuất", "Rủi ro chính", "Điều kiện sản phẩm", "Cần kiểm tra trước khi nhập", "Góc quảng cáo thử",
     "Chi tiết chấm điểm", "Nguồn 1688 khớp nhất", "Nhãn nguồn", "Thị trường VN (quan sát)", "Giả định đang dùng",
 ]
+
+
+def _cond_text(p: Product):
+    parts = []
+    if p.cond_status:
+        parts.append(f"Sản phẩm: {p.cond_status} ({p.cond_note})")
+    if p.best_source and p.best_source.cond_status:
+        parts.append(f"Nguồn chọn: {p.best_source.cond_status} ({p.best_source.cond_note})")
+    elif any(o.variant_ok for o in p.sources) and all(o.cond_status == "Không đạt" for o in p.sources if o.variant_ok):
+        parts.append("Không nguồn 1688 nào đạt")
+    return "\n".join(parts) or None
 
 
 def _r(x, nd=0):
@@ -56,6 +67,7 @@ def product_record(p: Product, cfg: dict, failed_upstream: list[str], user: str 
         "Góc quảng cáo thử": p.ad_angle,
         "Chi tiết chấm điểm": "\n".join(detail + ["—"] + p.score_reasons),
         "Nguồn 1688 khớp nhất": Link(s.url, s.supplier or "1688") if s else None,
+        "Điều kiện sản phẩm": _cond_text(p),
         "Nhãn nguồn": s.match_label if s else ("Không có biến thể phù hợp" if p.sources else "Chưa có nguồn"),
         "Video tốt nhất": Link(bv.url, PLATFORM_LABEL.get(bv.platform, bv.platform)) if bv else None,
         "ID video liên quan": ", ".join(v.id for v in p.videos),
@@ -108,6 +120,7 @@ def source_records(p: Product, user: str = "") -> list[dict]:
             "Giá theo biến thể & SL (CNY)": o.unit_price_cny, "Cách lấy giá": o.price_note,
             "MOQ": o.moq, "Ship nội địa TQ (CNY)": o.cn_ship_cny, "Cân nặng (kg)": o.weight_kg,
             "Mức độ khớp": o.match_label, "Điểm khớp": round(o.match_score, 3),
+            "Điều kiện": (f"{o.cond_status}: {o.cond_note}" if o.cond_status else None),
             "Bằng chứng đối chiếu": o.evidence, "Thời điểm kiểm tra": fmt_vn(o.checked_at), "Nhãn dữ liệu": o.data_label,
             "Người tìm": user or None,
         })
@@ -147,6 +160,12 @@ def config_records(cfg: dict, keywords: list[dict]) -> list[dict]:
                         add("Ngưỡng lọc", f"filters.{plat}.{cat}.{k2}", v2, "Thiết lập")
             else:
                 add("Ngưỡng lọc", f"filters.{plat}.{k}", v, "Thiết lập")
+    cond_labels = {"width_min_cm": "Chiều ngang tối thiểu (cm)", "width_max_cm": "Chiều ngang tối đa (cm)",
+                   "price_unit": "Đơn vị giá nhập", "price_min": "Giá nhập tối thiểu", "price_max": "Giá nhập tối đa",
+                   "compartments_min": "Số ngăn tối thiểu", "compartments_max": "Số ngăn tối đa"}
+    for k, v in (cfg.get("conditions") or {}).items():
+        add("Điều kiện sản phẩm", f"conditions.{k}", v if v not in (None, "", 0) else "(không giới hạn)", "Thiết lập",
+            cond_labels.get(k, ""))
     verified = set(cfg.get("costs", {}).get("verified_cost_keys", []))
     for k, v in cfg.get("costs", {}).items():
         if k == "verified_cost_keys":

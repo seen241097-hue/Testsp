@@ -37,6 +37,19 @@ min_views = 50000              # Douyin lượt xem lớn hơn nên đặt ngư�
 min_views = 8000
 
 # ---------------------------------------------------------------------
+# Điều kiện sản phẩm khi đối chiếu nguồn 1688 (để trống / 0 = không giới hạn).
+# Có thể chỉnh ngay trên giao diện; giao diện nhớ lần đặt gần nhất.
+# ---------------------------------------------------------------------
+[conditions]
+width_min_cm = 0          # chiều ngang túi tối thiểu (cm)
+width_max_cm = 0          # chiều ngang túi tối đa (cm)
+price_unit = "CNY"        # đơn vị giá nhập: "CNY" (¥) hoặc "VND" (₫, quy đổi theo tỷ giá bên dưới)
+price_min = 0             # giá nhập 1688 tối thiểu (theo đúng biến thể & số lượng đặt)
+price_max = 0             # giá nhập 1688 tối đa
+compartments_min = 0      # số ngăn tối thiểu
+compartments_max = 0      # số ngăn tối đa
+
+# ---------------------------------------------------------------------
 # Chi phí. Đơn vị ghi rõ trong tên khóa.
 # ---------------------------------------------------------------------
 [costs]

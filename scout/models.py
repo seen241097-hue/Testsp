@@ -116,6 +116,8 @@ class SourceOffer:
     variant_ok: bool = False
     unit_price_cny: float | None = None
     price_note: str = ""
+    cond_status: str = ""              # Đạt / Không đạt / Chưa rõ theo điều kiện người dùng
+    cond_note: str = ""
     rank: int = 0                      # 1 = phương án khớp nhất, 2..4 = thay thế
 
 
@@ -166,4 +168,6 @@ class Product:
     first_seen: str = ""
     first_finder: str = ""
     finders: list = field(default_factory=list)
+    cond_status: str = ""
+    cond_note: str = ""
     times_seen: int = 1

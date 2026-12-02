@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 
+from . import conditions as cnd
 from .matching import NEED_CHECK, SIMILAR, VERIFIED
 from .models import Product
 from .signals import intent_ratio
@@ -140,8 +141,15 @@ def decide(p: Product, cfg: dict) -> None:
     cautious = (eco.get("scenarios") or {}).get("than_trong")
     to_verify, risks = [], []
 
+    cond = cnd.from_cfg(cfg)
+    if cond.active and not p.cond_status:
+        p.cond_status, p.cond_note = cnd.check_product(p, cond)
+    usable = [o for o in p.sources if o.variant_ok]          # bỏ qua dòng thuộc biến thể khác
+    src_fail = bool(usable) and all(o.cond_status == cnd.FAIL for o in usable)
     if s is None:
-        if p.sources:
+        if src_fail:
+            to_verify.append("Không có nguồn 1688 đạt điều kiện (" + cond.describe() + ") – tìm nguồn khác")
+        elif p.sources:
             to_verify.append("Hỏi nhà cung cấp giá đúng biến thể " + ", ".join(f"{k}={v}" for k, v in p.variant.items()))
         else:
             to_verify.append("Tìm nguồn 1688 (từ khóa TQ/ảnh) và nhập vào nguon_1688.csv")
@@ -156,6 +164,8 @@ def decide(p: Product, cfg: dict) -> None:
             to_verify.append("Cân nặng thực tế để tính cước")
         if "MOQ" in s.price_note:
             risks.append(s.price_note)
+        if s.cond_status == cnd.UNKNOWN:
+            to_verify.append("Hỏi nhà cung cấp để kiểm điều kiện: " + s.cond_note)
 
     if m.get("same_count", 0) >= 8:
         risks.append(f"Đã có {m['same_count']} shop bán cùng mẫu – dễ bị đua giá")
@@ -183,12 +193,22 @@ def decide(p: Product, cfg: dict) -> None:
         status = STATUS_SMALL
     else:
         status = STATUS_DROP
+    cond_drop = ""
+    if p.cond_status == cnd.FAIL:
+        cond_drop = "Sản phẩm trong video không đạt điều kiện: " + p.cond_note
+    elif src_fail:
+        cond_drop = "Mọi nguồn 1688 tìm được đều không đạt điều kiện: " + "; ".join(
+            dict.fromkeys(o.cond_note for o in usable if o.cond_note))
+    if cond_drop:
+        status = STATUS_DROP
 
     # Lý do cụ thể
     best_parts = sorted(p.score_parts.items(), key=lambda kv: -kv[1])
     strong = ", ".join(f"{COMPONENT_LABELS[k]} {v:.0f}" for k, v in best_parts[:2])
     weak = ", ".join(f"{COMPONENT_LABELS[k]} {v:.0f}" for k, v in best_parts[-2:])
-    if status == STATUS_VERIFY:
+    if cond_drop:
+        reason = cond_drop
+    elif status == STATUS_VERIFY:
         reason = "Chưa đủ căn cứ để nhập: " + "; ".join(to_verify[:2])
     elif status == STATUS_DROP and base and base["profit_before_ads"] <= 0:
         reason = f"Lỗ ngay trước quảng cáo ({base['profit_before_ads']:,.0f}đ/đơn ở giá {base['price']:,.0f}đ)"

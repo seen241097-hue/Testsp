@@ -17,6 +17,20 @@ from .history import FILE_NAME as HISTORY_FILE
 from .paths import data_dir, ensure_user_files
 from .pipeline import safe_run
 
+COND_KEYS = ["width_min_cm", "width_max_cm", "price_unit", "price_min", "price_max", "compartments_min", "compartments_max"]
+
+
+def COND_FILE() -> Path:  # noqa: N802
+    return data_dir() / "dieu_kien.json"
+
+
+def _saved_conditions(cfg: dict) -> dict:
+    try:
+        return json.loads(COND_FILE().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return dict(cfg.get("conditions") or {})
+
+
 STATE = {"running": False, "pct": 0, "msg": "Sẵn sàng", "logs": [], "summary": None, "fatal": None}
 LOCK = threading.Lock()
 CFG_PATH = None
@@ -83,6 +97,12 @@ def _job(params: dict):
         cfg.setdefault("sink", {})["type"] = params["sink"]
     if params.get("economy"):
         apply_economy(cfg)
+    if isinstance(params.get("conditions"), dict):
+        cfg["conditions"] = {k: params["conditions"].get(k) for k in COND_KEYS}
+        try:
+            COND_FILE().write_text(json.dumps(cfg["conditions"], ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
     res = safe_run(cfg, progress=progress)
     with LOCK:
         STATE["running"] = False
@@ -123,7 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             if os.environ.get("APIFY_TOKEN") and run.get("mode") == "sample":
                 run["mode"] = "auto"
             sink = os.environ.get("SCOUT_SINK") or cfg.get("sink", {}).get("type", "xlsx")
-            return self._send(200, {"run": run, "sink": sink, "settings": _settings_status()})
+            return self._send(200, {"run": run, "sink": sink, "settings": _settings_status(),
+                                    "conditions": _saved_conditions(cfg)})
         if self.path == "/api/status":
             with LOCK:
                 return self._send(200, dict(STATE))
@@ -284,7 +305,9 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .s-uu{background:#d1fadf}.s-nho{background:#d6e4ff}.s-xm{background:#fef0c7}.s-bo{background:#fee4e2}
 .log{font-size:13px;max-height:300px;overflow:auto}.log div{padding:4px 0;border-bottom:1px dashed var(--line)}.LỖI{color:var(--bad)}.BỎ{color:var(--warn)}
 .muted{color:var(--mute);font-size:13px}a{color:var(--acc)}h2{font-size:15px;margin:0 0 8px}.note{background:var(--acc2);border-radius:8px;padding:10px 12px;font-size:13px;margin-top:10px}
-.hide{display:none!important}.steps{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
+.hide{display:none!important}
+.cond{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;margin:14px 0 4px}.cond legend{font-weight:600;font-size:13px;padding:0 4px}
+.two{display:flex;gap:6px;align-items:center}.two input{flex:1;min-width:0}.steps{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
 </style></head><body>
 <header><div><h1>Product Scout</h1><p>TikTok VN / Douyin → 1688 → Shopee → Google Sheets</p></div>
 <div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_run" class="on">Tìm sản phẩm</button><button id="t_set">Cài đặt</button></div></header>
@@ -297,6 +320,13 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
   <label>Từ khóa (mỗi dòng một từ khóa)</label><textarea id="kw" placeholder="túi xách nữ&#10;túi du lịch"></textarea>
   <label>Tìm video trong bao nhiêu ngày gần nhất</label><input id="days" type="number" min="1" max="180">
   <label>Nền tảng</label><div class="row"><label><input type="checkbox" id="p_tt" checked> TikTok VN</label><label><input type="checkbox" id="p_dy" checked> Douyin</label></div>
+  <fieldset class="cond"><legend>Điều kiện sản phẩm <span class="muted">(để trống = không giới hạn)</span></legend>
+    <label>Chiều ngang túi (cm)</label><div class="two"><input id="c_wmin" type="number" min="0" step="0.5" placeholder="từ"><span>–</span><input id="c_wmax" type="number" min="0" step="0.5" placeholder="đến"></div>
+    <label>Giá nhập 1688 (mỗi chiếc)</label><div class="two"><input id="c_pmin" type="number" min="0" step="any" placeholder="từ"><span>–</span><input id="c_pmax" type="number" min="0" step="any" placeholder="đến">
+      <select id="c_unit" style="width:70px"><option value="CNY">¥</option><option value="VND">₫</option></select></div>
+    <label>Số ngăn</label><div class="two"><input id="c_cmin" type="number" min="0" step="1" placeholder="từ"><span>–</span><input id="c_cmax" type="number" min="0" step="1" placeholder="đến"></div>
+    <div class="muted" style="margin-top:6px">Nguồn 1688 không đạt sẽ không được chọn; sản phẩm không đạt bị loại trước khi tìm 1688 (không tốn phí).</div>
+  </fieldset>
   <label class="chk"><input type="checkbox" id="hide" checked> Loại bỏ sản phẩm đã tìm thấy ở lần trước</label>
   <label class="chk"><input type="checkbox" id="eco" checked> Chế độ tiết kiệm (vừa gói Apify miễn phí)</label>
   <div class="muted" id="ecohint" style="margin:-2px 0 0 24px">15 video/từ khóa · 10 bình luận/video · tìm nguồn cho 5 sản phẩm tốt nhất</div>
@@ -371,6 +401,9 @@ function showSettings(s){S=s;
 fetch("/api/config").then(r=>r.json()).then(c=>{
   $("kw").value=(c.run.keywords||[]).join("\n");$("days").value=c.run.days_back||30;$("mode").value=c.run.mode||"sample";
   $("sink").value=c.sink||"xlsx";$("hide").checked=c.run.hide_seen!==false;showSettings(c.settings);
+  const k=c.conditions||{},v=x=>(x&&+x>0)?x:"";$("c_wmin").value=v(k.width_min_cm);$("c_wmax").value=v(k.width_max_cm);
+  $("c_pmin").value=v(k.price_min);$("c_pmax").value=v(k.price_max);$("c_unit").value=k.price_unit||"CNY";
+  $("c_cmin").value=v(k.compartments_min);$("c_cmax").value=v(k.compartments_max);
   if(!c.settings.apify&&c.run.mode!=="sample")$("mode").value="sample";
 });
 $("save").onclick=async()=>{
@@ -398,7 +431,11 @@ $("go").onclick=async()=>{
   if(!S.user){$("namebox").classList.remove("hide");return}
   const kws=lines("kw");if(!kws.length&&$("mode").value==="auto"){alert("Nhập ít nhất một từ khóa");return}
   if($("mode").value==="auto"&&!S.apify){alert("Chưa có Apify token – vào Cài đặt để nhập, hoặc chọn 'Dữ liệu minh họa' trong Tùy chọn khác.");return}
-  const body={keywords:kws,categories:[],days_back:+$("days").value||30,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked};
+  const body={keywords:kws,categories:[],days_back:+$("days").value||30,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked,
+    conditions:{width_min_cm:$("c_wmin").value,width_max_cm:$("c_wmax").value,price_unit:$("c_unit").value,price_min:$("c_pmin").value,
+      price_max:$("c_pmax").value,compartments_min:$("c_cmin").value,compartments_max:$("c_cmax").value}};
+  const bad=[["c_wmin","c_wmax","Chiều ngang"],["c_pmin","c_pmax","Giá nhập"],["c_cmin","c_cmax","Số ngăn"]].find(([a,b])=>$(a).value&&$(b).value&&+$(a).value>+$(b).value);
+  if(bad){alert(`${bad[2]}: giá trị "từ" đang lớn hơn "đến"`);return}
   const r=await post("/api/run",body);
   if(!r.ok){alert((await r.json()).error);return}
   $("go").disabled=true;$("res").innerHTML="";$("seen").innerHTML="";$("loc").textContent="Đang chạy…";clearInterval(timer);timer=setInterval(poll,800);
