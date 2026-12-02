@@ -78,7 +78,8 @@ def with_retry(log: RunLog, source: str, fn: Callable, attempts: int = 3, delay:
 def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | None = None,
                  data_dir: str | Path | None = None, history: History | None = None, ai_transport=None) -> dict:
     run = cfg.get("run", {})
-    run_id = now_vn().strftime("%Y%m%d-%H%M%S") + "-" + short_hash(str(time.time()), n=4)
+    # mã lần chạy bắt đầu bằng thời điểm (đến phần nghìn giây) → sắp xếp "mới nhất trên cùng" luôn đúng
+    run_id = now_vn().strftime("%Y%m%d-%H%M%S%f")[:-3] + "-" + short_hash(str(time.time()), n=4)
     user = (run.get("user") or os.environ.get("SCOUT_USER") or "").strip() or "Chưa đặt tên"
     log = RunLog(run_id, progress, user)
     mode = run.get("mode", "sample")
