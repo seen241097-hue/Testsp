@@ -38,10 +38,11 @@ def _feat(d: dict) -> str:
     return "; ".join(f"{k}={v}" for k, v in d.items())
 
 
-def best_video(p: Product) -> Video | None:
-    if not p.videos:
+def best_video(p: Product, platform: str | None = None) -> Video | None:
+    vids = [v for v in p.videos if platform is None or v.platform == platform]
+    if not vids:
         return None
-    return max(p.videos, key=lambda v: (v.passes_filter, intent_ratio(v) or 0, v.views_per_day or 0))
+    return max(vids, key=lambda v: (v.passes_filter, intent_ratio(v) or 0, v.views_per_day or 0))
 
 
 def product_record(p: Product, cfg: dict, failed_upstream: list[str], user: str = "") -> dict:
@@ -70,6 +71,7 @@ def product_record(p: Product, cfg: dict, failed_upstream: list[str], user: str 
         "Điều kiện sản phẩm": _cond_text(p),
         "Nhãn nguồn": s.match_label if s else ("Không có biến thể phù hợp" if p.sources else "Chưa có nguồn"),
         "Video tốt nhất": Link(bv.url, PLATFORM_LABEL.get(bv.platform, bv.platform)) if bv else None,
+        "Số video TikTok / Douyin": f"{sum(v.platform == 'tiktok_vn' for v in p.videos)} / {sum(v.platform == 'douyin' for v in p.videos)}",
         "ID video liên quan": ", ".join(v.id for v in p.videos),
         "ID nguồn 1688": ", ".join(o.id for o in sorted(p.sources, key=lambda o: (o.rank == 0, o.rank)) if o.rank) or None,
         "ID listing VN": ", ".join(l.id for l in p.listings) or None,
@@ -95,7 +97,7 @@ def product_record(p: Product, cfg: dict, failed_upstream: list[str], user: str 
 
 def summary_record(p: Product, run_id: str, user: str) -> dict:
     """Dòng cho tab TỔNG HỢP: ngày, người chạy, link sản phẩm, giá, link video, lượt xem, điểm."""
-    bv = best_video(p)
+    tt, dy = best_video(p, "tiktok_vn"), best_video(p, "douyin")
     s = p.best_source
     return {
         "ID dòng": f"{run_id}|{p.id}", "Ngày": fmt_vn(now_vn()), "Người chạy": user or None,
@@ -103,8 +105,10 @@ def summary_record(p: Product, run_id: str, user: str) -> dict:
         "Link sản phẩm (1688)": Link(s.url, "1688") if s else None,
         "Giá nhập 1688 (¥)": s.unit_price_cny if s else None,
         "Giá bán dự kiến (₫)": _r(p.expected_price),
-        "Link video": Link(bv.url, "video") if bv else None,
-        "Lượt xem video": bv.views if bv else None,
+        "Link video TikTok": Link(tt.url, "TikTok") if tt else None,
+        "Lượt xem TikTok": tt.views if tt else None,
+        "Link video Douyin": Link(dy.url, "Douyin") if dy else None,
+        "Lượt xem Douyin": dy.views if dy else None,
         "Điểm đánh giá (100)": p.score, "Trạng thái": p.status, "ID sản phẩm": p.id,
     }
 

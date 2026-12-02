@@ -62,7 +62,8 @@ PRODUCTS = Tab(TAB_PRODUCTS, "ID sản phẩm", (
     Col("Góc quảng cáo thử", width=300), Col("Chi tiết chấm điểm", width=360),
     Col("Điều kiện sản phẩm", width=260),
     Col("Nguồn 1688 khớp nhất", "link", width=160), Col("Nhãn nguồn", color=True, width=150),
-    Col("Video tốt nhất", "link", width=140), Col("ID video liên quan", width=200),
+    Col("Video tốt nhất", "link", width=140), Col("Số video TikTok / Douyin", width=150),
+    Col("ID video liên quan", width=200),
     Col("ID nguồn 1688", width=200), Col("ID listing VN", width=200),
     Col("Thị trường VN (quan sát)", width=300), Col("Giả định đang dùng", width=300),
     Col("Nhãn dữ liệu", width=130), Col("Người tìm", first=True, width=120), Col("Người đã gặp", width=160),
@@ -118,8 +119,10 @@ LOG = Tab(TAB_LOG, "ID dòng", (
 SUMMARY = Tab(TAB_SUMMARY, "ID dòng", (
     Col("Ngày", "datetime", width=130), Col("Người chạy", width=120), Col("Tên sản phẩm", width=240),
     Col("Link sản phẩm (1688)", "link", width=220), Col("Giá nhập 1688 (¥)", "cny", width=120),
-    Col("Giá bán dự kiến (₫)", "vnd", width=140), Col("Link video", "link", width=220),
-    Col("Lượt xem video", "int", width=120), Col("Điểm đánh giá (100)", "num", width=130),
+    Col("Giá bán dự kiến (₫)", "vnd", width=140),
+    Col("Link video TikTok", "link", width=220), Col("Lượt xem TikTok", "int", width=120),
+    Col("Link video Douyin", "link", width=220), Col("Lượt xem Douyin", "int", width=120),
+    Col("Điểm đánh giá (100)", "num", width=130),
     Col("Trạng thái", color=True, width=120), Col("ID sản phẩm", width=150), Col("ID dòng", width=230),
     Col("Ghi chú", manual=True, width=200),
 ), mode="append", sort_by="ID dòng", sort_text=True)

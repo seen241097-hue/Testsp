@@ -66,6 +66,7 @@ class Fake:
             return self.tiktok
         if "douyin" in actor:
             assert run_input["searchQueries"] == ["腋下包"]
+            assert run_input["publishTime"] == "halfYear", run_input   # không dùng "month" (quá ít kết quả)
             return DOUYIN
         if "1688" in actor:
             return OFFERS
@@ -209,3 +210,43 @@ class TestAuto(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDouyin(unittest.TestCase):
+    def setUp(self):
+        os.environ["APIFY_TOKEN"] = "t"
+        self.orig = apify.run_actor
+
+    def tearDown(self):
+        apify.run_actor = self.orig
+        os.environ.pop("APIFY_TOKEN", None)
+
+    def _run(self, douyin_items, publish_cfg):
+        from scout import auto_search
+        from scout.keywords import expand_keywords
+        from scout.pipeline import RunLog, with_retry
+        cfg = load_config(ROOT / "config.example.toml")
+        cfg["auto"]["douyin"]["input"]["publishTime"] = publish_cfg   # cấu hình cũ trên máy người dùng
+        seen = {}
+
+        def run_actor(actor, inp, timeout=300):
+            seen[actor] = inp
+            return douyin_items if "douyin" in actor else []
+        apify.run_actor = run_actor
+        log = RunLog("r")
+        vids, _ = auto_search.search_videos(cfg, expand_keywords(["túi kẹp nách"], cfg), {"douyin"}, log, with_retry)
+        return vids, log, seen["khadinakbar/douyin-search-scraper"]
+
+    def test_old_month_setting_is_widened_and_videos_mapped(self):
+        vids, log, inp = self._run(DOUYIN, "month")
+        self.assertEqual(inp["publishTime"], "halfYear")
+        self.assertEqual(len(vids), 1)
+        self.assertEqual(vids[0].platform, "douyin")
+        self.assertEqual(vids[0].views, 900000)
+
+    def test_zero_douyin_results_are_reported(self):
+        vids, log, _ = self._run([], "{publish}")
+        self.assertEqual(vids, [])
+        e = [x for x in log.entries if x["source"].startswith("Apify Douyin")][-1]
+        self.assertEqual(e["result"], "BỎ QUA")
+        self.assertIn("0 kết quả", e["detail"])

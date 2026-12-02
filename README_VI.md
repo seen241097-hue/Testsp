@@ -29,7 +29,7 @@ Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\Produ
 Mỗi lần ai đó chạy, mỗi sản phẩm được xử lý sẽ có thêm **một dòng**. Dòng mới nhất ở trên cùng và các dòng cũ được giữ nguyên, nên tab này cho thấy cả nhóm đã tìm được gì qua từng ngày. Các cột gồm:
 - Ngày, Người chạy, Tên sản phẩm;
 - Link sản phẩm (nguồn 1688 khớp nhất), Giá nhập 1688 (¥, đúng biến thể và số lượng đặt), Giá bán dự kiến (₫);
-- Link video (video có tín hiệu tốt nhất của mẫu đó) và Lượt xem của video đó;
+- Link video TikTok và Link video Douyin (với mỗi nền tảng, lấy video có tín hiệu tốt nhất của mẫu đó), kèm lượt xem của từng video. Nền tảng nào không có video cho mẫu đó thì để trống;
 - Điểm đánh giá (thang 100), Trạng thái, ID sản phẩm (để tra chi tiết ở các tab khác);
 - Ghi chú (nhập tay, app không ghi đè).
 
@@ -184,7 +184,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 42 trường hợp:
+Bộ kiểm thử gồm 44 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng

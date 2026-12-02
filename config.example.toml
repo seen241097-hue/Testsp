@@ -127,7 +127,8 @@ xlsx_path = "output/ket_qua.xlsx"
 # =====================================================================
 # TỰ TÌM (mode = "auto") – nguồn dữ liệu Apify, cần APIFY_TOKEN.
 # Có thể đổi sang actor khác: sửa "actor" và "input". Ký hiệu thay thế:
-# {query} từ khóa, {limit} số kết quả, {comments} số bình luận/video, {days} số ngày.
+# {query} từ khóa, {limit} số kết quả, {comments} số bình luận/video, {days} số ngày,
+# {publish} khoảng thời gian Douyin (day/week/halfYear – app tự lọc lại theo số ngày).
 # =====================================================================
 [auto]
 videos_per_keyword = 30
@@ -142,7 +143,7 @@ input = { searchQueries = ["{query}"], resultsPerPage = "{limit}", commentsPerPo
 
 [auto.douyin]
 actor = "khadinakbar/douyin-search-scraper"
-input = { searchQueries = ["{query}"], maxResults = "{limit}", mode = "full", includePlayCounts = true, sortBy = "relevance", publishTime = "month" }
+input = { searchQueries = ["{query}"], maxResults = "{limit}", mode = "full", includePlayCounts = true, sortBy = "relevance", publishTime = "{publish}" }
 
 [auto.source_1688]
 actor = "datacach/1688-search-scraper"

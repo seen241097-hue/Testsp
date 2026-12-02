@@ -15,6 +15,15 @@ from .providers import apify
 from .util import parse_kv, strip_accents
 
 
+def douyin_window(days: int) -> str:
+    """Khoảng thời gian tìm trên Douyin: lấy rộng hơn một chút, app tự lọc theo số ngày bạn chọn."""
+    if days <= 1:
+        return "day"
+    if days <= 7:
+        return "week"
+    return "halfYear"
+
+
 def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", strip_accents(s).lower()).strip("-")[:40]
 
@@ -61,13 +70,21 @@ def search_videos(cfg, keyword_rows, platforms, log, with_retry):
                 log.add(src, "BỎ QUA", detail="Chưa có từ khóa tiếng Trung – bổ sung [keyword_map] trong cấu hình")
                 continue
             d = a.get("douyin", {})
+            d_input = apify.fill(d.get("input", {}), query=kw["zh"], limit=n_vid, days=days, publish=douyin_window(days))
+            if d_input.get("publishTime") == "month":
+                # "month" của actor chỉ giữ 30 ngày trong kết quả 6 tháng → rất ít video; lọc ngày do app tự làm
+                d_input["publishTime"] = douyin_window(days)
             items, ok = with_retry(log, src, lambda: apify.run_actor(
-                d.get("actor", "khadinakbar/douyin-search-scraper"),
-                apify.fill(d.get("input", {}), query=kw["zh"], limit=n_vid, days=days)))
+                d.get("actor", "khadinakbar/douyin-search-scraper"), d_input))
             if ok:
                 vs = [v for v in (apify.map_video(it, "douyin", kw["vi"], cat) for it in items) if v]
                 videos += vs
-                log.add(src, "OK", added=len(vs), detail=f"{len(items)} kết quả")
+                if vs:
+                    log.add(src, "OK", added=len(vs), detail=f"{len(items)} kết quả, {len(vs)} video Douyin")
+                else:
+                    log.add(src, "BỎ QUA", added=0,
+                            detail=f"Douyin trả về {len(items)} kết quả nhưng không có video dùng được cho từ khóa "
+                                   f"'{kw['zh']}' – thử từ khóa tiếng Trung khác (mục [keyword_map])")
     uniq = {}
     for v in videos:
         uniq.setdefault(v.id, v)

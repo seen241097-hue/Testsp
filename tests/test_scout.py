@@ -443,16 +443,19 @@ class TestSummaryTab(unittest.TestCase):
         cfg["run"]["user"] = "Minh"
         s2 = run_pipeline(cfg, backend=mem)
         h, rows = mem.tabs[TAB_SUMMARY]
-        self.assertEqual(h[:9], ["Ngày", "Người chạy", "Tên sản phẩm", "Link sản phẩm (1688)", "Giá nhập 1688 (¥)",
-                                 "Giá bán dự kiến (₫)", "Link video", "Lượt xem video", "Điểm đánh giá (100)"])
+        self.assertEqual(h[:11], ["Ngày", "Người chạy", "Tên sản phẩm", "Link sản phẩm (1688)", "Giá nhập 1688 (¥)",
+                                  "Giá bán dự kiến (₫)", "Link video TikTok", "Lượt xem TikTok", "Link video Douyin",
+                                  "Lượt xem Douyin", "Điểm đánh giá (100)"])
         self.assertEqual(len(rows), 10)                                   # 5 sản phẩm × 2 lần chạy
         rows = [dict(zip(h, r)) for r in rows]
         self.assertEqual([r["Người chạy"] for r in rows[:5]], ["Minh"] * 5)  # lần chạy mới nhất ở trên
         kep = next(r for r in rows if r["ID sản phẩm"] == "P-XM2381")
         self.assertEqual(str(kep["Link sản phẩm (1688)"]), "https://detail.1688.com/offer/600000000001.html")
         self.assertEqual(kep["Giá nhập 1688 (¥)"], 25)
-        self.assertEqual(kep["Lượt xem video"], 1350000)                  # video tốt nhất của mẫu này
-        self.assertTrue(str(kep["Link video"]).startswith("https://www.douyin.com/video/"))
+        self.assertEqual(kep["Lượt xem Douyin"], 1350000)                 # mỗi nền tảng một video tốt nhất
+        self.assertTrue(str(kep["Link video Douyin"]).startswith("https://www.douyin.com/video/"))
+        self.assertEqual(kep["Lượt xem TikTok"], 482000)
+        self.assertTrue(str(kep["Link video TikTok"]).startswith("https://www.tiktok.com/"))
         self.assertGreater(kep["Điểm đánh giá (100)"], 0)
         # ghi chú nhập tay ở dòng cũ được giữ khi chạy tiếp
         h, rr = mem.tabs[TAB_SUMMARY]
