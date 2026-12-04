@@ -77,7 +77,9 @@ def with_retry(log: RunLog, source: str, fn: Callable, attempts: int = 3, delay:
 
 
 def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | None = None,
-                 data_dir: str | Path | None = None, history: History | None = None, ai_transport=None) -> dict:
+                 data_dir: str | Path | None = None, history: History | None = None, ai_transport=None,
+                 videos_in: list | None = None, comments_in: list | None = None) -> dict:
+    """videos_in: video người dùng đã chọn ở tab Tìm video → bỏ qua bước tìm video, phân tích luôn."""
     run = cfg.get("run", {})
     # mã lần chạy bắt đầu bằng thời điểm (đến phần nghìn giây) → sắp xếp "mới nhất trên cùng" luôn đúng
     run_id = now_vn().strftime("%Y%m%d-%H%M%S%f")[:-3] + "-" + short_hash(str(time.time()), n=4)
@@ -156,7 +158,14 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
                 v.features = v.features or parse_kv(m.get("features"))
                 v.variant = v.variant or parse_kv(m.get("variant"))
                 v.product_timestamp = v.product_timestamp or m.get("product_timestamp", "")
-    if mode == "auto" and not fill:
+    if videos_in is not None:
+        known = {v.id for v in videos}
+        videos += [v for v in videos_in if v.id not in known]
+        auto_comments = list(comments_in or [])
+        log.add("Video đã chọn ở tab Tìm video", "OK", added=len(videos_in),
+                detail=f"{sum(v.platform == 'tiktok_vn' for v in videos_in)} TikTok · "
+                       f"{sum(v.platform == 'douyin' for v in videos_in)} Douyin")
+    elif mode == "auto" and not fill:
         log.step(12, "Bước 1: tự tìm video TikTok VN / Douyin")
         found, auto_comments = auto_search.search_videos(cfg, kws, platforms, log, with_retry)
         known = {v.id for v in videos}
@@ -167,7 +176,7 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
         log.add("Douyin", "BỎ QUA", detail="Không có API tìm kiếm công khai cho bên thứ ba – nhập link/số liệu vào videos.csv")
 
     videos = [v for v in videos if v.platform in platforms or v.platform not in ("tiktok_vn", "douyin")]
-    if categories:
+    if categories and videos_in is None and mode != "auto":   # chế độ tự tìm: ngành hàng = từ khóa
         videos = [v for v in videos if not v.category or v.category.strip().lower() in categories]
 
     log.step(25, "Bước 1: phân tích bình luận và chỉ số")

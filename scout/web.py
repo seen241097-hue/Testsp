@@ -15,7 +15,9 @@ from . import ai
 from .config import apply_economy, load_config, save_env, with_overrides
 from .history import FILE_NAME as HISTORY_FILE
 from .paths import data_dir, ensure_user_files
-from .pipeline import safe_run
+from .history import History
+from .pipeline import RunLog, safe_run, with_retry
+from . import videosearch
 
 COND_KEYS = ["width_min_cm", "width_max_cm", "price_unit", "price_min", "price_max", "compartments_min", "compartments_max",
              "materials"]
@@ -30,6 +32,53 @@ def _saved_conditions(cfg: dict) -> dict:
         return json.loads(COND_FILE().read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return dict(cfg.get("conditions") or {})
+
+
+VSTATE = {"running": False, "msg": "", "logs": [], "error": None}
+VLOCK = threading.Lock()
+
+
+def _video_job(params: dict):
+    cfg = with_overrides(load_config(CFG_PATH), days_back=params.get("days_back"),
+                         date_from=params.get("date_from") or None, date_to=params.get("date_to") or None)
+    a = cfg.setdefault("auto", {})
+    try:
+        a["videos_per_keyword"] = max(5, min(int(params.get("limit") or 30), 100))
+        a["comments_per_video"] = max(0, min(int(params.get("comments") or 10), 50))
+    except (TypeError, ValueError):
+        pass
+
+    def progress(e):
+        with VLOCK:
+            if e["type"] == "log":
+                VSTATE["logs"].append(e)
+    log = RunLog("tim-video", progress, os.environ.get("SCOUT_USER", ""))
+    try:
+        with VLOCK:
+            VSTATE["msg"] = "Đang tìm video… (mỗi nền tảng thường mất 1–5 phút)"
+        videosearch.search(cfg, params["keyword"], set(params.get("platforms") or ["tiktok_vn", "douyin"]),
+                           log, with_retry)
+        with VLOCK:
+            VSTATE["msg"] = "Xong"
+    except Exception as e:  # noqa: BLE001
+        with VLOCK:
+            VSTATE["error"] = f"{type(e).__name__}: {e}"
+    finally:
+        with VLOCK:
+            VSTATE["running"] = False
+
+
+def _video_payload():
+    res = videosearch.load_cache()
+    try:
+        hist = History()
+    except Exception:  # noqa: BLE001
+        hist = None
+    with VLOCK:
+        st = {k: VSTATE[k] for k in ("running", "msg", "logs", "error")}
+    st.update(keyword=(res or {}).get("keyword", ""), zh=(res or {}).get("zh", ""),
+              searched_at=(res or {}).get("searched_at", ""), cards=videosearch.cards_from_result(res, hist))
+    return st
 
 
 STATE = {"running": False, "pct": 0, "msg": "Sẵn sàng", "logs": [], "summary": None, "fatal": None}
@@ -83,7 +132,7 @@ def _settings_status():
     }
 
 
-def _job(params: dict):
+def _job(params: dict, videos_in=None, comments_in=None):
     def progress(e):
         with LOCK:
             if e["type"] == "step":
@@ -114,7 +163,7 @@ def _job(params: dict):
             COND_FILE().write_text(json.dumps(cfg["conditions"], ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
-    res = safe_run(cfg, progress=progress)
+    res = safe_run(cfg, progress=progress, videos_in=videos_in, comments_in=comments_in)
     with LOCK:
         STATE["running"] = False
         if "fatal" in res:
@@ -159,6 +208,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/status":
             with LOCK:
                 return self._send(200, dict(STATE))
+        if self.path == "/api/videos":
+            return self._send(200, _video_payload())
         self._send(404, {"error": "not found"})
 
     def _json(self):
@@ -184,6 +235,30 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(202, {"ok": True})
         if self.path == "/api/settings":
             return self._save_settings(body)
+        if self.path == "/api/videos/search":
+            if not str(body.get("keyword", "")).strip():
+                return self._send(400, {"error": "Nhập từ khóa"})
+            if not os.environ.get("APIFY_TOKEN"):
+                return self._send(400, {"error": "Chưa có Apify token – vào Cài đặt để nhập"})
+            with VLOCK:
+                if VSTATE["running"]:
+                    return self._send(409, {"error": "Đang tìm video, chờ xong đã"})
+                VSTATE.update(running=True, msg="Đang bắt đầu…", logs=[], error=None)
+            threading.Thread(target=_video_job, args=(body,), daemon=True).start()
+            return self._send(202, {"ok": True})
+        if self.path == "/api/videos/analyze":
+            res = videosearch.load_cache()
+            ids = [str(x) for x in body.get("ids") or []]
+            if not res or not ids:
+                return self._send(400, {"error": "Chưa chọn video nào"})
+            vids, cmts = videosearch.selected(res, ids)
+            with LOCK:
+                if STATE["running"]:
+                    return self._send(409, {"error": "Đang có lần chạy khác"})
+                STATE.update(running=True, pct=0, msg="Đang khởi động", logs=[], summary=None, fatal=None)
+            params = dict(body, mode="auto", keywords=[res.get("keyword", "")])
+            threading.Thread(target=_job, args=(params, vids, cmts), daemon=True).start()
+            return self._send(202, {"ok": True, "count": len(vids)})
         if self.path == "/api/user":
             name = " ".join(str(body.get("name", "")).split())[:40]
             if not name:
@@ -317,16 +392,60 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .log{font-size:13px;max-height:300px;overflow:auto}.log div{padding:4px 0;border-bottom:1px dashed var(--line)}.LỖI{color:var(--bad)}.BỎ{color:var(--warn)}
 .muted{color:var(--mute);font-size:13px}a{color:var(--acc)}h2{font-size:15px;margin:0 0 8px}.note{background:var(--acc2);border-radius:8px;padding:10px 12px;font-size:13px;margin-top:10px}
 .hide{display:none!important}
+.srow{display:flex;gap:10px}.srow input{flex:1;font-size:16px;padding:10px 12px}
+.frow{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:12px}.flab{font-size:13px;color:var(--mute)}
+.frow .chk{margin:0}select.sm,input.sm{width:auto;padding:6px 8px;font-size:14px}button.sm{font-size:13px}
+.chips{display:inline-flex;gap:6px;flex-wrap:wrap}.chips b{font-weight:500;font-size:13px;padding:4px 10px;border-radius:7px;background:#eef2f6;cursor:pointer;user-select:none}
+.chips b.on{background:var(--acc);color:#fff}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:14px;margin-top:16px}
+.vc{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff;display:flex;flex-direction:column}
+.vc.sel{outline:2px solid var(--acc)}.vc.done{opacity:.6}
+.vth{position:relative;aspect-ratio:9/13;background:#1d2433;display:block}
+.vth img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}.vth .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#98a2b3;font-size:13px}
+.vth .hot{position:absolute;top:8px;left:8px;background:#fff1e6;color:#c2410c;font-size:12px;font-weight:600;padding:2px 8px;border-radius:6px}
+.vth .pf{position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:1px 7px;border-radius:5px}
+.vth .du{position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:1px 6px;border-radius:5px}
+.vth input{position:absolute;top:8px;right:8px;width:20px;height:20px;accent-color:var(--acc);cursor:pointer}
+.vb{padding:8px 10px 10px;font-size:13px}.vcap{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;min-height:36px}
+.vch{color:var(--mute);font-size:12px;margin:2px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vst{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;font-size:12px}.vst span:nth-child(odd){color:var(--mute)}.vst span:nth-child(even){font-weight:600;font-variant-numeric:tabular-nums}
+.vint{margin-top:5px;font-size:12px;color:#6d28d9;font-weight:500}.vdone{margin-top:5px;font-size:12px;color:var(--warn)}
+.vbar{position:sticky;bottom:0;margin-top:16px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 -4px 14px rgba(16,24,40,.06)}
 .cond{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;margin:14px 0 4px}.cond legend{font-weight:600;font-size:13px;padding:0 4px}
 .two{display:flex;gap:6px;align-items:center}.two input{flex:1;min-width:0}.steps{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
 </style></head><body>
 <header><div><h1>Product Scout</h1><p>TikTok VN / Douyin → 1688 → Shopee → Google Sheets</p></div>
-<div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_run" class="on">Tìm sản phẩm</button><button id="t_set">Cài đặt</button></div></header>
+<div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_vid" class="on">Tìm video</button><button id="t_run">Tìm sản phẩm</button><button id="t_set">Cài đặt</button></div></header>
 <div id="namebox" class="hide" style="position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;z-index:9">
  <div class="card" style="width:380px"><h2>Bạn là ai?</h2><p class="muted">Tên này được ghi vào Google Sheets để phân biệt ai đã tìm sản phẩm nào.</p>
  <input id="uname" placeholder="Ví dụ: Lan" maxlength="40"><button id="usave">Lưu tên</button></div></div>
 <main>
-<div id="v_run" class="grid">
+<div id="v_vid">
+ <section class="card">
+  <div class="srow"><input id="vkw" placeholder="Nhập từ khóa tiếng Việt, vd: túi kẹp nách, túi tote canvas…">
+   <button id="vgo" style="width:auto;margin:0;padding:9px 22px">Tìm</button></div>
+  <div class="frow">
+   <span class="flab">Nền tảng</span><label class="chk"><input type="checkbox" id="vtt" checked> TikTok VN</label><label class="chk"><input type="checkbox" id="vdy" checked> Douyin</label>
+   <span class="flab">Đăng trong</span><select id="vdays" class="sm"><option value="7">7 ngày</option><option value="30" selected>30 ngày</option><option value="90">90 ngày</option></select>
+   <span class="flab">Số video / nền tảng</span><select id="vlim" class="sm"><option>15</option><option selected>30</option><option>50</option></select>
+   <span class="muted" id="vzh"></span>
+  </div>
+  <div class="muted" id="vmsg" style="margin-top:8px">Mỗi lần tìm dùng tín dụng Apify (nhiều video hơn = tốn hơn). Kết quả lần tìm gần nhất được giữ lại khi mở lại app.</div>
+ </section>
+ <section class="card" style="margin-top:16px" id="vres">
+  <div class="frow" style="margin-top:0"><label class="chk"><input type="checkbox" id="vall"> <b id="vcount">0 video</b></label>
+   <input id="vtopn" type="number" min="1" value="10" class="sm" style="width:70px"><button class="ghost sm" id="vtop" style="width:auto;margin:0;padding:6px 12px">Chọn video đầu</button>
+   <span class="muted" id="vwhen" style="margin-left:auto"></span></div>
+  <div class="frow"><span class="flab">Sắp theo</span><span class="chips" data-g="sort"><b data-v="views" class="on">View nhiều nhất</b><b data-v="vpd">View/ngày</b><b data-v="new">Mới nhất</b><b data-v="intent">Nhiều người hỏi mua</b></span></div>
+  <div class="frow"><span class="flab">View tối thiểu</span><span class="chips" data-g="minv"><b data-v="0" class="on">Tất cả</b><b data-v="10000">≥ 10k</b><b data-v="100000">≥ 100k</b><b data-v="1000000">≥ 1tr</b></span>
+   <span class="flab">Nền tảng</span><span class="chips" data-g="plat"><b data-v="" class="on">Tất cả</b><b data-v="tiktok_vn">TikTok</b><b data-v="douyin">Douyin</b></span>
+   <label class="chk" style="margin-left:8px"><input type="checkbox" id="vhide"> Ẩn video đã phân tích</label></div>
+  <div id="vgrid" class="vgrid"></div>
+  <div id="vempty" class="muted" style="padding:30px 0;text-align:center">Chưa có kết quả. Nhập từ khóa và bấm Tìm.</div>
+ </section>
+ <div class="vbar"><span id="vsel">0 video đã chọn</span><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></div>
+</div>
+<div id="v_run" class="grid hide">
 <section class="card">
   <label>Từ khóa (mỗi dòng một từ khóa)</label><textarea id="kw" placeholder="túi xách nữ&#10;túi du lịch"></textarea>
   <label>Ngày đăng video</label><div class="two"><input id="dfrom" type="date"><span>–</span><input id="dto" type="date"></div>
@@ -405,8 +524,8 @@ let timer=null,S={};
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
 function setRange(n){const t=new Date();$("dto").value=iso(t);$("dfrom").value=iso(new Date(t.getTime()-(n-1)*864e5));return false}
 document.addEventListener("click",e=>{const m={d7:7,d30:30,d90:90}[e.target.id];if(m){e.preventDefault();setRange(m)}});
-function tab(r){$("v_run").classList.toggle("hide",!r);$("v_set").classList.toggle("hide",r);$("t_run").classList.toggle("on",r);$("t_set").classList.toggle("on",!r)}
-$("t_run").onclick=()=>tab(true);$("t_set").onclick=()=>tab(false);
+function tab(name){for(const n of ["vid","run","set"]){$("v_"+n).classList.toggle("hide",n!==name);$("t_"+n).classList.toggle("on",n===name)}}
+$("t_vid").onclick=()=>tab("vid");$("t_run").onclick=()=>tab("run");$("t_set").onclick=()=>tab("set");
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
   $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("aiprov").value=s.ai_provider||"auto";
@@ -482,4 +601,66 @@ async function poll(){
    :`<p class="muted">Không có sản phẩm mới trong lần chạy này.</p>`;
 }
 poll();
+// ---------------- Tab Tìm video ----------------
+const V={cards:[],sel:new Set(),sort:"views",minv:0,plat:"",timer:null};
+const fmtN=n=>n==null?"—":n>=1e6?(n/1e6).toFixed(n>=1e7?0:1).replace(".",",")+"tr":n>=1e3?Math.round(n/1e3)+"k":String(Math.round(n));
+const ago=d=>d==null?"—":d<1?Math.max(1,Math.round(d*24))+" giờ":Math.round(d)+" ngày";
+const dur=s=>s?Math.floor(s/60)+":"+String(s%60).padStart(2,"0"):"";
+document.querySelectorAll(".chips").forEach(g=>g.addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;
+  g.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));V[g.dataset.g]=g.dataset.g==="minv"?+b.dataset.v:b.dataset.v;renderV()}));
+$("vhide").onchange=renderV;
+function visible(){let c=V.cards.filter(x=>(x.views||0)>=V.minv&&(!V.plat||x.platform===V.plat)&&!($("vhide").checked&&x.product));
+  const key={views:x=>x.views||0,vpd:x=>x.views_per_day||0,new:x=>-(x.age_days??1e9),intent:x=>(x.intent||0)*1e9+(x.views||0)}[V.sort];
+  return c.sort((a,b)=>key(b)-key(a))}
+function hotCut(){const v=V.cards.map(x=>x.views_per_day||0).sort((a,b)=>b-a);return Math.max(v[Math.floor(v.length/4)]||0,5000)}
+function renderV(){const list=visible(),hot=hotCut();
+  $("vcount").textContent=`${list.length} / ${V.cards.length} video`;$("vempty").classList.toggle("hide",V.cards.length>0);
+  $("vgrid").innerHTML=list.map(x=>{const like=x.views&&x.likes!=null?(x.likes/x.views*100).toFixed(1).replace(".",",")+"%":"—";
+   return `<div class="vc ${V.sel.has(x.id)?"sel":""} ${x.product?"done":""}" data-id="${esc(x.id)}">
+   <a class="vth" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="Mở video">
+    <div class="ph">${x.platform==="douyin"?"Douyin":"TikTok"}</div>${x.cover?`<img src="${esc(x.cover)}" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()">`:""}
+    ${(x.views_per_day||0)>=hot?'<span class="hot">🔥 Tăng nhanh</span>':""}
+    <input type="checkbox" ${V.sel.has(x.id)?"checked":""} onclick="event.stopPropagation()" onchange="toggleV('${esc(x.id)}',this.checked)">
+    <span class="pf">${x.platform==="douyin"?"Douyin":"TikTok"}</span>${x.duration?`<span class="du">${dur(x.duration)}</span>`:""}</a>
+   <div class="vb"><div class="vcap" title="${esc(x.caption)}">${esc(x.caption||"(không có mô tả)")}</div>
+    <div class="vch">${esc(x.channel)}</div>
+    <div class="vst"><span>View</span><span>${fmtN(x.views)}</span><span>View/ngày</span><span>${fmtN(x.views_per_day)}</span>
+     <span>Đăng</span><span>${ago(x.age_days)}</span><span>Like</span><span>${like}</span></div>
+    ${x.intent?`<div class="vint" title="${esc(Object.entries(x.intent_detail||{}).map(([k,n])=>k+": "+n).join(", "))}">💬 ${x.intent} bình luận hỏi mua</div>`:""}
+    ${x.product?`<div class="vdone">Đã phân tích: ${esc(x.product.name)}${x.product.finder?" ("+esc(x.product.finder)+")":""}</div>`:""}
+   </div></div>`}).join("");
+  $("vall").checked=list.length>0&&list.every(x=>V.sel.has(x.id));updSel()}
+window.toggleV=(id,on)=>{on?V.sel.add(id):V.sel.delete(id);renderV()};
+$("vall").onchange=()=>{const l=visible();if($("vall").checked)l.forEach(x=>V.sel.add(x.id));else l.forEach(x=>V.sel.delete(x.id));renderV()};
+$("vtop").onclick=()=>{V.sel.clear();visible().slice(0,+$("vtopn").value||10).forEach(x=>V.sel.add(x.id));renderV()};
+function updSel(){$("vsel").textContent=`${V.sel.size} video đã chọn`;$("vana").disabled=!V.sel.size;
+  $("vana").textContent=V.sel.size?`Phân tích sản phẩm từ ${V.sel.size} video đã chọn`:"Phân tích sản phẩm từ video đã chọn"}
+async function loadV(){const r=await (await fetch("/api/videos")).json();
+  if(r.cards){const ids=new Set(r.cards.map(c=>c.id));V.cards=r.cards;[...V.sel].forEach(i=>{if(!ids.has(i))V.sel.delete(i)})}
+  if(r.keyword&&!$("vkw").value)$("vkw").value=r.keyword;
+  $("vwhen").textContent=r.searched_at?`Tìm "${r.keyword}" lúc ${r.searched_at}`:"";$("vzh").textContent=r.zh?`Douyin tìm bằng: ${r.zh}`:"";
+  const errs=(r.logs||[]).filter(e=>e.result!=="OK");
+  $("vmsg").innerHTML=r.running?`<b>${esc(r.msg)}</b>`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>`:
+    errs.length?errs.map(e=>`<span class="${esc(e.result.split(" ")[0])}">${esc(e.result)} · ${esc(e.source)}: ${esc(e.detail)}</span>`).join("<br>"):
+    "Mỗi lần tìm dùng tín dụng Apify (nhiều video hơn = tốn hơn). Kết quả lần tìm gần nhất được giữ lại khi mở lại app.";
+  $("vgo").disabled=!!r.running;$("vgo").textContent=r.running?"Đang tìm…":"Tìm";
+  renderV();if(!r.running){clearInterval(V.timer);V.timer=null}}
+$("vgo").onclick=async()=>{const kw=$("vkw").value.trim();if(!kw){alert("Nhập từ khóa");return}
+  if(!S.user){$("namebox").classList.remove("hide");return}
+  const plats=[];if($("vtt").checked)plats.push("tiktok_vn");if($("vdy").checked)plats.push("douyin");if(!plats.length){alert("Chọn ít nhất một nền tảng");return}
+  const days=+$("vdays").value,t=new Date();
+  const r=await post("/api/videos/search",{keyword:kw,platforms:plats,days_back:days,limit:+$("vlim").value,
+    date_from:iso(new Date(t.getTime()-(days-1)*864e5)),date_to:iso(t)});
+  if(!r.ok){alert((await r.json()).error);return}
+  V.sel.clear();loadV();clearInterval(V.timer);V.timer=setInterval(loadV,2500)};
+$("vkw").addEventListener("keydown",e=>{if(e.key==="Enter")$("vgo").click()});
+$("vana").onclick=async()=>{if(!S.user){$("namebox").classList.remove("hide");return}
+  const conditions={width_min_cm:$("c_wmin").value,width_max_cm:$("c_wmax").value,price_unit:$("c_unit").value,price_min:$("c_pmin").value,
+    price_max:$("c_pmax").value,compartments_min:$("c_cmin").value,compartments_max:$("c_cmax").value,materials:$("c_mat").value};
+  const r=await post("/api/videos/analyze",{ids:[...V.sel],sink:$("sink").value,economy:$("eco").checked,hide_seen:false,
+    max_products:$("maxp").value||V.sel.size,conditions,platforms:["tiktok_vn","douyin"]});
+  const j=await r.json();if(!r.ok){alert(j.error);return}
+  tab("run");$("go").disabled=true;$("fillbtn").disabled=true;$("res").innerHTML="";$("seen").innerHTML="";$("loc").textContent=`Đang phân tích ${j.count} video đã chọn…`;
+  clearInterval(timer);timer=setInterval(poll,800)};
+loadV();fetch("/api/videos").then(r=>r.json()).then(r=>{if(r.running)V.timer=setInterval(loadV,2500)});
 </script></body></html>"""

@@ -95,6 +95,18 @@ def map_video(item: dict, platform: str, keyword: str, category: str) -> Video |
         if names:
             caption = f"{caption} " + " ".join("#" + n for n in names)
     posted = pick(item, "createTimeISO", "publishedAt", "createTime", "create_time", "publishTime")
+    cover = pick(item, "videoMeta.coverUrl", "videoMeta.originalCoverUrl", "coverUrl", "cover", "thumbnail",
+                 "thumbnailUrl", "dynamicCover", "originCover", default="")
+    if isinstance(cover, dict):
+        cover = (cover.get("url_list") or cover.get("urlList") or [""])[0]
+    if isinstance(cover, list):
+        cover = cover[0] if cover else ""
+    if not cover:
+        lst = pick(item, "video.cover.url_list", "video.origin_cover.url_list", default=[])
+        cover = lst[0] if isinstance(lst, list) and lst else ""
+    dur = to_float(pick(item, "videoMeta.duration", "duration", "videoDuration", "video.duration"))
+    if dur and dur > 1000:          # một số nguồn trả mili giây
+        dur = dur / 1000
     return Video(
         id=video_id(platform, url), platform=platform, url=url,
         channel=str(pick(item, "authorMeta.name", "authorMeta.nickName", "authorNickname", "author.nickname",
@@ -105,6 +117,7 @@ def map_video(item: dict, platform: str, keyword: str, category: str) -> Video |
         comments=to_int(pick(item, "commentCount", "comments", "stats.commentCount")),
         shares=to_int(pick(item, "shareCount", "shares", "stats.shareCount")),
         description=str(caption or "")[:1000], category=category, keyword=keyword,
+        cover_url=str(cover or ""), duration=int(round(dur)) if dur else None,
         data_label=f"Apify ({'TikTok VN' if platform == 'tiktok_vn' else 'Douyin'})",
     )
 

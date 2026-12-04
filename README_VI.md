@@ -70,6 +70,15 @@ Khung **Điều kiện sản phẩm** trên tab Tìm sản phẩm cho phép đ�
 - **Apify:** 5 người chạy đều đặn thì 5 USD sẽ hết nhanh. Nên nâng lên gói trả phí, hoặc mỗi người dùng tài khoản Apify riêng: sau khi nhập cấu hình, dán token của mình vào ô Apify.
 - **Gemini:** giới hạn tính theo từng project Google, nên mỗi người có thể tự tạo khóa Gemini miễn phí riêng và dán vào ô Gemini.
 
+### Tab "Tìm video" (xem video ngay trong app)
+Tab đầu tiên của app hoạt động giống phần Search Video của các app nghiên cứu video:
+1. **Tìm:** nhập từ khóa tiếng Việt, chọn nền tảng (TikTok VN, Douyin), khoảng thời gian đăng (7, 30 hoặc 90 ngày) và số video, rồi bấm **Tìm**. Douyin được tìm bằng từ khóa tiếng Trung do app tự dịch; bản dịch hiện ngay bên cạnh.
+2. **Xem kết quả:** video hiện thành lưới thẻ. Mỗi thẻ có ảnh bìa, thời lượng, nhãn nền tảng, nhãn **🔥 Tăng nhanh** (view/ngày thuộc nhóm cao nhất), View, View/ngày, ngày đăng, tỉ lệ Like và số **bình luận hỏi mua**. Bấm vào ảnh để mở video gốc.
+3. **Lọc và sắp xếp:** sắp theo View nhiều nhất, View/ngày, Mới nhất hoặc Nhiều người hỏi mua; lọc View tối thiểu (≥10k, ≥100k, ≥1tr) và nền tảng. Tick **"Ẩn video đã phân tích"** để ẩn những video mà bạn hoặc đồng nghiệp đã phân tích. Thẻ của video đã phân tích ghi rõ tên sản phẩm và người tìm.
+4. **Chọn video:** tick từng video, tick ô đầu bảng để chọn tất cả, hoặc dùng **"Chọn video đầu"** để chọn N video đầu theo cách đang sắp xếp. Sau đó bấm **"Phân tích sản phẩm từ video đã chọn"**. App lấy đúng các video đó (không tìm lại video), nhận diện sản phẩm, tìm 1688 và Shopee cho từng sản phẩm, chấm điểm rồi ghi vào Google Sheets. Tiến độ hiện ở tab Tìm sản phẩm.
+
+Mỗi lần bấm Tìm đều dùng tín dụng Apify. Kết quả lần tìm gần nhất được lưu lại, nên mở lại app vẫn thấy mà không tốn thêm phí. Điều kiện sản phẩm và chế độ xuất kết quả lấy theo những gì bạn đã đặt ở tab Tìm sản phẩm.
+
 ### Cách tool tự tìm
 1. **Video:** tìm theo từ khóa tiếng Việt trên TikTok VN (kèm bình luận) và theo từ khóa tiếng Trung tự sinh trên Douyin, thông qua các actor của Apify.
 2. **Nhận diện sản phẩm:** AI (Gemini miễn phí hoặc Claude) đọc caption và hashtag, rồi ghi lại tên mẫu, đặc điểm, từ khóa tìm 1688 và từ khóa tìm Shopee. Các video cùng một mẫu được gộp lại. Nếu chưa có khóa AI, video được gom theo từ khóa và ghi rõ "chưa nhận diện mẫu".
@@ -192,7 +201,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 49 trường hợp:
+Bộ kiểm thử gồm 51 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng

@@ -68,6 +68,8 @@ class Video:
     passes_filter: bool = False
     filter_note: str = ""
     product_id: str = ""
+    cover_url: str = ""                # ảnh bìa (hiển thị trong tab Tìm video)
+    duration: int | None = None        # thời lượng (giây)
     zh_query: str = ""                 # từ khóa tìm 1688 (do AI hoặc nhập tay)
     vi_query: str = ""                 # từ khóa tìm Shopee
 
