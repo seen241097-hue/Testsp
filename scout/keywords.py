@@ -24,6 +24,12 @@ BASE_MAP = {
     "chống nước": "防水", "chần bông": "菱格", "size lớn": "大容量", "dung tích lớn": "大容量",
     "nhiều ngăn": "多隔层", "khóa kéo": "拉链", "khóa xoay": "转锁", "nam châm": "磁扣",
     "dây xích": "链条", "mini": "迷你", "ngăn giày": "鞋仓", "cài vali": "可套拉杆",
+    "vải dù": "尼龙", "dù": "尼龙", "vải oxford": "牛津布", "da lộn": "麂皮绒", "vải nhung": "灯芯绒",
+    "mẫu mới": "新款", "mới": "新款", "hot": "爆款", "hot trend": "爆款", "giá rẻ": "平价", "cao cấp": "高级感",
+    "đi học": "学生", "học sinh": "学生", "công sở": "通勤", "đi làm": "通勤", "du lịch": "旅行",
+    "nữ": "女", "nam": "男", "unisex": "男女同款", "hàn quốc": "韩版", "vintage": "复古", "nhỏ": "小", "lớn": "大号",
+    "túi vải": "布包", "túi đeo chéo nữ": "女士斜挎包", "túi bucket": "水桶包", "túi hộp": "盒子包", "túi bánh bao": "云朵包",
+    "túi nhung": "毛绒包", "túi đan": "编织包", "túi cói": "草编包", "túi laptop": "电脑包", "balo laptop": "电脑双肩包",
     "đen": "黑色", "trắng": "白色", "be": "米色", "nâu": "棕色", "hồng": "粉色",
 }
 

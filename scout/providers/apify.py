@@ -12,6 +12,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -43,15 +46,80 @@ def fill(template, **values):
     return template
 
 
-def run_actor(actor: str, run_input: dict, timeout: int = 300) -> list[dict]:
-    url = f"{API}/acts/{actor.replace('/', '~')}/run-sync-get-dataset-items?timeout={timeout}&format=json"
-    req = urllib.request.Request(url, data=json.dumps(run_input).encode("utf-8"), method="POST",
+class NoRetry(RuntimeError):
+    """Lỗi không nên tự chạy lại (đã chạy lâu / người dùng dừng) – tránh tốn thêm tín dụng."""
+    no_retry = True
+
+
+class Cancelled(NoRetry):
+    pass
+
+
+_local = threading.local()
+
+
+def set_progress(hook=None, cancel=None, label: str = ""):
+    """Đặt hàm báo tiến độ / cờ dừng cho các lần gọi run_actor trong luồng hiện tại."""
+    _local.hook, _local.cancel, _local.label = hook, cancel, label
+
+
+def _api(method: str, path: str, body=None, timeout: int = 60):
+    req = urllib.request.Request(f"{API}{path}", method=method,
+                                 data=json.dumps(body).encode("utf-8") if body is not None else None,
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {token()}"})
-    with urllib.request.urlopen(req, timeout=timeout + 30) as r:
-        data = json.loads(r.read().decode("utf-8"))
-    if isinstance(data, dict) and data.get("error"):
-        raise RuntimeError(f"Apify lỗi: {data['error']}")
-    return data if isinstance(data, list) else []
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8") or "null")
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        if e.code in (401, 403):
+            raise NoRetry(f"Apify từ chối ({e.code}) – kiểm tra token / quyền dùng actor: {detail}") from e
+        if e.code == 402:
+            raise NoRetry("Tài khoản Apify hết tín dụng (402) – chờ chu kỳ mới hoặc nạp thêm") from e
+        raise RuntimeError(f"Apify HTTP {e.code}: {detail}") from e
+    return data.get("data", data) if isinstance(data, dict) else data
+
+
+def run_actor(actor: str, run_input: dict, timeout: int | None = None) -> list[dict]:
+    """Chạy actor bất đồng bộ: khởi chạy → theo dõi tiến độ → lấy kết quả. Không bị cắt ở 5 phút."""
+    timeout = timeout or int(os.environ.get("SCOUT_ACTOR_TIMEOUT", "900"))
+    hook, cancel = getattr(_local, "hook", None), getattr(_local, "cancel", None)
+    label = getattr(_local, "label", "") or actor
+    run = _api("POST", f"/acts/{actor.replace('/', '~')}/runs", run_input)
+    run_id, ds = run["id"], run.get("defaultDatasetId")
+    t0 = time.monotonic()
+    status = run.get("status", "READY")
+    while status in ("READY", "RUNNING", "TIMING-OUT", "ABORTING"):
+        if cancel is not None and cancel.is_set():
+            try:
+                _api("POST", f"/actor-runs/{run_id}/abort")
+            finally:
+                raise Cancelled("Đã dừng theo yêu cầu")
+        elapsed = time.monotonic() - t0
+        if elapsed > timeout:
+            try:
+                _api("POST", f"/actor-runs/{run_id}/abort")
+            finally:
+                raise NoRetry(f"Quá {timeout // 60} phút chưa xong – đã dừng lượt chạy (thử giảm số video)")
+        time.sleep(4)
+        try:
+            run = _api("GET", f"/actor-runs/{run_id}")
+            status = run.get("status", status)
+            n = None
+            if ds:
+                info = _api("GET", f"/datasets/{ds}")
+                n = (info or {}).get("itemCount")
+        except RuntimeError:
+            continue                                   # lỗi mạng thoáng qua khi theo dõi → hỏi lại
+        if hook:
+            m, s = divmod(int(time.monotonic() - t0), 60)
+            hook(label, f"đang chạy {m}:{s:02d}" + (f" · đã lấy {n} kết quả" if n else ""))
+    if status != "SUCCEEDED":
+        raise NoRetry(f"Lượt chạy Apify kết thúc với trạng thái {status}: {run.get('statusMessage', '')}")
+    items = _api("GET", f"/datasets/{ds}/items?format=json&clean=true", timeout=120) if ds else []
+    if hook:
+        hook(label, f"xong · {len(items or [])} kết quả")
+    return items if isinstance(items, list) else []
 
 
 def fetch_dataset_url(url: str) -> list[dict]:

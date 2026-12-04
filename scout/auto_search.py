@@ -35,61 +35,108 @@ def _limits(cfg):
             int(a.get("listings_per_product", 10)))
 
 
-def search_videos(cfg, keyword_rows, platforms, log, with_retry):
+def search_videos(cfg, keyword_rows, platforms, log, with_retry, hook=None, cancel=None):
+    """Tìm video cho mọi (từ khóa × nền tảng) SONG SONG. hook(nhãn, trạng thái) để báo tiến độ; cancel: Event để dừng."""
+    from concurrent.futures import ThreadPoolExecutor
+    from .signals import days_needed
     a = cfg.get("auto", {})
     n_vid, n_cmt, *_ = _limits(cfg)
+    days = days_needed(cfg)
+
+    def tiktok(kw):
+        t = a.get("tiktok", {})
+        src = f"Apify TikTok VN – '{kw['vi']}'"
+        label = f"TikTok · {kw['vi']}"
+        apify.set_progress(hook, cancel, label)
+        if hook:
+            hook(label, "đang khởi chạy…")
+        items, ok = with_retry(log, src, lambda: apify.run_actor(
+            t.get("actor", "clockworks/tiktok-scraper"),
+            apify.fill(t.get("input", {}), query=kw["vi"], limit=n_vid, comments=n_cmt, days=days)))
+        vids, cmts, ds_jobs = [], [], []
+        if not ok:
+            if hook:
+                hook(label, "lỗi – xem chi tiết bên dưới")
+            return vids, cmts
+        for it in items:
+            v = apify.map_video(it, "tiktok_vn", kw["vi"], kw["vi"])
+            if not v:
+                continue
+            vids.append(v)
+            inline = it.get("comments") if isinstance(it.get("comments"), list) else None
+            dsurl = it.get("commentsDatasetURL") or it.get("commentsDatasetUrl")
+            if inline:
+                cmts += [Comment(v.id, c.get("text", "")) for c in inline if isinstance(c, dict)]
+            elif dsurl and n_cmt:
+                ds_jobs.append((v.id, dsurl))
+        if ds_jobs:
+            if hook:
+                hook(label, f"đang tải bình luận của {len(ds_jobs)} video…")
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                for vid, res in zip([j[0] for j in ds_jobs], ex.map(lambda j: _safe_fetch(j[1]), ds_jobs)):
+                    cmts += [Comment(vid, c.get("text", "")) for c in res if isinstance(c, dict)]
+        log.add(src, "OK", added=len(vids), detail=f"{len(items)} kết quả, {len(vids)} video, {len(cmts)} bình luận")
+        if hook:
+            hook(label, f"xong · {len(vids)} video")
+        return vids, cmts
+
+    def douyin(kw):
+        src = f"Apify Douyin – '{kw['zh'] or kw['vi']}'"
+        label = f"Douyin · {kw['zh'] or kw['vi']}"
+        apify.set_progress(hook, cancel, label)
+        if not kw["zh"]:
+            log.add(src, "BỎ QUA", detail="Chưa có từ khóa tiếng Trung – bổ sung [keyword_map] trong cấu hình")
+            if hook:
+                hook(label, "bỏ qua – chưa dịch được từ khóa")
+            return [], []
+        if hook:
+            hook(label, "đang khởi chạy…")
+        d = a.get("douyin", {})
+        d_input = apify.fill(d.get("input", {}), query=kw["zh"], limit=n_vid, days=days, publish=douyin_window(days))
+        if d_input.get("publishTime") == "month":
+            # "month" của actor chỉ giữ 30 ngày trong kết quả 6 tháng → rất ít video; lọc ngày do app tự làm
+            d_input["publishTime"] = douyin_window(days)
+        items, ok = with_retry(log, src, lambda: apify.run_actor(
+            d.get("actor", "khadinakbar/douyin-search-scraper"), d_input))
+        if not ok:
+            if hook:
+                hook(label, "lỗi – xem chi tiết bên dưới")
+            return [], []
+        vs = [v for v in (apify.map_video(it, "douyin", kw["vi"], kw["vi"]) for it in items) if v]
+        if vs:
+            log.add(src, "OK", added=len(vs), detail=f"{len(items)} kết quả, {len(vs)} video Douyin")
+        else:
+            log.add(src, "BỎ QUA", added=0,
+                    detail=f"Douyin trả về {len(items)} kết quả nhưng không có video dùng được cho từ khóa "
+                           f"'{kw['zh']}' – thử từ khóa tiếng Trung khác (mục [keyword_map])")
+        if hook:
+            hook(label, f"xong · {len(vs)} video")
+        return vs, []
+
+    jobs = []
+    for kw in keyword_rows:
+        if "tiktok_vn" in platforms:
+            jobs.append((tiktok, kw))
+        if "douyin" in platforms:
+            jobs.append((douyin, kw))
     videos: list[Video] = []
     comments: list[Comment] = []
-    from .signals import days_needed
-    days = days_needed(cfg)
-    for kw in keyword_rows:
-        cat = kw["vi"]
-        if "tiktok_vn" in platforms:
-            t = a.get("tiktok", {})
-            src = f"Apify TikTok VN – '{kw['vi']}'"
-            items, ok = with_retry(log, src, lambda: apify.run_actor(
-                t.get("actor", "clockworks/tiktok-scraper"),
-                apify.fill(t.get("input", {}), query=kw["vi"], limit=n_vid, comments=n_cmt, days=days)))
-            if ok:
-                got = 0
-                for it in items:
-                    v = apify.map_video(it, "tiktok_vn", kw["vi"], cat)
-                    if v:
-                        videos.append(v)
-                        got += 1
-                        dsurl = it.get("commentsDatasetURL") or it.get("commentsDatasetUrl")
-                        inline = it.get("comments") if isinstance(it.get("comments"), list) else None
-                        if inline:
-                            comments += [Comment(v.id, c.get("text", "")) for c in inline if isinstance(c, dict)]
-                        elif dsurl and n_cmt:
-                            cs, ok2 = with_retry(log, f"Bình luận {v.id}", lambda u=dsurl: apify.fetch_dataset_url(u), attempts=2)
-                            comments += [Comment(v.id, c.get("text", "")) for c in (cs or []) if isinstance(c, dict)]
-                log.add(src, "OK", added=got, detail=f"{len(items)} kết quả, {got} video")
-        if "douyin" in platforms:
-            src = f"Apify Douyin – '{kw['zh'] or kw['vi']}'"
-            if not kw["zh"]:
-                log.add(src, "BỎ QUA", detail="Chưa có từ khóa tiếng Trung – bổ sung [keyword_map] trong cấu hình")
-                continue
-            d = a.get("douyin", {})
-            d_input = apify.fill(d.get("input", {}), query=kw["zh"], limit=n_vid, days=days, publish=douyin_window(days))
-            if d_input.get("publishTime") == "month":
-                # "month" của actor chỉ giữ 30 ngày trong kết quả 6 tháng → rất ít video; lọc ngày do app tự làm
-                d_input["publishTime"] = douyin_window(days)
-            items, ok = with_retry(log, src, lambda: apify.run_actor(
-                d.get("actor", "khadinakbar/douyin-search-scraper"), d_input))
-            if ok:
-                vs = [v for v in (apify.map_video(it, "douyin", kw["vi"], cat) for it in items) if v]
+    if jobs:
+        with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as ex:
+            for vs, cs in ex.map(lambda j: j[0](j[1]), jobs):     # giữ đúng thứ tự từ khóa / nền tảng
                 videos += vs
-                if vs:
-                    log.add(src, "OK", added=len(vs), detail=f"{len(items)} kết quả, {len(vs)} video Douyin")
-                else:
-                    log.add(src, "BỎ QUA", added=0,
-                            detail=f"Douyin trả về {len(items)} kết quả nhưng không có video dùng được cho từ khóa "
-                                   f"'{kw['zh']}' – thử từ khóa tiếng Trung khác (mục [keyword_map])")
+                comments += cs
     uniq = {}
     for v in videos:
         uniq.setdefault(v.id, v)
     return list(uniq.values()), comments
+
+
+def _safe_fetch(url):
+    try:
+        return apify.fetch_dataset_url(url)
+    except Exception:  # noqa: BLE001 – thiếu bình luận một video không làm hỏng lần tìm
+        return []
 
 
 def _apply_ident(v: Video, d: dict):

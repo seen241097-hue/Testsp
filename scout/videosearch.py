@@ -61,10 +61,12 @@ def card(v: Video, hist=None) -> dict:
     }
 
 
-def search(cfg: dict, keyword: str, platforms: set, log, with_retry, hist=None) -> dict:
+def search(cfg: dict, keyword: str, platforms: set, log, with_retry, hist=None, hook=None, cancel=None) -> dict:
     """Tìm video cho MỘT từ khóa, tính chỉ số, lưu bộ nhớ đệm. Trả về {"videos": [...], "keyword": ...}."""
     kws = expand_keywords([keyword], cfg)
-    videos, comments = auto_search.search_videos(cfg, kws, platforms, log, with_retry)
+    videos, comments = auto_search.search_videos(cfg, kws, platforms, log, with_retry, hook=hook, cancel=cancel)
+    if cancel is not None and cancel.is_set() and not videos:
+        return load_cache() or {}             # dừng giữa chừng → giữ kết quả lần trước
     signals.analyze_comments(videos, comments)
     for v in videos:
         signals.compute_metrics(v)

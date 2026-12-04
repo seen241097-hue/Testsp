@@ -69,6 +69,10 @@ def with_retry(log: RunLog, source: str, fn: Callable, attempts: int = 3, delay:
             log.add(source, "LỖI", i, detail=f"Lỗi dữ liệu: {e}")
             return None, False
         except Exception as e:  # noqa: BLE001 – cô lập lỗi từng nguồn
+            if getattr(e, "no_retry", False):   # đã chạy lâu / bị dừng / hết tín dụng → không chạy lại
+                log.add(source, "BỎ QUA" if type(e).__name__ == "Cancelled" else "LỖI", i,
+                        detail=" | ".join(errors + [str(e)]))
+                return None, False
             errors.append(f"lần {i}: {type(e).__name__}: {e}")
             if i < attempts:
                 time.sleep(delay * i)
@@ -167,7 +171,8 @@ def run_pipeline(cfg: dict, backend=None, progress: Callable[[dict], None] | Non
                        f"{sum(v.platform == 'douyin' for v in videos_in)} Douyin")
     elif mode == "auto" and not fill:
         log.step(12, "Bước 1: tự tìm video TikTok VN / Douyin")
-        found, auto_comments = auto_search.search_videos(cfg, kws, platforms, log, with_retry)
+        found, auto_comments = auto_search.search_videos(cfg, kws, platforms, log, with_retry,
+                                                         hook=lambda l, t: log.step(12, f"Bước 1 – {l}: {t}"))
         known = {v.id for v in videos}
         videos += [v for v in found if v.id not in known]
     else:

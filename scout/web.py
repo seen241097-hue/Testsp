@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 import sys
 import threading
 import webbrowser
@@ -34,7 +35,8 @@ def _saved_conditions(cfg: dict) -> dict:
         return dict(cfg.get("conditions") or {})
 
 
-VSTATE = {"running": False, "msg": "", "logs": [], "error": None}
+VSTATE = {"running": False, "msg": "", "logs": [], "error": None, "platforms": {}, "started": 0.0}
+VCANCEL = threading.Event()
 VLOCK = threading.Lock()
 
 
@@ -53,13 +55,17 @@ def _video_job(params: dict):
             if e["type"] == "log":
                 VSTATE["logs"].append(e)
     log = RunLog("tim-video", progress, os.environ.get("SCOUT_USER", ""))
+
+    def hook(label, text):
+        with VLOCK:
+            VSTATE["platforms"][label] = text
     try:
         with VLOCK:
-            VSTATE["msg"] = "Đang tìm video… (mỗi nền tảng thường mất 1–5 phút)"
+            VSTATE["msg"] = "Đang tìm video trên các nền tảng cùng lúc…"
         videosearch.search(cfg, params["keyword"], set(params.get("platforms") or ["tiktok_vn", "douyin"]),
-                           log, with_retry)
+                           log, with_retry, hook=hook, cancel=VCANCEL)
         with VLOCK:
-            VSTATE["msg"] = "Xong"
+            VSTATE["msg"] = "Đã dừng" if VCANCEL.is_set() else "Xong"
     except Exception as e:  # noqa: BLE001
         with VLOCK:
             VSTATE["error"] = f"{type(e).__name__}: {e}"
@@ -75,7 +81,8 @@ def _video_payload():
     except Exception:  # noqa: BLE001
         hist = None
     with VLOCK:
-        st = {k: VSTATE[k] for k in ("running", "msg", "logs", "error")}
+        st = {k: VSTATE[k] for k in ("running", "msg", "logs", "error", "platforms")}
+        st["elapsed"] = int(time.monotonic() - VSTATE["started"]) if VSTATE["running"] else None
     st.update(keyword=(res or {}).get("keyword", ""), zh=(res or {}).get("zh", ""),
               searched_at=(res or {}).get("searched_at", ""), cards=videosearch.cards_from_result(res, hist))
     return st
@@ -243,9 +250,16 @@ class Handler(BaseHTTPRequestHandler):
             with VLOCK:
                 if VSTATE["running"]:
                     return self._send(409, {"error": "Đang tìm video, chờ xong đã"})
-                VSTATE.update(running=True, msg="Đang bắt đầu…", logs=[], error=None)
+                VSTATE.update(running=True, msg="Đang bắt đầu…", logs=[], error=None, platforms={},
+                              started=time.monotonic())
+            VCANCEL.clear()
             threading.Thread(target=_video_job, args=(body,), daemon=True).start()
             return self._send(202, {"ok": True})
+        if self.path == "/api/videos/cancel":
+            VCANCEL.set()
+            with VLOCK:
+                VSTATE["msg"] = "Đang dừng… (huỷ lượt chạy trên Apify)"
+            return self._send(200, {"ok": True})
         if self.path == "/api/videos/analyze":
             res = videosearch.load_cache()
             ids = [str(x) for x in body.get("ids") or []]
@@ -410,6 +424,8 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .vch{color:var(--mute);font-size:12px;margin:2px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vst{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;font-size:12px}.vst span:nth-child(odd){color:var(--mute)}.vst span:nth-child(even){font-weight:600;font-variant-numeric:tabular-nums}
 .vint{margin-top:5px;font-size:12px;color:#6d28d9;font-weight:500}.vdone{margin-top:5px;font-size:12px;color:var(--warn)}
+.vprog{margin-top:12px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:13px;background:#f8fafc}
+.vprog div{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.vprog b{font-weight:600}
 .vbar{position:sticky;bottom:0;margin-top:16px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 -4px 14px rgba(16,24,40,.06)}
 .cond{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;margin:14px 0 4px}.cond legend{font-weight:600;font-size:13px;padding:0 4px}
 .two{display:flex;gap:6px;align-items:center}.two input{flex:1;min-width:0}.steps{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
@@ -423,13 +439,15 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 <div id="v_vid">
  <section class="card">
   <div class="srow"><input id="vkw" placeholder="Nhập từ khóa tiếng Việt, vd: túi kẹp nách, túi tote canvas…">
-   <button id="vgo" style="width:auto;margin:0;padding:9px 22px">Tìm</button></div>
+   <button id="vgo" style="width:auto;margin:0;padding:9px 22px">Tìm</button>
+   <button id="vstop" class="ghost hide" style="width:auto;margin:0;padding:9px 16px">Dừng</button></div>
   <div class="frow">
    <span class="flab">Nền tảng</span><label class="chk"><input type="checkbox" id="vtt" checked> TikTok VN</label><label class="chk"><input type="checkbox" id="vdy" checked> Douyin</label>
    <span class="flab">Đăng trong</span><select id="vdays" class="sm"><option value="7">7 ngày</option><option value="30" selected>30 ngày</option><option value="90">90 ngày</option></select>
    <span class="flab">Số video / nền tảng</span><select id="vlim" class="sm"><option>15</option><option selected>30</option><option>50</option></select>
    <span class="muted" id="vzh"></span>
   </div>
+  <div id="vprog" class="vprog hide"></div>
   <div class="muted" id="vmsg" style="margin-top:8px">Mỗi lần tìm dùng tín dụng Apify (nhiều video hơn = tốn hơn). Kết quả lần tìm gần nhất được giữ lại khi mở lại app.</div>
  </section>
  <section class="card" style="margin-top:16px" id="vres">
@@ -640,7 +658,12 @@ async function loadV(){const r=await (await fetch("/api/videos")).json();
   if(r.keyword&&!$("vkw").value)$("vkw").value=r.keyword;
   $("vwhen").textContent=r.searched_at?`Tìm "${r.keyword}" lúc ${r.searched_at}`:"";$("vzh").textContent=r.zh?`Douyin tìm bằng: ${r.zh}`:"";
   const errs=(r.logs||[]).filter(e=>e.result!=="OK");
-  $("vmsg").innerHTML=r.running?`<b>${esc(r.msg)}</b>`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>`:
+  const pl=Object.entries(r.platforms||{});
+  $("vprog").classList.toggle("hide",!r.running||!pl.length);
+  $("vprog").innerHTML=pl.map(([k,v])=>`<div><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join("");
+  $("vstop").classList.toggle("hide",!r.running);
+  const el=r.elapsed!=null?` · ${Math.floor(r.elapsed/60)}:${String(r.elapsed%60).padStart(2,"0")}`:"";
+  $("vmsg").innerHTML=r.running?`<b>${esc(r.msg)}${el}</b> <span class="muted">– thường 1–5 phút; có thể chuyển sang tab khác trong lúc chờ</span>`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>`:
     errs.length?errs.map(e=>`<span class="${esc(e.result.split(" ")[0])}">${esc(e.result)} · ${esc(e.source)}: ${esc(e.detail)}</span>`).join("<br>"):
     "Mỗi lần tìm dùng tín dụng Apify (nhiều video hơn = tốn hơn). Kết quả lần tìm gần nhất được giữ lại khi mở lại app.";
   $("vgo").disabled=!!r.running;$("vgo").textContent=r.running?"Đang tìm…":"Tìm";
@@ -653,6 +676,7 @@ $("vgo").onclick=async()=>{const kw=$("vkw").value.trim();if(!kw){alert("Nhập 
     date_from:iso(new Date(t.getTime()-(days-1)*864e5)),date_to:iso(t)});
   if(!r.ok){alert((await r.json()).error);return}
   V.sel.clear();loadV();clearInterval(V.timer);V.timer=setInterval(loadV,2500)};
+$("vstop").onclick=async()=>{await post("/api/videos/cancel");loadV()};
 $("vkw").addEventListener("keydown",e=>{if(e.key==="Enter")$("vgo").click()});
 $("vana").onclick=async()=>{if(!S.user){$("namebox").classList.remove("hide");return}
   const conditions={width_min_cm:$("c_wmin").value,width_max_cm:$("c_wmax").value,price_unit:$("c_unit").value,price_min:$("c_pmin").value,

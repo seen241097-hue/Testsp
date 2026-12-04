@@ -77,6 +77,8 @@ Tab đầu tiên của app hoạt động giống phần Search Video của các
 3. **Lọc và sắp xếp:** sắp theo View nhiều nhất, View/ngày, Mới nhất hoặc Nhiều người hỏi mua; lọc View tối thiểu (≥10k, ≥100k, ≥1tr) và nền tảng. Tick **"Ẩn video đã phân tích"** để ẩn những video mà bạn hoặc đồng nghiệp đã phân tích. Thẻ của video đã phân tích ghi rõ tên sản phẩm và người tìm.
 4. **Chọn video:** tick từng video, tick ô đầu bảng để chọn tất cả, hoặc dùng **"Chọn video đầu"** để chọn N video đầu theo cách đang sắp xếp. Sau đó bấm **"Phân tích sản phẩm từ video đã chọn"**. App lấy đúng các video đó (không tìm lại video), nhận diện sản phẩm, tìm 1688 và Shopee cho từng sản phẩm, chấm điểm rồi ghi vào Google Sheets. Tiến độ hiện ở tab Tìm sản phẩm.
 
+**Tốc độ:** TikTok và Douyin được tìm **cùng lúc**, bình luận được tải song song. Ô tiến độ cho biết từng nền tảng đã chạy bao lâu và đã lấy được bao nhiêu kết quả; nút **Dừng** huỷ luôn lượt chạy trên Apify để không tốn thêm tín dụng. Mỗi lượt thường mất 1–5 phút, tùy Apify. App chờ tối đa 15 phút, quá thời gian thì tự dừng và báo lỗi, **không tự chạy lại**. Từ khóa ngắn, đúng tên loại sản phẩm sẽ ra kết quả nhanh và nhiều hơn.
+
 Mỗi lần bấm Tìm đều dùng tín dụng Apify. Kết quả lần tìm gần nhất được lưu lại, nên mở lại app vẫn thấy mà không tốn thêm phí. Điều kiện sản phẩm và chế độ xuất kết quả lấy theo những gì bạn đã đặt ở tab Tìm sản phẩm.
 
 ### Cách tool tự tìm
@@ -201,7 +203,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 51 trường hợp:
+Bộ kiểm thử gồm 55 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng
