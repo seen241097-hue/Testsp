@@ -1,0 +1,236 @@
+"""Giống ReelHub: tài khoản trình duyệt, Quản lý Page/Nhân sự, Tạo Reels hàng loạt, giới hạn/ngày,
+và đăng Reel bằng trình duyệt thật (Playwright) trên một trang soạn Reels giả lập chạy cục bộ."""
+import http.server
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from scout.facebook import browser as fbb  # noqa: E402
+from scout.facebook import content, service  # noqa: E402
+from scout.facebook.poster import Poster  # noqa: E402
+from scout.facebook.store import ST_APPROVED, ST_DONE, ST_ERROR, ST_REVIEW, Store  # noqa: E402
+
+from tests.test_facebook import FakeWriter, make_video  # noqa: E402
+
+UID = "100008303523695"
+PAGES = [{"id": "501", "name": "AUDI SHOP - Chuyên Túi", "tasks": ["CREATE_CONTENT"]},
+         {"id": "502", "name": "Balo Rẻ", "tasks": ["CREATE_CONTENT"]}]
+
+
+class FakeBrowser:
+    def __init__(self, fail_on=None):
+        self.posts = []
+        self.fail_on = fail_on or set()
+
+    def post_reel(self, key, page_id, video, caption, headless=True):
+        if Path(video).name in self.fail_on:
+            raise fbb.BrowserError("Lỗi ở bước bấm Chia sẻ: hết thời gian")
+        self.posts.append((key, page_id, Path(video).name, caption, headless))
+        return {"url": f"https://www.facebook.com/{page_id}/reels/", "video_id": ""}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        os.environ["PRODUCT_SCOUT_DATA"] = str(self.tmp)
+        service._store, service._poster = Store(self.tmp / "facebook.json"), None
+        self.st = service.store()
+
+    def tearDown(self):
+        os.environ.pop("PRODUCT_SCOUT_DATA", None)
+        service._store, service._poster = None, None
+
+
+class TestReelsFlow(Base):
+    def setUp(self):
+        super().setUp()
+        self.st.upsert_browser_account(UID, "Anh Lê", "Lan")
+        added, total = self.st.set_browser_pages(UID, PAGES)
+        self.assertEqual((added, total), (2, 2))
+        self.root = self.tmp / "Video"
+
+    def test_browser_pages_default_to_reels_and_keep_api_owner(self):
+        p = self.st.data["pages"]["501"]
+        self.assertEqual((p["method"], p["browser_account"], p["caption_mode"]), ("browser", UID, "ai"))
+        acc = self.st.public_accounts()[0]
+        self.assertEqual((acc["browser"], acc["api"], acc["pages"]), (True, False, 2))
+        # Quét lại không đổi cách đăng người dùng đã chọn
+        self.st.update_page("501", method="api")
+        self.st.set_browser_pages(UID, PAGES)
+        self.assertEqual(self.st.data["pages"]["501"]["method"], "api")
+
+    def test_folders_bulk_roles_and_batch_with_daily_cap(self):
+        n = service.make_page_folders(["501", "502"], str(self.root))
+        self.assertEqual(n, 2)
+        d1 = Path(self.st.data["pages"]["501"]["folder"])
+        self.assertEqual(d1, self.root / "AUDI SHOP - Chuyên Túi")
+        self.assertTrue(d1.is_dir())
+        for i in range(4):
+            v = make_video(d1, f"Túi kẹp nách xinh #tuixach #fyp 72345678901{i}.mp4", f"v{i}".encode() * 900)
+            os.utime(v, (1_700_000_000 + i, 1_700_000_000 + i))
+        (d1 / "Túi kẹp nách xinh #tuixach #fyp 723456789010.txt").write_text("Túi kẹp nách da PU 🔥 #tuikepnach", encoding="utf-8")
+        self.assertEqual(self.st.bulk_update(["501", "502"], poster="Lan", owner="Anh", group="Túi nữ", rights_ok=True), 2)
+        self.st.data["settings"].update(max_per_page_day=2, gap_sec=0, trash_posted=True, msg_link=False)
+        fb = FakeBrowser()
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
+        res = poster.batch(["501", "502"], 3, caption_mode="original", publish=True)
+        self.assertEqual(res["items"], 3)                                     # Page 502 chưa có video
+        self.assertEqual(len(fb.posts), 2)                                     # giới hạn 2 bài/Page/ngày
+        key, pid, name, caption, headless = fb.posts[0]
+        self.assertEqual((key, pid, headless), (f"fb_{UID}", "501", True))
+        self.assertEqual(caption, "Túi kẹp nách da PU 🔥\n\n#tuikepnach")      # mô tả gốc từ file .txt
+        self.assertNotIn("m.me", caption)
+        self.assertEqual(fb.posts[1][3], "Túi kẹp nách xinh\n\n#tuixach #fyp")   # mô tả gốc từ tên file
+        left = [q for q in self.st.data["queue"] if q["status"] == ST_APPROVED]
+        self.assertEqual(len(left), 1)                                         # bài thứ 3 chờ ngày sau
+        self.assertTrue(any("2/2" in e["text"] for e in poster.events))
+        posted = [e for es in self.st.data["posted"].values() for e in es]
+        self.assertEqual({(e["poster"], e["method"]) for e in posted}, {("Lan", "browser")})
+        self.assertTrue((d1 / "_da_dang").is_dir() or os.name == "nt")          # đã chuyển video đã đăng
+        self.assertEqual(self.st.data["batch"]["items"].__len__(), 3)
+
+    def test_errors_and_missing_account(self):
+        d = self.root / "x"
+        d.mkdir(parents=True)
+        make_video(d, "a.mp4", b"a" * 5000)
+        make_video(d, "b.mp4", b"b" * 6000)
+        self.st.update_page("501", folder=str(d), rights_ok=True, caption_mode="original")
+        fb = FakeBrowser(fail_on={"a.mp4"})
+        poster = Poster(self.st, user="Lan", sleep=lambda s: None, browser=fb)
+        poster.batch(["501"], 2)
+        st = {q["file"]: q for q in self.st.data["queue"]}
+        self.assertEqual(st["a.mp4"]["status"], ST_ERROR)
+        self.assertIn("Chia sẻ", st["a.mp4"]["error"])
+        self.assertEqual(st["b.mp4"]["status"], ST_DONE)
+        self.st.remove_account(UID)
+        q = self.st.add_queue("501", d / "a.mp4", "fpx")
+        self.assertIn("trình duyệt", poster.publish(q["id"])["error"])
+
+    def test_queue_only_mode_and_rights_required(self):
+        d = self.root / "y"
+        d.mkdir(parents=True)
+        make_video(d, "c.mp4", b"c" * 5000)
+        self.st.update_page("502", folder=str(d))
+        poster = Poster(self.st, user="Lan", sleep=lambda s: None, browser=FakeBrowser())
+        poster.batch(["502"], 1, publish=False)
+        self.assertEqual(self.st.data["queue"], [])                            # chưa xác nhận quyền → không lấy
+        self.assertTrue(any("quyền" in e["text"] for e in poster.events))
+        self.st.update_page("502", rights_ok=True)
+        poster.batch(["502"], 1, caption_mode="original", publish=False)
+        self.assertEqual(self.st.data["queue"][0]["status"], ST_REVIEW)
+
+    def test_original_caption_parsing(self):
+        g = content.original(Path("Balo đi học chống nước #balo #xuhuong 7301234567890123.mp4"), {})
+        self.assertEqual((g["caption"], g["hashtags"]), ("Balo đi học chống nước", ["#balo", "#xuhuong"]))
+
+
+# ---------------------------------------------------------------- trình duyệt thật trên trang giả lập
+FAKE_HOME = """<html><head><title>Anh Lê | Facebook</title></head><body>Trang chủ
+<script>setTimeout(()=>{document.cookie='c_user=%s; path=/; max-age=2592000'},800)</script></body></html>""" % UID
+FAKE_CONTENT = "<html><body><script>var cfg={\"accessToken\":\"EAAG" + "x" * 60 + "\"}</script>Business Suite</body></html>"
+FAKE_COMPOSER = """<html><body><h3>Tạo thước phim</h3>
+<input type="file" accept="video/*" id="f" style="display:none">
+<div id="step1" style="display:none"><div contenteditable="true" role="textbox" id="cap" style="min-height:40px;border:1px solid #ccc"></div>
+<button id="n1" disabled>Tiếp</button></div>
+<div id="step2" style="display:none"><button id="n2">Tiếp</button></div>
+<div id="step3" style="display:none"><button id="sh">Chia sẻ</button></div>
+<div id="done"></div>
+<script>
+const f=document.getElementById('f');
+f.onchange=()=>{document.getElementById('step1').style.display='block';
+  setTimeout(()=>{document.getElementById('n1').disabled=false},1200)};   // video đang tải lên → nút còn mờ
+document.getElementById('n1').onclick=()=>{document.getElementById('step1').style.display='none';document.getElementById('step2').style.display='block'};
+document.getElementById('n2').onclick=()=>{document.getElementById('step2').style.display='none';document.getElementById('step3').style.display='block'};
+document.getElementById('sh').onclick=()=>{fetch('/posted',{method:'POST',body:JSON.stringify({file:f.files[0].name,caption:document.getElementById('cap').innerText})})
+  .then(()=>{document.getElementById('done').innerText='Thước phim của bạn đã được chia sẻ'})};
+</script></body></html>"""
+
+
+class FakeFB(http.server.BaseHTTPRequestHandler):
+    posted: list = []
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, body, ctype="text/html; charset=utf-8"):
+        b = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.path.startswith("/home") or self.path.startswith("/profile"):
+            return self._send(FAKE_HOME)
+        if self.path.startswith("/content"):
+            return self._send(FAKE_CONTENT)
+        if self.path.startswith("/composer"):
+            return self._send(FAKE_COMPOSER)
+        if self.path.startswith("/graph/me/accounts"):
+            assert "access_token=EAAG" in self.path
+            return self._send(json.dumps({"data": [{"id": "501", "name": "AUDI SHOP", "tasks": ["CREATE_CONTENT"],
+                                                    "access_token": "PAGETOK"}]}), "application/json")
+        self.send_error(404)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        FakeFB.posted.append(json.loads(self.rfile.read(n) or b"{}"))
+        self._send("{}", "application/json")
+
+
+def _can_launch() -> bool:
+    if fbb.available():
+        return False
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            p.chromium.launch().close()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@unittest.skipUnless(_can_launch(), "Không có Chromium cho Playwright trên máy kiểm thử")
+class TestRealBrowser(Base):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeFB)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{cls.srv.server_port}"
+        cls.saved = {k: getattr(fbb, k) for k in ("HOME_URL", "PAGES_URL", "COMPOSER_URL", "GRAPH", "PROFILE_URL", "COOKIE_DOMAIN")}
+        fbb.HOME_URL, fbb.PAGES_URL, fbb.COMPOSER_URL = f"{base}/home", f"{base}/content", f"{base}/composer?asset_id={{page_id}}"
+        fbb.GRAPH, fbb.PROFILE_URL, fbb.COOKIE_DOMAIN = f"{base}/graph", f"{base}/profile?id={{uid}}", "127.0.0.1"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        for k, v in cls.saved.items():
+            setattr(fbb, k, v)
+
+    def test_login_scan_and_post_reel(self):
+        w = fbb.BrowserWorker(channel="auto", headless_default=True)
+        orig_open = w._open
+        w._open = lambda key, headless: orig_open(key, True)          # máy kiểm thử không có màn hình
+        res = service.browser_add_account(worker=w)
+        self.assertEqual(res["account"], "Anh Lê")
+        self.assertEqual(res["pages"], 1)
+        self.assertTrue((fbb.profiles_dir() / f"fb_{UID}").is_dir())
+        page = self.st.data["pages"]["501"]
+        self.assertEqual((page["method"], page["browser_account"]), ("browser", UID))
+        self.assertEqual(self.st.page_token("501"), "PAGETOK")
+        vid = make_video(self.tmp, "reel_test.mp4", b"\x00" * 20000)
+        out = w.post_reel(f"fb_{UID}", "501", str(vid), "Túi xinh 😍 #tuixach", headless=True)
+        self.assertIn("/501/reels", out["url"])
+        self.assertEqual(FakeFB.posted[-1], {"file": "reel_test.mp4", "caption": "Túi xinh 😍 #tuixach"})
+
+
+if __name__ == "__main__":
+    unittest.main()

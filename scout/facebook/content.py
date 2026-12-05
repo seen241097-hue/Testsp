@@ -117,13 +117,37 @@ def fallback(path: Path, page: dict) -> dict:
             "hashtags": [], "fallback": True}
 
 
+def original(path: Path, page: dict) -> dict:
+    """Giữ tiêu đề + hashtag gốc của video (như ReelHub): lấy từ file .txt/.description cùng tên nếu có,
+    không thì từ tên file (các trình tải TikTok/Douyin thường đặt tên file bằng mô tả gốc)."""
+    text = ""
+    for ext in (".txt", ".description"):
+        side = path.with_suffix(ext)
+        if side.exists():
+            try:
+                text = side.read_text(encoding="utf-8", errors="ignore").strip()
+                break
+            except OSError:
+                pass
+    if not text:
+        import re
+        text = path.stem.replace("_", " ")
+        text = re.sub(r"\s*[\(\[]?\d{8,}[\)\]]?\s*$", "", text)      # bỏ mã số video cuối tên file
+        text = re.sub(r"\s{2,}", " ", text).strip()
+    tags = [t for t in text.split() if t.startswith("#")]
+    body = " ".join(t for t in text.split(" ") if not t.startswith("#")).strip() if len(text) < 300 else text
+    return {"product_name": body[:80], "title": body.split("\n")[0][:100], "caption": body if len(text) < 300 else text,
+            "hashtags": tags if len(text) < 300 else [], "original": True}
+
+
 def compose(gen: dict, page: dict, msg_link: str) -> tuple[str, str]:
     """Ghép nội dung cuối cùng: nội dung AI + đoạn thêm của Page + link nhắn tin + hashtag."""
     caption = (gen.get("caption") or "").strip()
     parts = [caption]
     if page.get("extra_text"):
         parts.append(page["extra_text"].strip())
-    parts.append(f"📩 Nhắn tin cho shop: {msg_link}")
+    if msg_link:
+        parts.append(f"📩 Nhắn tin cho shop: {msg_link}")
     tags = [t if str(t).startswith("#") else f"#{t}" for t in (gen.get("hashtags") or [])]
     tags += [t for t in (page.get("hashtags") or "").split() if t.startswith("#") and t not in tags]
     if tags:

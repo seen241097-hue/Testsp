@@ -24,7 +24,13 @@ ST_WRITING, ST_REVIEW, ST_APPROVED, ST_POSTING, ST_DONE, ST_ERROR = (
 DEFAULT_PAGE_SETTINGS = {
     "folder": "", "recursive": False, "rights_ok": False, "enabled": True,
     "times": [], "per_run": 1, "auto_publish": False, "style": "", "extra_text": "", "hashtags": "",
+    # giống ReelHub: nhóm trang, ghi chú, 3 vai phụ trách, cách đăng, nguồn mô tả
+    "group": "", "note": "", "owner": "", "payout": "", "poster": "",
+    "method": "api",            # "api" (Graph API, video thường) | "browser" (trình duyệt, Reels)
+    "caption_mode": "ai",       # "ai" (Gemini xem video viết) | "original" (giữ tiêu đề + hashtag gốc của video)
 }
+DEFAULT_SETTINGS = {"no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
+                    "browser_visible": False, "msg_link": True}
 
 
 def fingerprint(path: str | Path) -> str:
@@ -44,13 +50,19 @@ class Store:
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else data_dir() / FILE_NAME
         self.lock = threading.RLock()
-        self.data = {"accounts": {}, "pages": {}, "queue": [], "posted": {}, "settings": {"no_cross_page_dupes": True},
-                     "last_runs": {}}
+        self.data = {"accounts": {}, "pages": {}, "queue": [], "posted": {}, "settings": dict(DEFAULT_SETTINGS),
+                     "last_runs": {}, "staff": [], "groups": [], "batch": {}}
         if self.path.exists():
             try:
                 self.data.update(json.loads(self.path.read_text(encoding="utf-8")))
             except (json.JSONDecodeError, OSError):
                 self.path.replace(self.path.with_suffix(".hong.json"))
+        self.data["settings"] = {**DEFAULT_SETTINGS, **self.data.get("settings", {})}
+        for k, v in (("staff", []), ("groups", []), ("batch", {})):
+            self.data.setdefault(k, v)
+        for p in self.data["pages"].values():
+            for k, v in DEFAULT_PAGE_SETTINGS.items():
+                p.setdefault(k, copy.deepcopy(v))
 
     def save(self):
         with self.lock:
@@ -69,6 +81,16 @@ class Store:
             self.save()
             return acc
 
+    def upsert_browser_account(self, uid: str, name: str, added_by: str = "") -> dict:
+        """Tài khoản đăng bằng trình duyệt (đăng nhập trong hồ sơ trình duyệt riêng, không lưu mật khẩu)."""
+        with self.lock:
+            acc = self.data["accounts"].setdefault(uid, {"id": uid})
+            acc.update(id=uid, name=name or acc.get("name") or uid, type=acc.get("type") if acc.get("app_id") else "browser",
+                       browser=True, browser_key=f"fb_{uid}", updated=fmt_vn(now_vn()),
+                       added_by=added_by or acc.get("added_by", ""))
+            self.save()
+            return acc
+
     def account_secrets(self, acc_id: str) -> tuple[str, str, str]:
         a = self.data["accounts"][acc_id]
         return a["app_id"], unprotect(a.get("app_secret")), unprotect(a.get("user_token"))
@@ -79,6 +101,8 @@ class Store:
             for pid, p in list(self.data["pages"].items()):
                 if p.get("account_id") == acc_id:
                     p["account_id"], p["token"] = "", ""      # giữ cài đặt thư mục, chỉ bỏ token
+                if p.get("browser_account") == acc_id:
+                    p["browser_account"] = ""
             self.save()
 
     # ---- Page
@@ -98,6 +122,44 @@ class Store:
             self.save()
         return added, len(pages)
 
+    def set_browser_pages(self, acc_id: str, pages: list[dict]) -> tuple[int, int]:
+        """Page quét bằng trình duyệt: mặc định đăng Reels bằng trình duyệt của tài khoản này."""
+        before = set(self.data["pages"])
+        with self.lock:
+            for pg in pages:
+                pg.setdefault("tasks", ["CREATE_CONTENT"])
+            added, total = 0, 0
+            for pg in pages:
+                cur = self.data["pages"].get(pg["id"])
+                token = pg.get("access_token") or (unprotect(cur.get("token")) if cur and cur.get("token") else "")
+                total += 1
+                self.set_pages(cur.get("account_id") if cur and cur.get("account_id") and
+                               self.data["accounts"].get(cur.get("account_id"), {}).get("app_id") else acc_id,
+                               [{**pg, "access_token": token}])
+                p = self.data["pages"][pg["id"]]
+                p["browser_account"] = acc_id
+                if pg["id"] not in before:
+                    p["method"] = "browser"
+                    added += 1
+            self.save()
+        return added, total
+
+    def bulk_update(self, page_ids: list[str], **settings) -> int:
+        n = 0
+        with self.lock:
+            for pid in page_ids:
+                if pid in self.data["pages"]:
+                    for k, v in settings.items():
+                        if k in DEFAULT_PAGE_SETTINGS:
+                            self.data["pages"][pid][k] = v
+                    n += 1
+            self.save()
+        return n
+
+    def posted_on_day(self, page_id: str, day: str) -> list[dict]:
+        return [e for entries in self.data["posted"].values() for e in entries
+                if e.get("page_id") == page_id and str(e.get("at", "")).startswith(day)]
+
     def page_token(self, page_id: str) -> str:
         return unprotect(self.data["pages"][page_id].get("token"))
 
@@ -115,12 +177,20 @@ class Store:
         for p in self.data["pages"].values():
             d = {k: v for k, v in p.items() if k != "token"}
             d["has_token"] = bool(p.get("token"))
+            acc = self.data["accounts"].get(p.get("browser_account") or p.get("account_id") or "", {})
+            d["account_name"] = acc.get("name", "")
             out.append(d)
         return sorted(out, key=lambda x: (not x.get("can_post"), x.get("name", "")))
 
     def public_accounts(self) -> list[dict]:
-        return [{k: v for k, v in a.items() if k not in ("app_secret", "user_token")}
-                for a in self.data["accounts"].values()]
+        out = []
+        for a in self.data["accounts"].values():
+            d = {k: v for k, v in a.items() if k not in ("app_secret", "user_token")}
+            d["pages"] = sum(1 for p in self.data["pages"].values()
+                             if a["id"] in (p.get("account_id"), p.get("browser_account")))
+            d["api"] = bool(a.get("app_id"))
+            out.append(d)
+        return out
 
     # ---- video trong thư mục nguồn
     def candidate_videos(self, page_id: str, limit: int) -> list[tuple[Path, str]]:
@@ -179,6 +249,8 @@ class Store:
 
     def mark_posted(self, item: dict, video_id: str, url: str, by: str = ""):
         with self.lock:
+            page = self.data["pages"].get(item["page_id"], {})
             self.data["posted"].setdefault(item["fingerprint"], []).append(
-                {"page_id": item["page_id"], "at": fmt_vn(now_vn()), "video_id": video_id, "file": item["file"], "by": by})
+                {"page_id": item["page_id"], "at": fmt_vn(now_vn()), "video_id": video_id, "file": item["file"], "by": by,
+                 "poster": page.get("poster", ""), "owner": page.get("owner", ""), "method": page.get("method", "api")})
             self.update_item(item["id"], status=ST_DONE, posted_at=fmt_vn(now_vn()), video_id=video_id, url=url, error="")

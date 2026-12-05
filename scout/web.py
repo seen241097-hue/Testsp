@@ -58,20 +58,73 @@ def _fb_bg(label: str, fn, *args):
     return True
 
 
+def _fb_note(res, label):
+    from .facebook import service as fbs
+    extra = f": {res.get('account', '')} · {res.get('pages', '')} Page ({res.get('new_pages', 0)} mới)" if isinstance(res, dict) else ""
+    fbs.poster()._event(label + extra)
+
+
+def _safe(fn, *a):
+    try:
+        fn(*a)
+    except Exception as e:  # noqa: BLE001
+        from .facebook import service as fbs
+        fbs.poster()._event(f"{type(e).__name__}: {e}", "LỖI")
+
+
 def _fb_payload():
     from .facebook import service as fbs
+    from .facebook.store import ST_APPROVED, ST_DONE, ST_ERROR, ST_REVIEW, ST_WRITING
     st = fbs.store()
     pages = st.public_pages()
+    names_by_page, names_any = {}, set()
+    for entries in st.data["posted"].values():
+        for e in entries:
+            names_by_page.setdefault(e.get("page_id"), set()).add(e.get("file"))
+            names_any.add(e.get("file"))
+    for q in st.data["queue"]:
+        if q["status"] != "Lỗi":
+            names_by_page.setdefault(q["page_id"], set()).add(q["file"])
+            names_any.add(q["file"])
+    cross = st.data["settings"].get("no_cross_page_dupes", True)
     for p in pages:
-        p.update(fbs.folder_stats(p.get("folder"), p.get("recursive")))
+        p.update(fbs.folder_stats(p.get("folder"), p.get("recursive"),
+                                  skip=names_any if cross else names_by_page.get(p["id"], set())))
         p["messenger"] = f"https://m.me/{p.get('username') or p['id']}"
-    q = sorted(st.data["queue"], key=lambda x: x.get("created", ""), reverse=True)[:150]
+    from .util import now_vn
+    today, month = now_vn().strftime("%Y-%m-%d"), now_vn().strftime("%Y-%m")
+    posted = [e for entries in st.data["posted"].values() for e in entries]
+    for p in pages:
+        p["posted_today"] = sum(1 for e in posted if e.get("page_id") == p["id"] and e.get("at", "").startswith(today))
+        p["pending"] = sum(1 for q in st.data["queue"] if q["page_id"] == p["id"] and q["status"] in (ST_REVIEW, ST_APPROVED))
+    q = sorted(st.data["queue"], key=lambda x: x.get("created", ""), reverse=True)[:500]
     names = {p["id"]: p.get("name", "") for p in pages}
+    pmap = {p["id"]: p for p in pages}
+    kpi = {}
+    for e in posted:
+        who = e.get("poster") or pmap.get(e.get("page_id"), {}).get("poster") or e.get("by") or "(chưa gán)"
+        k = kpi.setdefault(who, {"name": who, "today": 0, "month": 0, "total": 0, "pages": set()})
+        k["total"] += 1
+        k["today"] += e.get("at", "").startswith(today)
+        k["month"] += e.get("at", "").startswith(month)
+        k["pages"].add(e.get("page_id"))
+    kpi_rows = sorted(({**v, "pages": len(v["pages"])} for v in kpi.values()), key=lambda x: -x["month"])
+    b = st.data.get("batch") or {}
+    bitems = [st.get_item(i) for i in b.get("items", [])]
+    bitems = [i for i in bitems if i]
+    from .facebook import browser as fbb
     with FB_LOCK:
         busy = sorted(FB_BUSY)
     return {"accounts": st.public_accounts(), "pages": pages,
             "queue": [{**it, "page_name": names.get(it["page_id"], it["page_id"])} for it in q],
-            "events": list(reversed(fbs.poster().events[-60:])), "busy": busy, "settings": st.data["settings"],
+            "events": list(reversed(fbs.poster().events[-80:])), "busy": busy, "settings": st.data["settings"],
+            "staff": st.data["staff"], "groups": st.data["groups"], "kpi": kpi_rows,
+            "batch": {"started": b.get("started", ""), "by": b.get("by", ""), "total": len(bitems),
+                      "done": sum(1 for i in bitems if i["status"] == ST_DONE),
+                      "error": sum(1 for i in bitems if i["status"] == ST_ERROR),
+                      "waiting": sum(1 for i in bitems if i["status"] in (ST_APPROVED, ST_REVIEW, ST_WRITING))},
+            "browser": {"current": fbb.worker().current if fbb._worker else "", "pending": fbb._worker.pending() if fbb._worker else 0,
+                        "missing": fbb.available()},
             "gemini": bool(os.environ.get("GEMINI_API_KEY")), "now": time.strftime("%H:%M")}
 
 
@@ -474,7 +527,55 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, fbs.connect_account(body.get("app_id", ""), body.get("app_secret", ""),
                                                            body.get("token", "")))
             if action == "rescan":
-                return self._send(200, fbs.rescan(body["account_id"]))
+                aid = body["account_id"]
+                if st.data["accounts"].get(aid, {}).get("app_id"):
+                    return self._send(200, fbs.rescan(aid))
+                ok = _fb_bg(f"Quét Page · {st.data['accounts'][aid].get('name')}",
+                            lambda: _fb_note(fbs.browser_rescan(aid), "Quét Page xong"))
+                return self._send(202 if ok else 409, {"ok": ok, "background": True})
+            if action == "browser/add":
+                ok = _fb_bg("Đăng nhập Facebook bằng trình duyệt", lambda: _fb_note(fbs.browser_add_account(), "Đã thêm tài khoản"))
+                return self._send(202 if ok else 409, {"ok": ok})
+            if action == "browser/relogin":
+                aid = body["account_id"]
+                ok = _fb_bg(f"Đăng nhập lại · {aid}", lambda: _fb_note(fbs.browser_relogin(aid), "Đã đăng nhập lại"))
+                return self._send(202 if ok else 409, {"ok": ok})
+            if action == "browser/show":
+                aid = body["account_id"]
+                threading.Thread(target=lambda: _safe(fbs.browser_show, aid, body.get("url", "")), daemon=True).start()
+                return self._send(202, {"ok": True})
+            if action == "bulk":
+                allowed = {"group", "owner", "payout", "poster", "method", "caption_mode", "enabled", "rights_ok", "note",
+                           "auto_publish", "extra_text", "hashtags", "style"}
+                fields = {k: v for k, v in (body.get("fields") or {}).items() if k in allowed}
+                return self._send(200, {"ok": True, "updated": st.bulk_update(list(body.get("page_ids") or []), **fields)})
+            if action == "folders":
+                root = str(body.get("root") or "").strip()
+                if not root:
+                    return self._send(400, {"error": "Chọn thư mục gốc trước"})
+                return self._send(200, {"ok": True, "created": fbs.make_page_folders(list(body.get("page_ids") or []), root)})
+            if action in ("staff/add", "staff/delete", "group/add", "group/delete"):
+                key = "staff" if action.startswith("staff") else "groups"
+                name = str(body.get("name", "")).strip()[:60]
+                with st.lock:
+                    lst = st.data[key]
+                    if action.endswith("add") and name and name not in lst:
+                        lst.append(name)
+                    elif action.endswith("delete") and name in lst:
+                        lst.remove(name)
+                    st.save()
+                return self._send(200, {"ok": True, key: st.data[key]})
+            if action == "batch":
+                ids = [i for i in (body.get("page_ids") or []) if i in st.data["pages"]]
+                if not ids:
+                    return self._send(400, {"error": "Chọn ít nhất 1 Page"})
+                no_rights = [st.data["pages"][i]["name"] for i in ids if not st.data["pages"][i].get("rights_ok")]
+                if no_rights:
+                    return self._send(400, {"error": "Các Page chưa tick xác nhận quyền đăng video trong thư mục: " + ", ".join(no_rights[:8])})
+                per = max(1, min(int(body.get("per_page") or 1), 20))
+                ok = _fb_bg("Đợt đăng Reels", fbs.poster().batch, ids, per, body.get("caption_mode") or None,
+                            bool(body.get("publish", True)))
+                return self._send(202 if ok else 409, {"ok": ok})
             if action == "account/delete":
                 st.remove_account(body["account_id"])
                 return self._send(200, {"ok": True})
@@ -493,7 +594,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"folder": fbs.pick_folder(body.get("initial", ""))})
             if action == "settings":
                 with st.lock:
-                    st.data["settings"]["no_cross_page_dupes"] = bool(body.get("no_cross_page_dupes", True))
+                    S = st.data["settings"]
+                    for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link"):
+                        if k in body:
+                            S[k] = bool(body[k])
+                    for k in ("max_per_page_day", "gap_sec"):
+                        if k in body:
+                            try:
+                                S[k] = max(0, int(body[k]))
+                            except (TypeError, ValueError):
+                                pass
+                    if "root_folder" in body:
+                        S["root_folder"] = str(body["root_folder"])
                     st.save()
                 return self._send(200, {"ok": True})
             if action == "prepare":
@@ -693,9 +805,60 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .ask{display:flex;gap:8px;margin-top:8px}.ask textarea{min-height:44px;height:44px}.ask button{width:auto;margin:0;padding:0 16px}
 .agset{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}.agset label{margin:8px 0 2px}details summary{cursor:pointer;font-weight:600;font-size:13px;margin-top:12px}
 .notes div{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:4px 0;border-bottom:1px dashed var(--line)}.notes a{cursor:pointer}
+/* ---- Giao diện tối, menu trái như ReelHub ---- */
+:root{--ink:#e7e9ee;--mute:#8b919c;--line:#2c3036;--bg:#16181b;--card:#1e2024;--card2:#24272c;--acc:#3ecf8e;--acc2:#183a2c;--warn:#f0b35a;--bad:#f87171}
+body{background:var(--bg);color:var(--ink);padding-left:232px}
+.side{position:fixed;left:0;top:0;bottom:0;width:232px;background:#1b1d20;border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px;z-index:5}
+.brand{font-size:17px;padding:4px 10px 14px;color:#fff}.brand b{color:var(--acc)}.brand .logo{color:var(--acc)}
+#nav{flex:1;overflow:auto}.side .sec{font-size:11px;color:var(--mute);margin:14px 10px 4px;text-transform:none}
+.side a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:#cfd3da;text-decoration:none;font-size:14px;cursor:pointer}
+.side a i{font-style:normal;width:18px;text-align:center;opacity:.85}.side a:hover{background:#25282d}.side a.on{background:#2a2e34;color:#fff}
+.side .cnt{margin-left:auto;font-size:11px;background:var(--acc);color:#0b2a1c;border-radius:99px;padding:0 7px}.side .cnt:empty{display:none}
+.sidefoot{border-top:1px solid var(--line);padding-top:8px}.me{display:flex;gap:10px;align-items:center;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#202226}
+.me .av,.pav{width:30px;height:30px;border-radius:50%;background:#e8833a;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none;object-fit:cover}
+.topbar{display:flex;gap:12px;align-items:center;padding:10px 24px;border-bottom:1px solid var(--line);background:#1b1d20;position:sticky;top:0;z-index:4}
+.pillg{background:var(--acc2);color:var(--acc);border:1px solid #23573f;border-radius:99px;padding:3px 12px;font-size:13px;font-weight:600}
+.phead{padding:16px 24px 0;display:flex;align-items:center;gap:16px;flex-wrap:wrap}.phead h1{font-size:19px;margin:0;color:#fff}
+.subs{display:inline-flex;background:#202226;border:1px solid var(--line);border-radius:9px;padding:3px;gap:2px}.subs:empty{display:none}
+.subs b{font-weight:500;font-size:13px;padding:5px 12px;border-radius:7px;cursor:pointer;color:#cfd3da}.subs b.on{background:#33373e;color:#fff}
+main{max-width:none;padding:16px 24px}
+.card,.accbox{background:var(--card);border-color:var(--line)}input,textarea,select{background:#15171a;color:var(--ink);border-color:#353941}
+button.ghost{background:#24272c;color:var(--ink);border-color:#353941}button{color:#08160f}button.ghost{color:var(--ink)}
+.note{background:#1d2b24;color:#cfe9dc}.chips b{background:#2a2d33;color:#cfd3da}.chips b.on{background:var(--acc);color:#08160f}
+th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{background:#4a3a14}
+.st2{background:#2c3036;color:#d7dbe0}.st2.done{background:#16422c;color:#7ee2ad}.st2.err{background:#4a1d1d;color:#fca5a5}.st2.appr{background:#1d3150;color:#9cc2ff}.st2.rev{background:#4a3a14;color:#f6d18a}
+.s-uu{background:#16422c}.s-nho{background:#1d3150}.s-xm{background:#4a3a14}.s-bo{background:#4a1d1d}
+.badge{background:#2c3036}.badge.ok{background:#16422c}.badge.no{background:#4a1d1d}.pg{border-color:var(--line)}.pg img{background:#2c3036}
+.vprog{background:#1b1d20}.vbar{background:#1e2024;border-color:var(--line);box-shadow:0 -4px 14px rgba(0,0,0,.4)}.msgs{background:#181a1d}.m.a{background:var(--card2);border-color:var(--line)}
+.m.u{color:#08160f}.qi{border-color:var(--line)}.cond{border-color:var(--line)}a{color:var(--acc)}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:6px;background:#2c3036;color:#cfd3da;margin:1px 4px 1px 0;white-space:nowrap}
+.tag.t-ok{background:#16422c;color:#7ee2ad}.tag.t-no{background:#4a1d1d;color:#fca5a5}.tag.t-br{background:#163a4a;color:#8fd3f5}
+.tbl{overflow:auto;margin-top:10px;border:1px solid var(--line);border-radius:10px}.tbl table th{background:#202226;position:sticky;top:0}
+.tbl tr:hover td{background:#22252a}.selrow td{background:#1b2f25!important}.pcell{display:flex;gap:10px;align-items:center}.pcell small{font-size:11px}
+.accbox{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px}.acch{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.acch .acts{margin-left:auto;display:flex;gap:6px}.acch .acts button,.icon{width:auto;margin:0;padding:5px 10px;font-size:13px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--acc)}.bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:8px 10px;background:#202226;border:1px solid var(--line);border-radius:9px}
+.li{padding:6px 0;border-bottom:1px dashed var(--line)}.clip{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:13px}
+#namebox .card{background:var(--card)}.vcard,.vc{background:var(--card);border-color:var(--line)}
 </style></head><body>
-<header><div><h1>Product Scout</h1><p>TikTok VN / Douyin → 1688 → Shopee → Google Sheets</p></div>
-<div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_vid" class="on">Tìm video</button><button id="t_run">Tìm sản phẩm</button><button id="t_fb">Facebook</button><button id="t_ag">Agent</button><button id="t_set">Cài đặt</button></div></header>
+<aside class="side">
+ <div class="brand"><span class="logo">◎</span> Product<b>Scout</b></div>
+ <nav id="nav">
+  <div class="sec">Quản lý</div>
+  <a data-nav="acc"><i>🌐</i>Acc FB</a><a data-nav="pmgr"><i>▦</i>Quản lý Page</a><a data-nav="staff"><i>👥</i>Nhân sự</a>
+  <div class="sec">Đăng bài</div>
+  <a data-nav="post"><i>➤</i>Post bài</a><a data-nav="prog"><i>〰</i>Tiến trình <span id="nprog" class="cnt"></span></a><a data-nav="review"><i>✎</i>Duyệt nội dung <span id="qcount" class="cnt"></span></a>
+  <div class="sec">Video & sản phẩm</div>
+  <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
+  <div class="sec">Tự động</div>
+  <a data-nav="ag"><i>🤖</i>Agent</a>
+ </nav>
+ <div class="sidefoot"><a data-nav="set"><i>⚙</i>Cài đặt</a>
+  <div class="me"><span class="av" id="meav">?</span><div><b id="who">Chưa đặt tên</b><div class="muted" style="font-size:11px">ProductScout · <span id="chname2" style="color:var(--acc);cursor:pointer">đổi tên</span></div></div></div></div>
+</aside>
+<div class="topbar"><span class="pillg" id="topstat">Acc FB: đang tải…</span><span class="muted" id="topbusy"></span>
+ <span style="display:none"><button id="t_vid"></button><button id="t_run"></button><button id="t_fb"></button><button id="t_ag"></button><button id="t_set"></button></span></div>
+<div class="phead"><h1 id="ptitle">Tìm video</h1><div class="subs" id="psubs"></div></div>
 <div id="namebox" class="hide" style="position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;z-index:9">
  <div class="card" style="width:380px"><h2>Bạn là ai?</h2><p class="muted">Tên này được ghi vào Google Sheets để phân biệt ai đã tìm sản phẩm nào.</p>
  <input id="uname" placeholder="Ví dụ: Lan" maxlength="40"><button id="usave">Lưu tên</button></div></div>
@@ -729,16 +892,18 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
  <div class="vbar"><span id="vsel">0 video đã chọn</span><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></div>
 </div>
 <div id="v_fb" class="hide">
- <div class="fbtabs"><b data-s="pages" class="on">Page & thư mục</b><b data-s="queue">Hàng chờ đăng <span id="qcount"></span></b><b data-s="acc">Tài khoản Facebook</b><b data-s="log">Hoạt động</b>
-  <span class="muted" id="fbbusy" style="margin-left:auto"></span></div>
- <section id="fb_acc" class="card hide">
-  <h2>Tài khoản Facebook đã kết nối</h2><div id="acclist" class="muted">Chưa có tài khoản nào.</div>
-  <h2 style="margin-top:18px">Thêm / cập nhật tài khoản</h2>
+ <section id="fb_acc" class="card fbsec">
+  <div class="frow" style="margin-top:0"><h2 style="margin:0">Tài khoản Facebook</h2>
+   <button id="br_add" style="width:auto;margin:0 0 0 auto;padding:8px 16px">＋ Thêm tài khoản Facebook</button></div>
+  <div class="muted" style="margin-top:6px">Giống ReelHub: app mở một cửa sổ Edge/Chrome riêng → <b>bạn tự đăng nhập Facebook</b> trong đó → app đọc các Page tài khoản quản lý và đăng Reels bằng chính trình duyệt đó. Mật khẩu không đi qua app; mỗi tài khoản có hồ sơ trình duyệt riêng trên máy này.</div>
+  <div id="brmiss" class="note hide"></div>
+  <div id="acclist" style="margin-top:12px" class="muted">Chưa có tài khoản nào.</div>
+  <details style="margin-top:16px"><summary><b>Kết nối thêm bằng API chính thức (tùy chọn – đăng video thường, không cần mở trình duyệt)</b></summary>
   <div class="fbform"><label>App ID</label><input id="fb_app" placeholder="vd 1234567890">
    <label>App Secret</label><input id="fb_sec" type="password" autocomplete="off">
    <label>User access token</label><textarea id="fb_tok" placeholder="EAAG…" style="min-height:60px"></textarea>
    <button id="fb_conn" style="width:auto;padding:9px 20px">Kết nối & quét Page</button><div id="fb_connmsg" class="muted"></div></div>
-  <details style="margin-top:14px"><summary><b>Hướng dẫn lấy App ID, App Secret và token (làm 1 lần, khoảng 10 phút)</b></summary>
+  <details style="margin-top:10px"><summary><b>Hướng dẫn lấy App ID, App Secret và token (làm 1 lần, khoảng 10 phút)</b></summary>
    <ol class="steps">
     <li>Vào <b>developers.facebook.com/apps</b> → <b>Create app</b> → chọn loại cho doanh nghiệp (Business) → đặt tên, ví dụ "ProductScout".</li>
     <li>Trong app: <b>App settings → Basic</b> → copy <b>App ID</b> và <b>App Secret</b> (bấm Show).</li>
@@ -749,19 +914,90 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
    </ol>
    <div class="note">App ID/Secret và token được mã hóa bằng tài khoản Windows của bạn và chỉ gửi tới Facebook. Đây là API chính thức nên không cần đăng nhập Facebook trong trình duyệt ẩn và không lo checkpoint vì "đăng nhập lạ".</div>
   </details>
+  </details>
  </section>
- <section id="fb_pages" class="card">
+ <section id="fb_mgr" class="card fbsec hide">
+  <div class="frow" style="margin-top:0"><input id="mg_q" placeholder="Tìm theo tên hoặc ID Page…" style="max-width:260px">
+   <select id="mg_g" class="sm" style="width:auto"></select><select id="mg_who" class="sm" style="width:auto"></select>
+   <span class="muted" id="mg_count" style="margin-left:auto"></span></div>
+  <div class="bulk" id="mg_bulk"><b id="mg_sel">0 Page đã chọn</b>
+   <select id="bk_field" class="sm" style="width:auto"><option value="group">Gán nhóm</option><option value="poster">Người post</option><option value="owner">Chủ sở hữu</option><option value="payout">Cầm payout</option><option value="method">Cách đăng</option><option value="caption_mode">Nguồn mô tả</option><option value="enabled">Bật/tắt đăng</option><option value="rights_ok">Xác nhận quyền đăng</option></select>
+   <select id="bk_val" class="sm" style="width:auto"></select>
+   <button class="sm" id="bk_go" style="width:auto;margin:0;padding:6px 14px">Áp dụng</button>
+   <button class="ghost sm" id="bk_dirs" style="width:auto;margin:0;padding:6px 14px">📁 Tạo thư mục theo tên Page</button></div>
+  <div class="tbl"><table><thead><tr><th style="width:28px"><input type="checkbox" id="mg_all"></th><th>Page</th><th>Nhóm</th><th>Đăng bài</th><th>Cách đăng</th><th>Thư mục nguồn</th><th class="num">Hôm nay</th><th>Người post</th><th>Ghi chú</th></tr></thead><tbody id="mg_rows"></tbody></table></div>
+ </section>
+ <section id="fb_groups" class="card fbsec hide">
+  <h2>Nhóm trang</h2><div class="muted">Gom Page theo ngách/người phụ trách để lọc và đăng hàng loạt.</div>
+  <div class="ask" style="max-width:420px"><input id="gr_new" placeholder="Tên nhóm mới, vd: Túi nữ"><button id="gr_add">Thêm</button></div>
+  <div id="gr_list" style="margin-top:12px"></div>
+ </section>
+<section id="fb_pages" class="card fbsec hide">
   <div class="frow" style="margin-top:0"><h2 style="margin:0">Page</h2>
-   <label class="chk" style="margin-left:auto"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label></div>
+   <span class="muted" style="margin-left:auto">Thư mục nguồn, lịch giờ cố định, cách đăng và nguồn mô tả của từng Page</span></div>
   <div id="pagelist" class="muted" style="margin-top:10px">Chưa có Page. Vào "Tài khoản Facebook" để kết nối.</div>
  </section>
- <section id="fb_queue" class="card hide">
+ <section id="fb_queue" class="card fbsec hide">
   <div class="frow" style="margin-top:0"><h2 style="margin:0">Hàng chờ đăng</h2>
    <span class="chips" data-g="qf"><b data-v="" class="on">Tất cả</b><b data-v="Chờ duyệt">Chờ duyệt</b><b data-v="Đã duyệt – chờ đăng">Đã duyệt</b><b data-v="Đã đăng">Đã đăng</b><b data-v="Lỗi">Lỗi</b></span>
    <button id="fb_pubAll" style="width:auto;margin:0 0 0 auto;padding:8px 16px">Đăng tất cả bài đã duyệt</button></div>
   <div id="qlist" style="margin-top:12px"></div>
  </section>
- <section id="fb_log" class="card hide"><h2>Hoạt động</h2><div id="evlist" class="log" style="max-height:none"></div></section>
+ <section id="fb_staff" class="card fbsec hide">
+  <h2 id="st_title">Phân việc theo Page</h2><div class="muted" id="st_hint">Mỗi Page có 3 vai: chủ sở hữu, người cầm payout, người post. Thêm tên nhân sự ở mục "Nhân sự".</div>
+  <div id="st_assign"><div class="frow"><input id="st_q" placeholder="Tìm Page…" style="max-width:260px"><select id="st_g" class="sm" style="width:auto"></select></div>
+   <div class="tbl"><table><thead><tr><th>Page</th><th>Nhóm</th><th>Tài khoản FB quản lý</th><th>Chủ sở hữu</th><th>Cầm payout</th><th>Người post</th></tr></thead><tbody id="st_rows"></tbody></table></div></div>
+  <div id="st_people" class="hide"><div class="ask" style="max-width:420px"><input id="st_new" placeholder="Tên nhân sự, vd: Lan"><button id="st_add">Thêm</button></div><div id="st_list" style="margin-top:12px"></div></div>
+  <div id="st_kpi" class="hide"><div class="tbl"><table><thead><tr><th>Nhân sự (người post)</th><th class="num">Hôm nay</th><th class="num">Tháng này</th><th class="num">Tổng</th><th class="num">Số Page</th></tr></thead><tbody id="kpi_rows"></tbody></table></div>
+   <div class="muted" style="margin-top:8px">Đếm bài đã đăng thành công theo người được gán "Người post" của Page (chưa gán thì theo người bấm đăng).</div></div>
+ </section>
+ <section id="fb_post" class="fbsec hide">
+  <div class="card"><div class="frow" style="margin-top:0"><h2 style="margin:0">Tạo Reels</h2>
+    <span class="muted">Mỗi Page lấy video mới trong thư mục của Page (cũ nhất trước), mô tả theo lựa chọn, đăng lần lượt với giãn cách.</span></div>
+   <div class="frow"><span class="flab">Thư mục gốc</span><input id="rp_root" placeholder="vd D:\Video\Page" style="max-width:340px">
+    <button class="ghost sm" id="rp_pick" style="width:auto;margin:0;padding:6px 12px">Chọn…</button>
+    <span class="muted">Bấm "📁 Tạo thư mục" để mỗi Page đã chọn có thư mục &lt;thư mục gốc&gt;\&lt;Tên Page&gt;, rồi bỏ video vào.</span></div></div>
+  <div class="card" style="margin-top:14px">
+   <div class="frow" style="margin-top:0"><h2 style="margin:0">Chọn Page (<span id="rp_n">0</span>/<span id="rp_tot">0</span>)</h2>
+    <span class="flab" style="margin-left:auto">Số video mỗi Page</span><input id="rp_per" type="number" min="1" max="20" value="1" class="sm" style="width:64px">
+    <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">AI (Gemini) xem video và viết</option></select></div>
+   <div class="frow"><input id="rp_q" placeholder="Tìm theo tên hoặc ghi chú" style="max-width:240px"><select id="rp_g" class="sm" style="width:auto"></select><select id="rp_who" class="sm" style="width:auto"></select>
+    <button class="ghost sm" id="rp_tickall" style="width:auto;margin:0;padding:6px 12px">Tick Page đang hiện</button>
+    <button class="ghost sm" id="rp_ticknew" style="width:auto;margin:0;padding:6px 12px">Chỉ Page có video mới</button>
+    <button class="ghost sm" id="rp_none" style="width:auto;margin:0;padding:6px 12px">Bỏ chọn hết</button>
+    <label class="chk" style="margin-left:auto"><input type="checkbox" id="rp_hide"> Ẩn Page chưa xác nhận quyền</label></div>
+   <div class="tbl"><table><thead><tr><th style="width:28px"></th><th>Page</th><th>Ghi chú</th><th class="num">Video mới</th><th class="num">Hôm nay</th><th>Cách đăng</th><th>Đăng từ acc</th><th></th></tr></thead><tbody id="rp_rows"></tbody></table></div>
+  </div>
+  <div class="vbar"><span id="rp_sum">0 Page · 0 Reels</span><span>
+   <button class="ghost" id="rp_queue" style="width:auto;margin:0 8px 0 0;padding:9px 16px">Chỉ tạo hàng chờ (duyệt trước)</button>
+   <button id="rp_go" style="width:auto;margin:0;padding:9px 22px">Đăng ngay →</button></span></div>
+ </section>
+ <section id="fb_sched" class="card fbsec hide">
+  <div class="frow" style="margin-top:0"><h2 style="margin:0">Quản lý bài</h2><span class="muted">Xem, lọc và xuất danh sách bài đăng.</span>
+   <button class="ghost sm" id="sc_csv" style="width:auto;margin:0 0 0 auto;padding:6px 14px">⬇ Xuất CSV</button></div>
+  <div class="frow"><input id="sc_q" placeholder="Tìm nội dung, file…" style="max-width:220px"><select id="sc_st" class="sm" style="width:auto"><option value="">Tất cả trạng thái</option><option>Chờ duyệt</option><option>Đã duyệt – chờ đăng</option><option>Đang đăng</option><option>Đã đăng</option><option>Lỗi</option></select>
+   <select id="sc_g" class="sm" style="width:auto"></select><select id="sc_m" class="sm" style="width:auto"><option value="">Tất cả cách đăng</option><option value="browser">Reels (trình duyệt)</option><option value="api">Video (API)</option></select>
+   <span class="chips" data-g="scd"><b data-v="" class="on">Tất cả</b><b data-v="0">Hôm nay</b><b data-v="7">7 ngày</b></span><input id="sc_page" placeholder="Lọc theo tên Page…" style="max-width:200px"></div>
+  <div class="tbl"><table><thead><tr><th>Thời điểm</th><th>Page</th><th>Video</th><th>Mô tả</th><th>Trạng thái</th><th>Người</th><th>Link</th></tr></thead><tbody id="sc_rows"></tbody></table></div>
+ </section>
+ <section id="fb_limits" class="card fbsec hide">
+  <h2>Giới hạn đăng bài</h2>
+  <div class="agset" style="max-width:720px">
+   <div><label>Số bài tối đa mỗi Page mỗi ngày</label><input id="lm_max" type="number" min="0"><div class="muted">0 = không giới hạn. Bài vượt mức tự chuyển sang ngày sau.</div></div>
+   <div><label>Giãn cách giữa hai lần đăng (giây)</label><input id="lm_gap" type="number" min="0"></div></div>
+  <label class="chk"><input type="checkbox" id="lm_trash"> Video đã đăng thành công thì chuyển vào Thùng rác</label>
+  <label class="chk"><input type="checkbox" id="lm_vis"> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</label>
+  <label class="chk"><input type="checkbox" id="lm_msg"> Thêm dòng "📩 Nhắn tin cho shop: m.me/…" cuối mô tả</label>
+  <label class="chk"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label>
+  <button id="lm_save" style="width:auto;padding:9px 20px">Lưu</button>
+ </section>
+ <section id="fb_prog" class="fbsec hide">
+  <div class="card"><h2>〰 Đợt đăng hôm nay</h2><div class="bar"><i id="pg_bar"></i></div><div id="pg_sum" class="muted"></div></div>
+  <div class="card" style="margin-top:14px"><h2>⟳ Đang làm</h2><div id="pg_now" class="muted">Không có bài nào đang đăng.</div></div>
+  <div class="ag" style="margin-top:14px"><div class="card"><h2>☰ Hàng chờ</h2><div id="pg_wait" class="muted"></div></div>
+   <div class="card"><h2>↺ Vừa xong</h2><div id="pg_done" class="muted"></div></div></div>
+ </section>
+ <section id="fb_log" class="card fbsec hide"><h2>Hoạt động</h2><div id="evlist" class="log" style="max-height:none"></div></section>
 </div>
 <div id="v_run" class="grid hide">
 <section class="card">
@@ -849,14 +1085,34 @@ let timer=null,S={};
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
 function setRange(n){const t=new Date();$("dto").value=iso(t);$("dfrom").value=iso(new Date(t.getTime()-(n-1)*864e5));return false}
 document.addEventListener("click",e=>{const m={d7:7,d30:30,d90:90}[e.target.id];if(m){e.preventDefault();setRange(m)}});
-function tab(name){if(name==="fb")loadFb();if(name==="ag")loadAg();for(const n of ["vid","run","set","fb","ag"]){$("v_"+n).classList.toggle("hide",n!==name);$("t_"+n).classList.toggle("on",n===name)}}
-$("t_vid").onclick=()=>tab("vid");$("t_ag").onclick=()=>tab("ag");$("t_fb").onclick=()=>tab("fb");$("t_run").onclick=()=>tab("run");$("t_set").onclick=()=>tab("set");
+const NAV={
+ acc:{t:"Acc FB",v:"fb",subs:[["Tài khoản",["fb_acc"]]]},
+ pmgr:{t:"Quản lý Page",v:"fb",subs:[["Danh sách trang",["fb_mgr"]],["Thư mục & lịch",["fb_pages"]],["Nhóm trang",["fb_groups"]]]},
+ staff:{t:"Nhân sự",v:"fb",subs:[["Phân việc theo Page",["fb_staff"],"assign"],["Nhân sự",["fb_staff"],"people"],["KPI",["fb_staff"],"kpi"]]},
+ post:{t:"Post bài",v:"fb",subs:[["Tạo Reels",["fb_post"]],["Lịch đăng",["fb_sched"]],["Giới hạn đăng bài",["fb_limits"]]]},
+ prog:{t:"Tiến trình",v:"fb",subs:[["Đợt đăng",["fb_prog"]],["Hoạt động",["fb_log"]]]},
+ review:{t:"Duyệt nội dung",v:"fb",subs:[["Hàng chờ duyệt",["fb_queue"]]]},
+ vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"}};
+const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
+let CUR="vid",CURSUB=0;
+function nav(key,sub){const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
+  document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
+  for(const v of ["vid","run","set","fb","ag"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  $("ptitle").textContent=n.t;
+  $("psubs").innerHTML=(n.subs&&n.subs.length>1)?n.subs.map((s,i)=>`<b class="${i===CURSUB?"on":""}" onclick="nav('${key}',${i})">${s[0]}</b>`).join(""):"";
+  if(n.v==="fb"){const sec=n.subs[CURSUB];document.querySelectorAll(".fbsec").forEach(x=>x.classList.toggle("hide",!sec[1].includes(x.id)));
+    if(sec[2])F.staffMode=sec[2];F.limLoaded=false;if(F.data)renderFb();loadFb()}
+  if(n.v==="ag")loadAg();
+  try{localStorage.setItem("scout_nav",key)}catch(e){}}
+function tab(name){nav(name==="fb"?"acc":name)}
+document.querySelectorAll("[data-nav]").forEach(a=>a.onclick=e=>{e.preventDefault();nav(a.dataset.nav)});
+$("chname2").onclick=e=>{e.preventDefault();$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
   $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";
   $("sheet").value=s.sheet_id||"";$("s_sa").innerHTML=s.sa_email?`Đã lưu. Chia sẻ Google Sheets cho: <b>${esc(s.sa_email)}</b>`:"Chưa có file service account.";
   if(s.sink)$("s_sink").value=s.sink;$("ddir").textContent=s.data_dir;
-  $("who").innerHTML=s.user?`Người dùng: <b>${esc(s.user)}</b>`:"";if(!s.user)$("namebox").classList.remove("hide");else $("namebox").classList.add("hide");
+  $("who").textContent=s.user||"Chưa đặt tên";$("meav").textContent=(s.user||"?").trim().slice(0,1).toUpperCase();if(!s.user)$("namebox").classList.remove("hide");else $("namebox").classList.add("hide");
   $("hist").textContent=`Máy này đang nhớ ${s.history_count} sản phẩm đã tìm (khi dùng Google Sheets chung, lịch sử của cả nhóm được đọc thêm từ Sheets mỗi lần chạy). Các sản phẩm này sẽ bị loại khi bật "Loại bỏ sản phẩm đã tìm thấy ở lần trước".`;
   const pill=(ok,t)=>`<span class="pill ${ok?'y':'n'}">${t}</span>`;
   $("ready").innerHTML='<div style="margin-top:10px">'+pill(!!s.apify,"Apify "+(s.apify?"✓":"chưa có"))+pill(!!s.ai_active,"AI nhận diện "+(s.ai_active?`✓ (${s.ai_active==="gemini"?"Gemini miễn phí":"Claude"})`:"chưa có"))+
@@ -995,25 +1251,24 @@ $("vana").onclick=async()=>{if(!S.user){$("namebox").classList.remove("hide");re
   clearInterval(timer);timer=setInterval(poll,800)};
 // ---------------- Tab Facebook ----------------
 const F={data:null,sub:"pages",qf:"",timer:null,dirty:new Set()};
-document.querySelectorAll(".fbtabs b").forEach(b=>b.onclick=()=>{F.sub=b.dataset.s;document.querySelectorAll(".fbtabs b").forEach(x=>x.classList.toggle("on",x===b));
-  for(const n of ["pages","queue","acc","log"])$("fb_"+n).classList.toggle("hide",n!==F.sub);renderFb()});
 document.querySelector('.chips[data-g="qf"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;F.qf=b.dataset.v;renderFb()});
 async function fbpost(a,b){const r=await post("/api/fb/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}
 async function loadFb(){const r=await (await fetch("/api/fb")).json();F.data=r;renderFb();
   clearTimeout(F.timer);if(!$("v_fb").classList.contains("hide"))F.timer=setTimeout(loadFb,r.busy.length?2500:8000)}
 const stc=s=>s==="Đã đăng"?"done":s==="Lỗi"?"err":s.startsWith("Đã duyệt")?"appr":s==="Chờ duyệt"?"rev":"";
 function renderFb(){const d=F.data;if(!d)return;
-  $("fbbusy").textContent=d.busy.length?"Đang chạy: "+d.busy.join(" · "):"";
+  $("topbusy").textContent=d.busy.length?"⟳ "+d.busy.join(" · "):(d.browser.current?"⟳ "+d.browser.current:"");
+  $("topstat").textContent=`Acc FB: ${d.accounts.length} tài khoản · quản lý ${d.pages.length} Page`;
   $("fb_nodup").checked=d.settings.no_cross_page_dupes!==false;
-  const waiting=d.queue.filter(q=>q.status==="Chờ duyệt").length;$("qcount").textContent=waiting?`(${waiting})`:"";
-  $("acclist").innerHTML=d.accounts.length?d.accounts.map(a=>`<div class="frow" style="margin-top:6px">${a.picture?`<img src="${esc(a.picture)}" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%">`:""}
-    <b>${esc(a.name)}</b><span class="muted">UID ${esc(a.id)} · token hết hạn: ${a.expires_at?new Date(a.expires_at*1000).toLocaleDateString("vi-VN"):"không rõ"} · cập nhật ${esc(a.updated||"")}</span>
-    <button class="ghost sm" style="width:auto;margin:0;padding:5px 12px" onclick="fbRescan('${esc(a.id)}')">Quét lại Page</button>
-    <button class="ghost sm" style="width:auto;margin:0;padding:5px 12px" onclick="fbDelAcc('${esc(a.id)}')">Xóa</button></div>`).join(""):"Chưa có tài khoản nào.";
-  if(F.sub==="pages"){const focused=document.activeElement&&document.activeElement.closest(".pg");if(!focused)$("pagelist").innerHTML=d.pages.length?d.pages.map(pageCard).join(""):"Chưa có Page. Vào \"Tài khoản Facebook\" để kết nối."}
-  if(F.sub==="queue"){const focused=document.activeElement&&document.activeElement.closest(".qi");if(!focused){
+  const waiting=d.queue.filter(q=>q.status==="Chờ duyệt").length;$("qcount").textContent=waiting||"";
+  const posting=d.queue.filter(q=>q.status==="Đang đăng"||q.status.startsWith("Đã duyệt")).length;$("nprog").textContent=posting||"";
+  renderAcc(d);
+  if(vis("fb_pages")){const focused=document.activeElement&&document.activeElement.closest(".pg");if(!focused)$("pagelist").innerHTML=d.pages.length?d.pages.map(pageCard).join(""):"Chưa có Page. Vào \"Tài khoản Facebook\" để kết nối."}
+  if(vis("fb_queue")){const focused=document.activeElement&&document.activeElement.closest(".qi");if(!focused){
     const q=d.queue.filter(x=>!F.qf||x.status===F.qf);$("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
   $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
+  fillSelects(d);if(vis("fb_mgr"))renderMgr(d);if(vis("fb_groups"))renderGroups(d);if(vis("fb_staff"))renderStaff(d);if(vis("fb_post"))renderPost(d);
+  if(vis("fb_sched"))renderSched(d);if(vis("fb_prog"))renderProg(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
 }
 function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">${p.picture?`<img src="${esc(p.picture)}" referrerpolicy="no-referrer">`:'<img>'}
  <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token?"":'<span class="badge no">Mất token</span>'}</h3>
@@ -1029,6 +1284,8 @@ function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">
    <div><label>Giọng văn / yêu cầu cho AI</label><input id="ps_${id}" value="${esc(p.style||"")}" placeholder="vd: trẻ trung, nhấn mạnh giá rẻ, xưng 'shop'"></div>
    <div><label>Dòng thêm cuối bài</label><input id="pe_${id}" value="${esc(p.extra_text||"")}" placeholder="vd: 🚚 Freeship đơn từ 2 món"></div>
    <div><label>Hashtag cố định</label><input id="ph_${id}" value="${esc(p.hashtags||"")}" placeholder="#tuixachnu #shopABC"></div>
+   <div><label>Cách đăng</label><select id="pm_${id}">${opt("browser","Reels – trình duyệt (như ReelHub)",p.method)}${opt("api","Video thường – API chính thức",p.method)}</select></div>
+   <div><label>Mô tả bài</label><select id="pd_${id}">${opt("original","Giữ tiêu đề + hashtag gốc của video",p.caption_mode)}${opt("ai","AI (Gemini) xem video và viết",p.caption_mode)}</select></div>
   </div>
   <label class="chk" style="margin-top:10px;font-size:13px"><input type="checkbox" id="pk_${id}" ${p.rights_ok?"checked":""}> Tôi xác nhận có quyền đăng các video trong thư mục này (video tự quay, hoặc được chủ sở hữu cho phép)</label>
   <div class="acts"><button onclick="fbSave('${id}')">Lưu</button>
@@ -1046,7 +1303,7 @@ function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==
    <button class="ghost" onclick="fbDel('${id}')">Xóa khỏi hàng chờ</button>`}</div></div>`}
 const pv=(id,k)=>$(k+"_"+id);
 window.fbSave=async id=>{await fbpost("page",{page_id:id,folder:pv(id,"pf").value.trim(),recursive:pv(id,"pr").checked,times:pv(id,"pt").value,
-  per_run:+pv(id,"pn").value,auto_publish:pv(id,"pa").value==="1",style:pv(id,"ps").value,extra_text:pv(id,"pe").value,hashtags:pv(id,"ph").value,
+  per_run:+pv(id,"pn").value,auto_publish:pv(id,"pa").value==="1",style:pv(id,"ps").value,extra_text:pv(id,"pe").value,hashtags:pv(id,"ph").value,method:pv(id,"pm").value,caption_mode:pv(id,"pd").value,
   rights_ok:pv(id,"pk").checked});document.activeElement.blur();loadFb()};
 window.fbPick=async id=>{const j=await fbpost("pick-folder",{initial:pv(id,"pf").value});if(j.folder)pv(id,"pf").value=j.folder;else alert("Chưa chọn thư mục – có thể dán đường dẫn vào ô.")};
 window.fbPrep=async id=>{await fbSave(id);await fbpost("prepare",{page_id:id,count:+pv(id,"pc").value||1});loadFb()};
@@ -1064,6 +1321,143 @@ $("fb_conn").onclick=async()=>{$("fb_connmsg").textContent="Đang kết nối…
    $("fb_sec").value="";$("fb_tok").value="";
    $("fb_connmsg").innerHTML=`✓ Đã kết nối <b>${esc(j.account)}</b>: ${j.pages} Page (${j.new_pages} mới)`+(j.cannot_post.length?`<br><span class="LỖI">Không có quyền đăng: ${j.cannot_post.map(esc).join(", ")}</span>`:"");loadFb()}
   catch(e){$("fb_connmsg").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}};
+// ---------------- Giống ReelHub: Acc FB, Quản lý Page, Nhân sự, Post bài, Tiến trình
+const ini=n=>esc((n||"?").trim().slice(0,1).toUpperCase());
+const av=p=>p.picture?`<img class="pav" src="${esc(p.picture)}" referrerpolicy="no-referrer">`:`<span class="pav">${ini(p.name)}</span>`;
+const methodLbl=m=>m==="browser"?'<span class="tag t-br">Reels · trình duyệt</span>':'<span class="tag">Video · API</span>';
+const opt=(v,l,cur)=>`<option value="${esc(v)}" ${String(cur)===String(v)?"selected":""}>${esc(l)}</option>`;
+function staffOpts(d,cur,empty){return opt("",empty||"— chưa gán —",cur||"")+d.staff.map(n=>opt(n,n,cur)).join("")+(cur&&!d.staff.includes(cur)?opt(cur,cur,cur):"")}
+function fillSelects(d){
+  const g=opt("","Mọi nhóm")+d.groups.map(x=>opt(x,x)).join("")+opt("__none","(chưa có nhóm)");
+  const w=opt("","Mọi người quản lý")+d.staff.map(x=>opt(x,x)).join("");
+  for(const id of ["mg_g","rp_g","st_g","sc_g"]){const el=$(id);const v=el.value;el.innerHTML=g;el.value=v}
+  for(const id of ["mg_who","rp_who"]){const el=$(id);const v=el.value;el.innerHTML=w;el.value=v}
+  const f=$("bk_field").value,bv=$("bk_val"),old=bv.value;
+  bv.innerHTML=f==="group"?opt("","(bỏ nhóm)")+d.groups.map(x=>opt(x,x)).join(""):
+   ["poster","owner","payout"].includes(f)?staffOpts(d,""):
+   f==="method"?opt("browser","Reels – trình duyệt")+opt("api","Video – API"):
+   f==="caption_mode"?opt("original","Giữ tiêu đề + hashtag gốc")+opt("ai","AI (Gemini) viết"):
+   opt("1","Bật")+opt("0","Tắt");if([...bv.options].some(o=>o.value===old))bv.value=old;}
+function pageFilter(d,q,g,who){q=(q||"").toLowerCase();
+  return d.pages.filter(p=>(!q||(p.name+" "+p.id+" "+(p.note||"")).toLowerCase().includes(q))&&(!g||(g==="__none"?!p.group:p.group===g))&&
+   (!who||[p.owner,p.payout,p.poster].includes(who)))}
+// Acc FB
+function renderAcc(d){
+  $("brmiss").classList.toggle("hide",!d.browser.missing);$("brmiss").textContent=d.browser.missing||"";
+  if(!d.accounts.length){$("acclist").innerHTML='<div class="muted">Chưa có tài khoản nào. Bấm "＋ Thêm tài khoản Facebook" rồi đăng nhập trong cửa sổ trình duyệt vừa mở.</div>';return}
+  $("acclist").innerHTML=d.accounts.map(a=>{const pages=d.pages.filter(p=>p.browser_account===a.id||p.account_id===a.id);
+   return `<div class="accbox"><div class="acch"><span class="dot"></span><span class="pav">${ini(a.name)}</span><b>${esc(a.name)}</b>
+   <span class="muted">UID ${esc(a.id)}</span>${a.browser?'<span class="tag t-br">Trình duyệt</span>':""}${a.api?'<span class="tag">API</span>':""}
+   <span class="muted">· quản lý <b>${a.pages}</b> Page · ${esc(a.updated||"")}</span>
+   <span class="acts">${a.browser?`<button class="ghost sm" onclick="brShow('${esc(a.id)}')">Hiện trình duyệt</button><button class="ghost sm" onclick="brRelogin('${esc(a.id)}')">Đăng nhập lại</button>`:""}
+   <button class="ghost sm" onclick="fbRescan('${esc(a.id)}')">Quét lại Page</button><button class="ghost sm" onclick="fbDelAcc('${esc(a.id)}')">Xóa</button></span></div>
+   <div class="tbl"><table><thead><tr><th>Page</th><th>Nhóm</th><th>Đăng bài</th><th>Cách đăng</th><th>Lần quét</th></tr></thead><tbody>${pages.slice(0,300).map(p=>`<tr>
+    <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted">ID ${esc(p.id)}</small></span></div></td><td>${esc(p.group||"—")}</td>
+    <td>${p.can_post?'<span class="tag t-ok">Được</span>':'<span class="tag t-no">Thiếu quyền</span>'}</td><td>${methodLbl(p.method)}</td><td class="muted">${esc(p.scanned||"")}</td></tr>`).join("")}</tbody></table></div></div>`}).join("");}
+window.brShow=async id=>{await fbpost("browser/show",{account_id:id});alert("Đã mở cửa sổ trình duyệt của tài khoản này. Đóng cửa sổ khi xong – trong lúc mở, việc đăng bằng trình duyệt sẽ chờ.")};
+window.brRelogin=async id=>{await fbpost("browser/relogin",{account_id:id});alert("Đã mở cửa sổ đăng nhập. Đăng nhập đúng tài khoản này, app tự nhận khi xong.");loadFb()};
+$("br_add").onclick=async()=>{await fbpost("browser/add",{});alert("Đã mở cửa sổ Edge/Chrome. Hãy đăng nhập Facebook trong cửa sổ đó (có thể cần mã 2FA). App tự nhận và quét Page khi bạn đăng nhập xong – không cần đóng cửa sổ.");loadFb()};
+// Quản lý Page
+F.sel=new Set();
+function renderMgr(d){const rows=pageFilter(d,$("mg_q").value,$("mg_g").value,$("mg_who").value);
+  $("mg_count").textContent=`${rows.length} / ${d.pages.length} Page`;$("mg_sel").textContent=`${F.sel.size} Page đã chọn`;
+  if(document.activeElement&&document.activeElement.closest("#mg_rows"))return;
+  $("mg_rows").innerHTML=rows.map(p=>`<tr><td><input type="checkbox" data-pid="${esc(p.id)}" ${F.sel.has(p.id)?"checked":""}></td>
+   <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted">ID ${esc(p.id)}${p.account_name?" · "+esc(p.account_name):""}</small></span></div></td>
+   <td>${esc(p.group||"—")}</td><td>${p.can_post?'<span class="tag t-ok">Được</span>':'<span class="tag t-no">Thiếu quyền</span>'}${p.enabled?"":'<span class="tag">Tắt</span>'}</td>
+   <td>${methodLbl(p.method)}<br><small class="muted">${p.caption_mode==="original"?"Mô tả gốc":"AI viết"}</small></td>
+   <td class="muted" style="max-width:260px;word-break:break-all">${p.folder?esc(p.folder)+`<br><small>${p.exists?p.new+" mới / "+p.videos+" video":"⚠ không tìm thấy"}</small>`:"(chưa có)"}${p.rights_ok?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
+   <td class="num">${p.posted_today}</td><td>${esc(p.poster||"—")}</td>
+   <td><input class="sm" style="width:150px" value="${esc(p.note||"")}" onchange="fbpost('bulk',{page_ids:['${esc(p.id)}'],fields:{note:this.value}})" placeholder="ghi chú"></td></tr>`).join("")||'<tr><td colspan="9" class="muted">Không có Page phù hợp.</td></tr>';}
+$("mg_rows").addEventListener("change",e=>{const id=e.target.dataset.pid;if(!id)return;e.target.checked?F.sel.add(id):F.sel.delete(id);$("mg_sel").textContent=`${F.sel.size} Page đã chọn`});
+$("mg_all").onchange=()=>{const rows=pageFilter(F.data,$("mg_q").value,$("mg_g").value,$("mg_who").value);rows.forEach(p=>$("mg_all").checked?F.sel.add(p.id):F.sel.delete(p.id));renderMgr(F.data)};
+for(const id of ["mg_q","mg_g","mg_who"])$(id).addEventListener("input",()=>renderMgr(F.data));
+$("bk_field").onchange=()=>fillSelects(F.data);
+$("bk_go").onclick=async()=>{if(!F.sel.size){alert("Tick chọn Page trước");return}const f=$("bk_field").value;let v=$("bk_val").value;
+  if(f==="enabled"||f==="rights_ok")v=v==="1";
+  if(f==="rights_ok"&&v&&!confirm(`Xác nhận bạn có quyền đăng các video trong thư mục của ${F.sel.size} Page này (video tự quay hoặc được chủ sở hữu cho phép)?`))return;
+  const j=await fbpost("bulk",{page_ids:[...F.sel],fields:{[f]:v}});loadFb();alert(`Đã cập nhật ${j.updated} Page`)};
+$("bk_dirs").onclick=async()=>{if(!F.sel.size){alert("Tick chọn Page trước");return}
+  let root=$("rp_root").value||F.data.settings.root_folder||"";if(!root){const j=await fbpost("pick-folder",{});root=j.folder}
+  if(!root)return;const j=await fbpost("folders",{page_ids:[...F.sel],root});alert(`Đã tạo/gán ${j.created} thư mục trong ${root}`);loadFb()};
+function renderGroups(d){$("gr_list").innerHTML=d.groups.map(g=>`<div class="frow" style="margin-top:6px"><b>${esc(g)}</b><span class="muted">${d.pages.filter(p=>p.group===g).length} Page</span>
+  <a href="#" onclick="fbpost('group/delete',{name:'${esc(g)}'}).then(loadFb);return false">xóa</a></div>`).join("")||'<div class="muted">Chưa có nhóm.</div>'}
+$("gr_add").onclick=async()=>{const n=$("gr_new").value.trim();if(!n)return;await fbpost("group/add",{name:n});$("gr_new").value="";loadFb()};
+// Nhân sự
+function renderStaff(d){const m=F.staffMode||"assign";
+  $("st_assign").classList.toggle("hide",m!=="assign");$("st_people").classList.toggle("hide",m!=="people");$("st_kpi").classList.toggle("hide",m!=="kpi");
+  $("st_title").textContent={assign:"Phân việc theo Page",people:"Nhân sự",kpi:"KPI theo người post"}[m];
+  if(m==="assign"&&!(document.activeElement&&document.activeElement.closest("#st_rows"))){
+   const rows=pageFilter(d,$("st_q").value,$("st_g").value,"");
+   $("st_rows").innerHTML=rows.map(p=>`<tr><td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted">${esc(p.id)}</small></span></div></td><td>${esc(p.group||"—")}</td><td>${esc(p.account_name||"—")}</td>
+    ${["owner","payout","poster"].map(k=>`<td><select class="sm" onchange="fbpost('bulk',{page_ids:['${esc(p.id)}'],fields:{${k}:this.value}}).then(loadFb)">${staffOpts(d,p[k])}</select></td>`).join("")}</tr>`).join("")}
+  if(m==="people")$("st_list").innerHTML=d.staff.map(n=>`<div class="frow" style="margin-top:6px"><span class="pav">${ini(n)}</span><b>${esc(n)}</b>
+    <span class="muted">chủ sở hữu ${d.pages.filter(p=>p.owner===n).length} · cầm payout ${d.pages.filter(p=>p.payout===n).length} · người post ${d.pages.filter(p=>p.poster===n).length} Page</span>
+    <a href="#" onclick="if(confirm('Xóa ${esc(n)} khỏi danh sách?'))fbpost('staff/delete',{name:'${esc(n)}'}).then(loadFb);return false">xóa</a></div>`).join("")||'<div class="muted">Chưa có nhân sự.</div>';
+  if(m==="kpi")$("kpi_rows").innerHTML=d.kpi.map(k=>`<tr><td><b>${esc(k.name)}</b></td><td class="num">${k.today}</td><td class="num">${k.month}</td><td class="num">${k.total}</td><td class="num">${k.pages}</td></tr>`).join("")||'<tr><td colspan="5" class="muted">Chưa có bài đăng nào.</td></tr>';}
+for(const id of ["st_q","st_g"])$(id).addEventListener("input",()=>renderStaff(F.data));
+$("st_add").onclick=async()=>{const n=$("st_new").value.trim();if(!n)return;await fbpost("staff/add",{name:n});$("st_new").value="";loadFb()};
+// Post bài – Tạo Reels
+F.rp=new Set();
+function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_ok);return rows}
+function renderPost(d){if(!$("rp_root").value&&d.settings.root_folder)$("rp_root").value=d.settings.root_folder;
+  const rows=rpRows(d),per=Math.max(1,+$("rp_per").value||1),cap=+d.settings.max_per_page_day||0;
+  $("rp_tot").textContent=d.pages.length;$("rp_n").textContent=F.rp.size;
+  const sel=d.pages.filter(p=>F.rp.has(p.id));const reels=sel.reduce((s,p)=>s+Math.min(per,p.new||0,cap?Math.max(0,cap-p.posted_today):99),0);
+  $("rp_sum").textContent=`${sel.length} Page · khoảng ${reels} Reels`;
+  if(document.activeElement&&document.activeElement.closest("#rp_rows"))return;
+  $("rp_rows").innerHTML=rows.map(p=>{const acc=p.method==="browser"?(F.data.accounts.find(a=>a.id===p.browser_account)||{}).name:(F.data.accounts.find(a=>a.id===p.account_id)||{}).name;
+   return `<tr class="${F.rp.has(p.id)?"selrow":""}"><td><input type="checkbox" data-rp="${esc(p.id)}" ${F.rp.has(p.id)?"checked":""}></td>
+   <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted" style="word-break:break-all">${esc(p.folder||"(chưa có thư mục)")}</small></span></div></td>
+   <td class="muted">${esc(p.note||"—")}</td><td class="num">${p.exists?`<b>${p.new}</b>`:"—"}<br><small class="muted">${p.exists?(p.new?"":"Hết video"):"chưa có thư mục"}</small></td>
+   <td class="num">${p.posted_today}${cap?" / "+cap:""}</td><td>${methodLbl(p.method)}${p.rights_ok?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
+   <td>${esc(acc||"—")}<br><small class="muted">${p.method==="browser"?(p.browser_account?"chỉ acc này quản lý":"⚠ chưa có acc trình duyệt"):""}</small></td>
+   <td><button class="ghost sm icon" title="Chọn thư mục" onclick="rpPick('${esc(p.id)}')">📂</button></td></tr>`}).join("")||'<tr><td colspan="8" class="muted">Chưa có Page. Vào Acc FB để thêm tài khoản.</td></tr>';}
+$("rp_rows").addEventListener("change",e=>{const id=e.target.dataset.rp;if(!id)return;e.target.checked?F.rp.add(id):F.rp.delete(id);renderPost(F.data)});
+for(const id of ["rp_q","rp_g","rp_who","rp_hide","rp_per"])$(id).addEventListener("input",()=>renderPost(F.data));
+$("rp_tickall").onclick=()=>{rpRows(F.data).forEach(p=>F.rp.add(p.id));renderPost(F.data)};
+$("rp_ticknew").onclick=()=>{F.rp=new Set(rpRows(F.data).filter(p=>p.new>0&&p.rights_ok).map(p=>p.id));renderPost(F.data)};
+$("rp_none").onclick=()=>{F.rp.clear();renderPost(F.data)};
+$("rp_pick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("rp_root").value});if(j.folder){$("rp_root").value=j.folder;fbpost("settings",{root_folder:j.folder})}};
+window.rpPick=async id=>{const p=F.data.pages.find(x=>x.id===id);const j=await fbpost("pick-folder",{initial:p.folder||$("rp_root").value});if(j.folder){await fbpost("page",{page_id:id,folder:j.folder});loadFb()}};
+async function rpRun(publish){if(!F.rp.size){alert("Chọn ít nhất 1 Page");return}
+  const per=Math.max(1,+$("rp_per").value||1);
+  if(publish&&!confirm(`Đăng ngay ${per} video mới cho mỗi Page trong ${F.rp.size} Page đã chọn?`))return;
+  await fbpost("batch",{page_ids:[...F.rp],per_page:per,caption_mode:$("rp_cap").value,publish});nav(publish?"prog":"review")}
+$("rp_go").onclick=()=>rpRun(true);$("rp_queue").onclick=()=>rpRun(false);
+// Lịch đăng
+F.scd="";
+document.querySelector('.chips[data-g="scd"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;F.scd=b.dataset.v;
+  b.parentNode.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));renderSched(F.data)});
+function schedRows(d){const q=$("sc_q").value.toLowerCase(),st=$("sc_st").value,g=$("sc_g").value,m=$("sc_m").value,pq=$("sc_page").value.toLowerCase();
+  const pm=Object.fromEntries(d.pages.map(p=>[p.id,p]));let since="";
+  if(F.scd!==""){const t=new Date(Date.now()-(+F.scd)*864e5);since=iso(t)}
+  return d.queue.filter(x=>{const p=pm[x.page_id]||{};const when=(x.posted_at||x.created||"");
+   return (!q||((x.caption||"")+" "+x.file).toLowerCase().includes(q))&&(!st||x.status===st)&&(!g||(g==="__none"?!p.group:p.group===g))&&
+    (!m||(p.method||"api")===m)&&(!pq||(x.page_name||"").toLowerCase().includes(pq))&&(!since||when>=since)})}
+function renderSched(d){const rows=schedRows(d);
+  $("sc_rows").innerHTML=rows.map(x=>`<tr><td class="muted" style="white-space:nowrap">${esc(x.posted_at||x.created)}</td><td>${esc(x.page_name)}</td><td title="${esc(x.path)}">${esc(x.file)}</td>
+   <td style="max-width:320px"><div class="clip">${esc((x.caption||"").slice(0,160))}</div></td><td><span class="st2 ${stc(x.status)}">${esc(x.status)}</span>${x.error?`<br><small class="${x.status==="Lỗi"?"LỖI":"muted"}">${esc(x.error.slice(0,160))}</small>`:""}</td>
+   <td>${esc(x.created_by||"")}</td><td>${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">Mở ↗</a>`:""}</td></tr>`).join("")||'<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">Chưa có bài phù hợp. Vào Tạo Reels để bắt đầu.</td></tr>';}
+for(const id of ["sc_q","sc_st","sc_g","sc_m","sc_page"])$(id).addEventListener("input",()=>renderSched(F.data));
+$("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Thời điểm","Page","File","Trạng thái","Người","Link","Lỗi","Mô tả"];
+  const c=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
+  const csv="﻿"+[head.map(c).join(","),...rows.map(x=>[x.posted_at||x.created,x.page_name,x.file,x.status,x.created_by,x.url,x.error,x.caption].map(c).join(","))].join("\r\n");
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="lich_dang.csv";a.click()};
+// Giới hạn
+function renderLimits(d){F.limLoaded=true;const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
+  $("lm_trash").checked=!!s.trash_posted;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false}
+$("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_max").value,gap_sec:$("lm_gap").value,trash_posted:$("lm_trash").checked,
+  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
+// Tiến trình
+function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=tot?Math.round((b.done+b.error)/tot*100)+"%":"0";
+  $("pg_sum").innerHTML=tot?`<b>${b.done+b.error}/${tot} bài</b> · <span style="color:var(--acc)">${b.done} đã đăng</span> · <span class="LỖI">${b.error} lỗi</span> · ${b.waiting} đang chờ · bắt đầu ${esc(b.started)}${b.by?" bởi "+esc(b.by):""}`:"Chưa có đợt đăng nào. Vào Post bài → Tạo Reels.";
+  const now=d.queue.filter(x=>x.status==="Đang đăng"||x.status==="Đang viết nội dung");
+  $("pg_now").innerHTML=(d.browser.current?`<div>🖥 ${esc(d.browser.current)}</div>`:"")+(now.map(x=>`<div>⟳ <b>${esc(x.page_name)}</b> · ${esc(x.file)} <span class="muted">(${esc(x.status)})</span></div>`).join("")||(d.busy.length?esc(d.busy.join(" · ")):"Không có bài nào đang đăng."));
+  const wait=d.queue.filter(x=>x.status.startsWith("Đã duyệt"));
+  $("pg_wait").innerHTML=wait.slice(0,30).map(x=>`<div class="li"><b>${esc(x.page_name)}</b> · ${esc(x.file)}</div>`).join("")||'<div style="text-align:center;padding:20px">Hàng chờ trống</div>';
+  const done=d.queue.filter(x=>x.status==="Đã đăng"||x.status==="Lỗi").sort((a,b)=>(b.posted_at||b.created).localeCompare(a.posted_at||a.created));
+  $("pg_done").innerHTML=done.slice(0,20).map(x=>`<div class="li"><span class="st2 ${stc(x.status)}">${esc(x.status)}</span> <b>${esc(x.page_name)}</b> · ${esc(x.file)} ${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">↗</a>`:""}${x.error?`<br><small class="LỖI">${esc(x.error.slice(0,180))}</small>`:""}</div>`).join("")||'<div style="text-align:center;padding:20px">Chưa có bài nào xong</div>';}
 // ---------------- Agent
 const AG={data:null,timer:null,draft:{}};
 async function agpost(id,a,b){const r=await post(`/api/agents/${id}/${a}`,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}
@@ -1110,4 +1504,6 @@ async function agSave(id){const a=AG.data.agents.find(x=>x.id===id);const b={};
   await agpost(id,"settings",b);loadAg();alert("Đã lưu cài đặt "+a.name)}
 
 loadV();fetch("/api/videos").then(r=>r.json()).then(r=>{if(r.running)V.timer=setInterval(loadV,2500)});
+nav((()=>{try{return localStorage.getItem("scout_nav")}catch(e){return ""}})()||"vid");
+if(CUR!=="acc"&&NAV[CUR].v!=="fb")fetch("/api/fb").then(r=>r.json()).then(r=>{F.data=r;renderFb()});
 </script></body></html>"""

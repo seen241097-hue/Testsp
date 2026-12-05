@@ -6,3 +6,5 @@ tzdata
 openpyxl>=3.1
 # Kiểm thử (tùy chọn)
 pytest>=8
+# Đăng Reels bằng trình duyệt (dùng Edge/Chrome có sẵn trên máy)
+playwright>=1.45

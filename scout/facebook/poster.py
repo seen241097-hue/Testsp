@@ -21,8 +21,9 @@ GAP_BETWEEN_POSTS_SEC = int(os.environ.get("SCOUT_FB_GAP_SEC", "20"))   # giãn 
 
 class Poster:
     def __init__(self, store: Store, graph: Graph | None = None, writer=None, sheet_logger=None,
-                 user: str = "", sleep=time.sleep):
+                 user: str = "", sleep=time.sleep, browser=None):
         self.store, self.graph = store, graph or Graph()
+        self.browser = browser          # BrowserWorker (đăng Reels bằng trình duyệt) – tạo khi cần
         self.writer = writer            # GeminiVideo hoặc None (khi chưa có khóa Gemini)
         self.sheet_logger = sheet_logger
         self.user = user
@@ -35,7 +36,8 @@ class Poster:
         self.events = self.events[-200:]
 
     # ---------------- chuẩn bị bài
-    def prepare(self, page_id: str, count: int = 1, product_hint: str = "") -> list[dict]:
+    def prepare(self, page_id: str, count: int = 1, product_hint: str = "", approve: bool | None = None,
+                caption_mode: str | None = None) -> list[dict]:
         page = self.store.data["pages"][page_id]
         if not page.get("rights_ok"):
             raise PermissionError("Chưa xác nhận quyền đăng video trong thư mục nguồn của Page này")
@@ -46,20 +48,28 @@ class Poster:
         items = []
         for path, fp in vids:
             item = self.store.add_queue(page_id, path, fp, self.user)
-            items.append(self._write(item, page, product_hint))
+            items.append(self._write(item, page, product_hint, approve, caption_mode))
         return items
 
-    def _write(self, item: dict, page: dict, product_hint: str = "") -> dict:
+    def _write(self, item: dict, page: dict, product_hint: str = "", approve: bool | None = None,
+               caption_mode: str | None = None) -> dict:
         path = Path(item["path"])
-        try:
-            gen = self.writer.write(path, page, product_hint) if self.writer else content_mod.fallback(path, page)
-            if not gen.get("caption"):
-                gen = {**content_mod.fallback(path, page), **{k: v for k, v in gen.items() if v}}
-            note = "" if self.writer else "Chưa có khóa Gemini – nội dung là mẫu, nên sửa trước khi đăng"
-        except Exception as e:  # noqa: BLE001
-            gen, note = content_mod.fallback(path, page), f"AI chưa viết được ({type(e).__name__}: {e}) – dùng nội dung mẫu"
-        title, caption = content_mod.compose(gen, page, messenger_link(page))
-        status = ST_APPROVED if page.get("auto_publish") and not gen.get("fallback") else ST_REVIEW
+        mode = caption_mode or page.get("caption_mode") or "ai"
+        if mode == "original":
+            gen, note = content_mod.original(path, page), ""
+        else:
+            try:
+                gen = self.writer.write(path, page, product_hint) if self.writer else content_mod.fallback(path, page)
+                if not gen.get("caption"):
+                    gen = {**content_mod.fallback(path, page), **{k: v for k, v in gen.items() if v}}
+                note = "" if self.writer else "Chưa có khóa Gemini – nội dung là mẫu, nên sửa trước khi đăng"
+            except Exception as e:  # noqa: BLE001
+                gen, note = content_mod.fallback(path, page), f"AI chưa viết được ({type(e).__name__}: {e}) – dùng nội dung mẫu"
+        link = messenger_link(page) if self.store.data["settings"].get("msg_link", True) else ""
+        title, caption = content_mod.compose(gen, page, link)
+        if approve is None:
+            approve = bool(page.get("auto_publish")) and not gen.get("fallback")
+        status = ST_APPROVED if approve else ST_REVIEW
         self._event(f"{page['name']}: đã viết nội dung cho {path.name}" + (f" ({note})" if note else ""))
         return self.store.update_item(item["id"], title=title, caption=caption, product=gen.get("product_name", ""),
                                       status=status, error=note)
@@ -78,20 +88,27 @@ class Poster:
         if item["status"] in (ST_DONE, ST_POSTING):
             return item
         page = self.store.data["pages"][item["page_id"]]
-        acc_id = page.get("account_id")
+        acc_id = page.get("browser_account") if page.get("method") == "browser" else page.get("account_id")
         if not acc_id or acc_id not in self.store.data["accounts"]:
-            return self.store.update_item(item_id, status=ST_ERROR, error="Page chưa gắn tài khoản Facebook còn hiệu lực")
+            return self.store.update_item(item_id, status=ST_ERROR, error=(
+                "Page chưa gắn tài khoản Facebook đăng nhập bằng trình duyệt" if page.get("method") == "browser"
+                else "Page chưa gắn tài khoản Facebook (API) còn hiệu lực"))
         if not Path(item["path"]).exists():
             return self.store.update_item(item_id, status=ST_ERROR, error="Không tìm thấy file video (đã bị xóa/di chuyển?)")
         self.store.update_item(item_id, status=ST_POSTING, error="")
         try:
-            app_id, _secret, user_token = self.store.account_secrets(acc_id)
-            handle = self.graph.upload_video(app_id, user_token, item["path"])
-            vid = self.graph.publish_video(page["id"], self.store.page_token(page["id"]), handle,
-                                           item.get("title") or "", item.get("caption") or "")
-            url = self.graph.permalink(vid, self.store.page_token(page["id"])) or f"https://www.facebook.com/{vid}"
+            if page.get("method") == "browser":
+                vid, url = self._publish_browser(item, page)
+            else:
+                app_id, _secret, user_token = self.store.account_secrets(acc_id)
+                handle = self.graph.upload_video(app_id, user_token, item["path"])
+                vid = self.graph.publish_video(page["id"], self.store.page_token(page["id"]), handle,
+                                               item.get("title") or "", item.get("caption") or "")
+                url = self.graph.permalink(vid, self.store.page_token(page["id"])) or f"https://www.facebook.com/{vid}"
             self.store.mark_posted(item, vid, url, self.user)
-            self._event(f"{page['name']}: đã đăng {item['file']}")
+            self._event(f"{page['name']}: đã đăng {item['file']}" + (" (Reels, trình duyệt)" if page.get("method") == "browser" else ""))
+            if self.store.data["settings"].get("trash_posted"):
+                self._trash(item["path"])
         except (GraphError, OSError, KeyError) as e:
             self.store.update_item(item_id, status=ST_ERROR, error=str(e))
             self._event(f"{page['name']}: lỗi đăng {item['file']} – {e}", "LỖI")
@@ -102,16 +119,82 @@ class Poster:
         self._log_sheet(item, page)
         return item
 
+    def _publish_browser(self, item: dict, page: dict) -> tuple[str, str]:
+        from .browser import worker
+        acc = self.store.data["accounts"][page["browser_account"]]
+        br = self.browser or worker()
+        caption = "\n\n".join(x for x in (item.get("caption") or "",) if x)
+        res = br.post_reel(acc.get("browser_key") or f"fb_{acc['id']}", page["id"], item["path"], caption,
+                           headless=not self.store.data["settings"].get("browser_visible"))
+        return res.get("video_id", ""), res.get("url", "")
+
+    @staticmethod
+    def _trash(path: str):
+        """Chuyển video đã đăng vào Thùng rác (Windows); máy khác: chuyển vào thư mục con _da_dang."""
+        p = Path(path)
+        try:
+            if os.name == "nt":
+                import ctypes
+                from ctypes import wintypes
+
+                class SHFILEOPSTRUCTW(ctypes.Structure):
+                    _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                                ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL),
+                                ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+                op = SHFILEOPSTRUCTW(None, 3, str(p) + "\0", None, 0x0040 | 0x0010 | 0x0400 | 0x0004, False, None, None)
+                if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0:
+                    return
+            dest = p.parent / "_da_dang"
+            dest.mkdir(exist_ok=True)
+            p.replace(dest / p.name)
+        except OSError:
+            pass
+
+    def limit_reason(self, page_id: str, today: str | None = None) -> str:
+        cap = int(self.store.data["settings"].get("max_per_page_day") or 0)
+        if not cap:
+            return ""
+        today = today or now_vn().strftime("%Y-%m-%d")
+        n = len(self.store.posted_on_day(page_id, today))
+        return f"đã đăng {n}/{cap} bài hôm nay" if n >= cap else ""
+
     def publish_approved(self) -> int:
-        """Đăng lần lượt mọi bài 'Đã duyệt', giãn cách giữa các bài."""
+        """Đăng lần lượt mọi bài 'Đã duyệt', giãn cách giữa các bài, không vượt số bài/Page/ngày."""
         n = 0
         with self.busy:
+            gap = int(self.store.data["settings"].get("gap_sec") or GAP_BETWEEN_POSTS_SEC)
             for q in [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED]:
+                why = self.limit_reason(q["page_id"])
+                if why:
+                    self._event(f"{self.store.data['pages'].get(q['page_id'], {}).get('name')}: {why} – để {q['file']} sang ngày sau", "BỎ QUA")
+                    continue
                 if n:
-                    self.sleep(GAP_BETWEEN_POSTS_SEC)
+                    self.sleep(gap)
                 self.publish(q["id"])
                 n += 1
         return n
+
+    def batch(self, page_ids: list[str], per_page: int, caption_mode: str | None = None, publish: bool = True) -> dict:
+        """'Tạo Reels' hàng loạt như ReelHub: lấy N video mới mỗi Page → mô tả → duyệt sẵn → đăng lần lượt."""
+        ids = []
+        with self.store.lock:
+            self.store.data["batch"] = {"started": fmt_vn(now_vn()), "by": self.user, "items": [], "pages": len(page_ids)}
+            self.store.save()
+        for pid in page_ids:
+            page = self.store.data["pages"].get(pid)
+            if not page:
+                continue
+            try:
+                items = self.prepare(pid, per_page, approve=publish, caption_mode=caption_mode)
+                ids += [i["id"] for i in items]
+            except Exception as e:  # noqa: BLE001
+                self._event(f"{page.get('name')}: {e}", "LỖI")
+            with self.store.lock:
+                self.store.data["batch"]["items"] = list(ids)
+                self.store.save()
+        if publish and ids:
+            self.publish_approved()
+        return {"items": len(ids)}
 
     def _log_sheet(self, item: dict, page: dict):
         if not self.sheet_logger:

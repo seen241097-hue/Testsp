@@ -80,19 +80,27 @@ def connect_account(app_id: str, app_secret: str, token: str, graph: Graph | Non
 def rescan(acc_id: str, graph: Graph | None = None) -> dict:
     g = graph or Graph()
     st = store()
+    acc = st.data["accounts"][acc_id]
+    if not acc.get("app_id"):
+        return browser_rescan(acc_id)
     _, _, user_token = st.account_secrets(acc_id)
     pages = g.pages(user_token)
     added, total = st.set_pages(acc_id, pages)
     return {"pages": total, "new_pages": added}
 
 
-def folder_stats(folder: str, recursive: bool = False) -> dict:
+def folder_stats(folder: str, recursive: bool = False, skip: set | None = None) -> dict:
+    """Số video .mp4 trong thư mục; 'new' = chưa đăng/chưa vào hàng chờ (ước tính nhanh theo tên file)."""
     p = Path(folder or "")
     if not folder or not p.is_dir():
-        return {"exists": False, "videos": 0}
-    files = p.rglob("*") if recursive else p.iterdir()
-    n = sum(1 for f in files if f.is_file() and f.suffix.lower() in VIDEO_EXT)
-    return {"exists": True, "videos": n}
+        return {"exists": False, "videos": 0, "new": 0}
+    try:
+        files = [f.name for f in (p.rglob("*") if recursive else p.iterdir())
+                 if f.is_file() and f.suffix.lower() in VIDEO_EXT and "_da_dang" not in f.parts]
+    except OSError:
+        return {"exists": False, "videos": 0, "new": 0}
+    skip = skip or set()
+    return {"exists": True, "videos": len(files), "new": sum(1 for n in files if n not in skip)}
 
 
 def pick_folder(initial: str = "") -> str:
@@ -109,6 +117,76 @@ def pick_folder(initial: str = "") -> str:
         return filedialog.askdirectory(initialdir=initial or str(Path.home()), title="Chọn thư mục video nguồn") or ""
     finally:
         root.destroy()
+
+
+# ---------------------------------------------------------------- tài khoản đăng bằng trình duyệt (như ReelHub)
+def browser_add_account(worker=None) -> dict:
+    """Mở cửa sổ Edge/Chrome riêng để bạn tự đăng nhập Facebook, rồi quét Page tài khoản đó quản lý."""
+    import shutil
+    from .browser import profiles_dir
+    from .browser import worker as get_worker
+    w = worker or get_worker()
+    tmp = f"new_{int(time.time())}"
+    info = w.login(tmp)
+    uid = info["uid"]
+    src, dst = profiles_dir() / tmp, profiles_dir() / f"fb_{uid}"
+    if dst.exists():
+        shutil.rmtree(dst, ignore_errors=True)
+    if src.exists():
+        src.rename(dst)
+    store().upsert_browser_account(uid, info.get("name", ""), os.environ.get("SCOUT_USER", ""))
+    res = browser_rescan(uid, w)
+    return {"account": info.get("name") or uid, **res}
+
+
+def browser_relogin(acc_id: str, worker=None) -> dict:
+    from .browser import worker as get_worker
+    w = worker or get_worker()
+    info = w.login(f"fb_{acc_id}")
+    if info["uid"] != acc_id:
+        raise ValueError(f"Đã đăng nhập tài khoản khác (UID {info['uid']}) – hãy đăng nhập đúng tài khoản {acc_id}")
+    store().upsert_browser_account(acc_id, info.get("name", ""))
+    return {"account": info.get("name")}
+
+
+def browser_rescan(acc_id: str, worker=None) -> dict:
+    from .browser import worker as get_worker
+    w = worker or get_worker()
+    pages = w.scan_pages(f"fb_{acc_id}")
+    added, total = store().set_browser_pages(acc_id, pages)
+    return {"pages": total, "new_pages": added, "cannot_post": []}
+
+
+def browser_show(acc_id: str, url: str = "", worker=None):
+    from .browser import HOME_URL
+    from .browser import worker as get_worker
+    (worker or get_worker()).show(f"fb_{acc_id}", url or HOME_URL)
+
+
+def safe_name(name: str) -> str:
+    import re
+    n = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", name or "").strip().rstrip(".")
+    return re.sub(r"\s{2,}", " ", n)[:80] or "Page"
+
+
+def make_page_folders(page_ids: list[str], root: str) -> int:
+    """Như ReelHub: mỗi Page một thư mục <thư mục gốc>\\<Tên Page>, tự tạo nếu chưa có."""
+    st = store()
+    rootp = Path(root)
+    rootp.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for pid in page_ids:
+        p = st.data["pages"].get(pid)
+        if not p:
+            continue
+        d = rootp / safe_name(p.get("name") or pid)
+        d.mkdir(exist_ok=True)
+        st.update_page(pid, folder=str(d))
+        n += 1
+    with st.lock:
+        st.data["settings"]["root_folder"] = str(rootp)
+        st.save()
+    return n
 
 
 __all__ = ["store", "poster", "connect_account", "rescan", "folder_stats", "pick_folder", "GraphError"]
