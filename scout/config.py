@@ -85,7 +85,7 @@ def is_assumption(cfg: dict, key: str) -> bool:
     return key not in set(cfg.get("costs", {}).get("verified_cost_keys", []))
 
 
-ECONOMY = {"videos_per_keyword": 15, "comments_per_video": 10, "max_products_per_run": 5,
+ECONOMY = {"videos_per_keyword": 15, "comments_per_video": 0, "max_products_per_run": 5,
            "offers_per_product": 6, "listings_per_product": 8}
 
 

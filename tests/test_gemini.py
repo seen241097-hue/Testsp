@@ -88,7 +88,7 @@ class TestGemini(unittest.TestCase):
     def test_economy_mode_caps_limits(self):
         cfg = apply_economy(load_config(ROOT / "config.example.toml"))
         a = cfg["auto"]
-        self.assertEqual((a["videos_per_keyword"], a["comments_per_video"], a["max_products_per_run"]), (15, 10, 5))
+        self.assertEqual((a["videos_per_keyword"], a["comments_per_video"], a["max_products_per_run"]), (15, 0, 5))
 
 
 if __name__ == "__main__":

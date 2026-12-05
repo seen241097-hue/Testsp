@@ -46,7 +46,7 @@ def _video_job(params: dict):
     a = cfg.setdefault("auto", {})
     try:
         a["videos_per_keyword"] = max(5, min(int(params.get("limit") or 30), 100))
-        a["comments_per_video"] = max(0, min(int(params.get("comments") or 10), 50))
+        a["comments_per_video"] = max(0, min(int(params.get("comments") or 0), 50))
     except (TypeError, ValueError):
         pass
 
@@ -155,6 +155,8 @@ def _job(params: dict, videos_in=None, comments_in=None):
         cfg.setdefault("sink", {})["type"] = params["sink"]
     if params.get("economy"):
         apply_economy(cfg)
+    # Bình luận: chỉ lấy khi người dùng bật (mỗi bình luận tính phí như 1 video trên Apify)
+    cfg.setdefault("auto", {})["comments_per_video"] = 10 if params.get("with_comments") else 0
     try:
         n = int(params.get("max_products") or 0)
     except (TypeError, ValueError):
@@ -445,6 +447,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
    <span class="flab">Nền tảng</span><label class="chk"><input type="checkbox" id="vtt" checked> TikTok VN</label><label class="chk"><input type="checkbox" id="vdy" checked> Douyin</label>
    <span class="flab">Đăng trong</span><select id="vdays" class="sm"><option value="7">7 ngày</option><option value="30" selected>30 ngày</option><option value="90">90 ngày</option></select>
    <span class="flab">Số video / nền tảng</span><select id="vlim" class="sm"><option>15</option><option selected>30</option><option>50</option></select>
+   <label class="chk" title="Mỗi bình luận Apify tính phí như 1 video: 10 bình luận/video ≈ tốn gấp 11 lần"><input type="checkbox" id="vcmt"> Lấy bình luận hỏi mua (tốn gấp ~11 lần)</label>
    <span class="muted" id="vzh"></span>
   </div>
   <div id="vprog" class="vprog hide"></div>
@@ -481,7 +484,8 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
   </fieldset>
   <label class="chk"><input type="checkbox" id="hide" checked> Loại bỏ sản phẩm đã tìm thấy ở lần trước</label>
   <label class="chk"><input type="checkbox" id="eco" checked> Chế độ tiết kiệm (vừa gói Apify miễn phí)</label>
-  <div class="muted" id="ecohint" style="margin:-2px 0 0 24px">15 video/từ khóa · 10 bình luận/video · tìm nguồn cho 5 sản phẩm tốt nhất</div>
+  <div class="muted" id="ecohint" style="margin:-2px 0 0 24px">15 video/từ khóa · tìm nguồn cho 5 sản phẩm tốt nhất</div>
+  <label class="chk" title="Mỗi bình luận Apify tính phí như 1 video: 10 bình luận/video ≈ tốn gấp 11 lần"><input type="checkbox" id="wcmt"> Lấy bình luận hỏi mua (tốn gấp ~11 lần)</label>
   <details style="margin-top:6px"><summary class="muted">Tùy chọn khác</summary>
     <label>Nguồn dữ liệu</label><select id="mode"><option value="auto">Tự tìm (Apify + AI)</option><option value="live">File CSV nhập tay (thư mục input)</option><option value="sample">Dữ liệu minh họa (chạy thử)</option></select>
     <label>Số sản phẩm được tìm nguồn 1688 mỗi lần</label><input id="maxp" type="number" min="1" max="50" placeholder="mặc định: 5 khi tiết kiệm, 10 khi không">
@@ -592,7 +596,7 @@ $("go").onclick=async()=>{
   if($("mode").value==="auto"&&!S.apify){alert("Chưa có Apify token – vào Cài đặt để nhập, hoặc chọn 'Dữ liệu minh họa' trong Tùy chọn khác.");return}
   if($("dfrom").value&&$("dto").value&&$("dfrom").value>$("dto").value){alert("Ngày đăng video: 'từ ngày' đang sau 'đến ngày'");return}
   const days=$("dfrom").value?Math.max(1,Math.round((Date.now()-new Date($("dfrom").value).getTime())/864e5)+1):30;
-  const body={keywords:kws,categories:[],days_back:days,date_from:$("dfrom").value,date_to:$("dto").value,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked,max_products:$("maxp").value,
+  const body={keywords:kws,categories:[],days_back:days,date_from:$("dfrom").value,date_to:$("dto").value,mode:$("mode").value,sink:$("sink").value,platforms:plats,hide_seen:$("hide").checked,economy:$("eco").checked,max_products:$("maxp").value,with_comments:$("wcmt").checked,
     fill_missing:window._fill===true,
     conditions:{width_min_cm:$("c_wmin").value,width_max_cm:$("c_wmax").value,price_unit:$("c_unit").value,price_min:$("c_pmin").value,
       price_max:$("c_pmax").value,compartments_min:$("c_cmin").value,compartments_max:$("c_cmax").value,materials:$("c_mat").value}};
@@ -672,7 +676,7 @@ $("vgo").onclick=async()=>{const kw=$("vkw").value.trim();if(!kw){alert("Nhập 
   if(!S.user){$("namebox").classList.remove("hide");return}
   const plats=[];if($("vtt").checked)plats.push("tiktok_vn");if($("vdy").checked)plats.push("douyin");if(!plats.length){alert("Chọn ít nhất một nền tảng");return}
   const days=+$("vdays").value,t=new Date();
-  const r=await post("/api/videos/search",{keyword:kw,platforms:plats,days_back:days,limit:+$("vlim").value,
+  const r=await post("/api/videos/search",{keyword:kw,platforms:plats,days_back:days,limit:+$("vlim").value,comments:$("vcmt").checked?10:0,
     date_from:iso(new Date(t.getTime()-(days-1)*864e5)),date_to:iso(t)});
   if(!r.ok){alert((await r.json()).error);return}
   V.sel.clear();loadV();clearInterval(V.timer);V.timer=setInterval(loadV,2500)};

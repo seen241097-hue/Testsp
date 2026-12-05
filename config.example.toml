@@ -132,7 +132,7 @@ xlsx_path = "output/ket_qua.xlsx"
 # =====================================================================
 [auto]
 videos_per_keyword = 30
-comments_per_video = 20        # 0 = không lấy bình luận (rẻ hơn)
+comments_per_video = 0         # 0 = không lấy bình luận. Mỗi bình luận Apify tính như 1 kết quả → 10 bình luận/video ≈ tốn gấp 11 lần
 max_products_per_run = 10      # số sản phẩm tối đa được tìm 1688/Shopee mỗi lần chạy
 offers_per_product = 8
 listings_per_product = 10

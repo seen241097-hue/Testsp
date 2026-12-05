@@ -43,9 +43,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/ProductScout.exe
-          tag_name: v1.1.${{ github.run_number }}
+          tag_name: v1.2.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: ProductScout 1.1.${{ github.run_number }}
+          name: ProductScout 1.2.${{ github.run_number }}
           make_latest: true
           body: |
             Tải **ProductScout.exe** bên dưới, bấm đúp để mở. Lần đầu vào tab **Cài đặt** để nhập Apify token, Gemini API key (miễn phí) và Google Sheets.

@@ -92,7 +92,8 @@ Mỗi lần bấm Tìm đều dùng tín dụng Apify. Kết quả lần tìm g�
 - Nguồn 1688 tìm tự động chỉ có tiêu đề và bậc giá, không có chi tiết SKU, nên nhãn nguồn thường là **"Cần xác minh"**. Đây là chủ ý: tool không tự khẳng định đúng mẫu khi chưa có bằng chứng. Danh sách vẫn được xếp theo điểm, để bạn biết nên xin ảnh hoặc đặt mẫu sản phẩm nào trước.
 - TikTok Shop VN chưa có trong phần tự tìm. Bạn vẫn có thể nhập listing TikTok Shop qua CSV.
 - Các actor Apify do bên thứ ba viết và có thể đổi tên trường. Nếu một nguồn báo lỗi, xem tab NHẬT KÝ, rồi đổi `actor` hoặc `input` trong `config.toml`. Bạn tự chịu trách nhiệm tuân thủ điều khoản của nền tảng và của actor.
-- **Chế độ tiết kiệm** (bật sẵn): 15 video/từ khóa, 10 bình luận/video, chỉ tìm nguồn cho 5 sản phẩm tốt nhất, để vừa 5 USD miễn phí mỗi tháng của Apify. Gemini gói miễn phí có giới hạn lượt gọi mỗi phút và mỗi ngày; app tự giãn cách và chờ khi chạm giới hạn.
+- **Không quét bình luận theo mặc định:** Apify tính mỗi bình luận như một kết quả, nên 10 bình luận cho mỗi video làm tốn gấp khoảng 11 lần. Muốn đếm bình luận hỏi mua thì tick ô "Lấy bình luận hỏi mua". Khi không quét bình luận, điểm nhu cầu dựa vào lượt bán trên sàn và lượt xem.
+- **Chế độ tiết kiệm** (bật sẵn): 15 video/từ khóa, chỉ tìm nguồn cho 5 sản phẩm tốt nhất, để vừa 5 USD miễn phí mỗi tháng của Apify. Gemini gói miễn phí có giới hạn lượt gọi mỗi phút và mỗi ngày; app tự giãn cách và chờ khi chạm giới hạn.
 - **Chi phí** tính theo bảng giá Apify (và Anthropic nếu dùng Claude). Với mặc định 30 video mỗi từ khóa và 10 sản phẩm mỗi lần chạy, mỗi từ khóa tốn khoảng vài chục cent đến khoảng 1 USD, tùy actor. Nên chạy thử 1 từ khóa trước để xem mức phí thực tế trên Apify Console.
 
 ---
