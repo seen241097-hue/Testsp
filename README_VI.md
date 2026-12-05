@@ -111,6 +111,19 @@ Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mụ
 - **Nút "Gửi tin nhắn":** API chính thức không gắn được nút này lên bài đăng thường, nên app dùng link m.me trong nội dung. Muốn có nút "Gửi tin nhắn" thật thì phải chạy video đó thành quảng cáo Click-to-Messenger (tốn tiền quảng cáo).
 - **Bản quyền:** đăng lại video của người khác khi chưa được phép có thể bị Facebook gỡ bài, hạn chế kiếm tiền hoặc hạn chế Page.
 
+### Tab "Agent": 2 trợ lý ChatGPT tự động hoàn toàn
+
+| Agent | Tự làm gì |
+|---|---|
+| **Agent Đăng video** | Mỗi X phút (trong khung giờ hoạt động): kiểm tra các Page → lấy video mới trong thư mục nguồn → Gemini xem video viết bài → ChatGPT đọc lại, sửa nếu cần → duyệt → đăng. Đăng lại bài lỗi tạm thời, cảnh báo token sắp hết hạn, thư mục sắp hết video. Xem được thư mục trên máy để gắn thư mục cho Page. |
+| **Agent Tìm kiếm** | Đến giờ chạy mỗi ngày: đọc lịch sử chung để tránh trùng → tự chọn từ khóa mới theo ngách của shop → tìm video TikTok/Douyin → 1688 → Shopee → chấm điểm → ghi Google Sheets → bổ sung link 1688 còn thiếu → báo cáo sản phẩm "Ưu tiên test". |
+
+* **Khóa:** Cài đặt → "OpenAI (ChatGPT) API key" (tạo tại platform.openai.com/api-keys, nạp tiền ở mục Billing). Gói ChatGPT Plus/Pro **không** dùng được cho API. Khóa được đưa vào file Xuất cấu hình để nhân viên dùng chung.
+* **Ra lệnh bằng chat** tiếng Việt, ví dụ "Gắn thư mục D:\Video\Tui cho Page Túi Xinh", "Tìm sản phẩm ví nữ cầm tay". Dặn "hãy nhớ …" để agent lưu quy tắc lâu dài (xem/xóa ở mục Ghi nhớ).
+* **Giới hạn nằm trong code, AI không vượt được:** số bài/Page/ngày, giãn cách giữa 2 bài, khung giờ, chỉ đăng thư mục đã được **người** tick xác nhận quyền (đổi thư mục là phải tick lại), không xóa file; số lượt tìm/ngày, số từ khóa và sản phẩm mỗi lượt (bảo vệ tín dụng Apify).
+* Mỗi chu kỳ/lần chat có thao tác được ghi vào tab **AGENT** trên Google Sheets chung (có tên người dùng).
+* Agent chỉ chạy khi ProductScout đang mở. Chi phí ChatGPT với mẫu gpt-5.4-mini thường vài trăm đến vài nghìn đồng mỗi chu kỳ.
+
 ### Cách tool tự tìm
 1. **Video:** tìm theo từ khóa tiếng Việt trên TikTok VN (kèm bình luận) và theo từ khóa tiếng Trung tự sinh trên Douyin, thông qua các actor của Apify.
 2. **Nhận diện sản phẩm:** AI (Gemini miễn phí hoặc Claude) đọc caption và hashtag, rồi ghi lại tên mẫu, đặc điểm, từ khóa tìm 1688 và từ khóa tìm Shopee. Các video cùng một mẫu được gộp lại. Nếu chưa có khóa AI, video được gom theo từ khóa và ghi rõ "chưa nhận diện mẫu".

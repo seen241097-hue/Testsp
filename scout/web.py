@@ -128,6 +128,72 @@ def _video_payload():
     return st
 
 
+# ---------------------------------------------------------------- 2 agent (ChatGPT)
+def _agent_run_products(params: dict) -> dict:
+    """Agent Tìm kiếm gọi phân tích sản phẩm – dùng chung trạng thái với nút 'Chạy phân tích' để không chạy chồng."""
+    if not os.environ.get("APIFY_TOKEN"):
+        raise RuntimeError("Chưa có Apify token – vào Cài đặt để nhập")
+    with LOCK:
+        if STATE["running"]:
+            raise RuntimeError("Đang có lượt phân tích khác chạy – thử lại sau")
+        STATE.update(running=True, pct=0, msg="Agent Tìm kiếm đang chạy phân tích", logs=[], summary=None, fatal=None)
+    cfg = load_config(CFG_PATH)
+    _job(dict(params, conditions=_saved_conditions(cfg)))
+    with LOCK:
+        return {"fatal": STATE["fatal"]} if STATE["fatal"] else (STATE["summary"] or {})
+
+
+def _agent_run_videos(keyword: str, platforms: list, days_back: int) -> list[dict]:
+    if not os.environ.get("APIFY_TOKEN"):
+        raise RuntimeError("Chưa có Apify token – vào Cài đặt để nhập")
+    with VLOCK:
+        if VSTATE["running"]:
+            raise RuntimeError("Đang tìm video khác – thử lại sau")
+        VSTATE.update(running=True, msg="Agent Tìm kiếm đang tìm video…", logs=[], error=None, platforms={},
+                      started=time.monotonic())
+    VCANCEL.clear()
+    _video_job({"keyword": keyword, "platforms": platforms, "days_back": days_back, "limit": 30})
+    with VLOCK:
+        if VSTATE["error"]:
+            raise RuntimeError(VSTATE["error"])
+    return _video_payload()["cards"]
+
+
+def _agent_history() -> dict:
+    try:
+        return History().data.get("products", {})
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+AGENT_BG: dict = {}
+
+
+def _agent_bg(agent, fn, *args):
+    def run():
+        try:
+            fn(*args)
+        except Exception as e:  # noqa: BLE001
+            agent.log(f"{type(e).__name__}: {e}", "LỖI")
+            agent.state["chat"].append({"role": "assistant", "content": f"⚠️ {e}", "time": ""})
+            agent.save()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _coerce(default, v):
+    if isinstance(default, bool):
+        return bool(v)
+    if isinstance(default, int):
+        try:
+            return max(0, int(float(v)))
+        except (TypeError, ValueError):
+            return None
+    if isinstance(default, list):
+        return [str(x) for x in v] if isinstance(v, list) else None
+    return str(v if v is not None else "")[:600]
+
+
+
 STATE = {"running": False, "pct": 0, "msg": "Sẵn sàng", "logs": [], "summary": None, "fatal": None}
 LOCK = threading.Lock()
 CFG_PATH = None
@@ -171,7 +237,8 @@ def _settings_status():
             pass
     return {
         "apify": _mask(os.environ.get("APIFY_TOKEN")), "ai": _mask(os.environ.get("ANTHROPIC_API_KEY")),
-        "gemini": _mask(os.environ.get("GEMINI_API_KEY")),
+        "gemini": _mask(os.environ.get("GEMINI_API_KEY")), "openai": _mask(os.environ.get("OPENAI_API_KEY")),
+        "openai_model": os.environ.get("OPENAI_MODEL", ""),
         "ai_provider": os.environ.get("SCOUT_AI_PROVIDER", "auto"), "ai_active": ai.provider(load_config(CFG_PATH)) or "",
         "sheet_id": os.environ.get("GOOGLE_SHEET_ID", ""), "sa_email": email,
         "sink": os.environ.get("SCOUT_SINK", ""), "data_dir": str(data_dir()), "history_count": n_hist,
@@ -261,6 +328,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, _video_payload())
         if self.path == "/api/fb":
             return self._send(200, _fb_payload())
+        if self.path == "/api/agents":
+            from .agents import service as ags
+            return self._send(200, {"agents": ags.all_public(), "openai": bool(os.environ.get("OPENAI_API_KEY"))})
         self._send(404, {"error": "not found"})
 
     def _json(self):
@@ -301,6 +371,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(202, {"ok": True})
         if self.path.startswith("/api/fb/"):
             return self._fb_post(self.path[len("/api/fb/"):], body)
+        if self.path.startswith("/api/agents/"):
+            return self._agent_post(self.path[len("/api/agents/"):], body)
         if self.path == "/api/videos/cancel":
             VCANCEL.set()
             with VLOCK:
@@ -342,6 +414,56 @@ class Handler(BaseHTTPRequestHandler):
                 h.replace(h.with_name("lich_su_san_pham.backup.json"))
             return self._send(200, {"ok": True, "settings": _settings_status()})
         self._send(404, {"error": "not found"})
+
+    def _agent_post(self, path: str, body: dict):
+        from .agents import service as ags
+        aid, _, action = path.partition("/")
+        try:
+            ag = ags.get(aid)
+        except KeyError:
+            return self._send(404, {"error": "Không có agent này"})
+        if action in ("chat", "run"):
+            if not ag.llm.available():
+                return self._send(400, {"error": "Chưa có khóa OpenAI API – vào Cài đặt để nhập"})
+            if ag.running:
+                return self._send(409, {"error": f"{ag.name} đang bận ({ag.running})"})
+            if action == "chat":
+                text = str(body.get("text", "")).strip()[:2000]
+                if not text:
+                    return self._send(400, {"error": "Nhập nội dung"})
+                ag.running = "chuẩn bị"
+                _agent_bg(ag, lambda: (setattr(ag, "running", ""), ag.chat(text)))
+            else:
+                ag.running = "chuẩn bị"
+                _agent_bg(ag, lambda: (setattr(ag, "running", ""), ag.run_cycle("Chạy tay")))
+            return self._send(202, {"ok": True})
+        if action == "settings":
+            vals = {}
+            for k, d in ag.default_settings.items():
+                if k in body:
+                    v = _coerce(d, body[k])
+                    if v is not None:
+                        vals[k] = v
+            ag.update_settings(**vals)
+            return self._send(200, {"ok": True, "agent": ag.public()})
+        if action == "notes/delete":
+            try:
+                ag.state["notes"].pop(int(body.get("index")))
+            except (TypeError, ValueError, IndexError):
+                return self._send(400, {"error": "Không có ghi nhớ này"})
+            ag.save()
+            return self._send(200, {"ok": True, "agent": ag.public()})
+        if action == "notes/add":
+            t = str(body.get("text", "")).strip()[:300]
+            if t:
+                ag.state["notes"].append(t)
+                ag.save()
+            return self._send(200, {"ok": True, "agent": ag.public()})
+        if action == "chat/clear":
+            ag.state["chat"] = []
+            ag.save()
+            return self._send(200, {"ok": True, "agent": ag.public()})
+        return self._send(404, {"error": "not found"})
 
     def _fb_post(self, action: str, body: dict):
         from .facebook import service as fbs
@@ -409,7 +531,8 @@ class Handler(BaseHTTPRequestHandler):
     def _save_settings(self, body):
         values = {
             "APIFY_TOKEN": body.get("apify"), "ANTHROPIC_API_KEY": body.get("ai"),
-            "GEMINI_API_KEY": body.get("gemini"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
+            "GEMINI_API_KEY": body.get("gemini"), "OPENAI_API_KEY": body.get("openai"),
+            "OPENAI_MODEL": body.get("openai_model"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
             "GOOGLE_SHEET_ID": _sheet_id(body.get("sheet_id")), "SCOUT_SINK": body.get("sink"),
         }
         sa = body.get("sa_json")
@@ -427,7 +550,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "settings": _settings_status()})
 
 
-SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
+SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
 
 
 def export_config() -> dict:
@@ -474,6 +597,12 @@ def serve(cfg_path=None, port=8765, open_browser=True):
         fbs.poster().start_scheduler()          # lịch tự đăng chạy khi app đang mở
     except Exception as e:  # noqa: BLE001
         print("Không khởi động được lịch tự đăng:", e)
+    try:
+        from .agents import service as ags
+        ags.init(_agent_run_products, _agent_run_videos, _agent_history,
+                 lambda: _saved_conditions(load_config(CFG_PATH)))
+    except Exception as e:  # noqa: BLE001
+        print("Không khởi động được agent:", e)
     for p in range(port, port + 20):
         try:
             srv = ThreadingHTTPServer(("127.0.0.1", p), Handler)
@@ -556,9 +685,17 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .vbar{position:sticky;bottom:0;margin-top:16px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 -4px 14px rgba(16,24,40,.06)}
 .cond{border:1px solid var(--line);border-radius:8px;padding:4px 12px 12px;margin:14px 0 4px}.cond legend{font-weight:600;font-size:13px;padding:0 4px}
 .two{display:flex;gap:6px;align-items:center}.two input{flex:1;min-width:0}.steps{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
+.ag{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:1000px){.ag{grid-template-columns:1fr}}
+.agh{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.agh h2{margin:0}
+.msgs{height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fafbfc;margin-top:10px}
+.m{margin:6px 0;padding:8px 10px;border-radius:9px;white-space:pre-wrap;font-size:14px;max-width:92%}.m.u{background:var(--acc);color:#fff;margin-left:auto}
+.m.a{background:#fff;border:1px solid var(--line)}.m small{display:block;opacity:.6;font-size:11px}
+.ask{display:flex;gap:8px;margin-top:8px}.ask textarea{min-height:44px;height:44px}.ask button{width:auto;margin:0;padding:0 16px}
+.agset{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}.agset label{margin:8px 0 2px}details summary{cursor:pointer;font-weight:600;font-size:13px;margin-top:12px}
+.notes div{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:4px 0;border-bottom:1px dashed var(--line)}.notes a{cursor:pointer}
 </style></head><body>
 <header><div><h1>Product Scout</h1><p>TikTok VN / Douyin → 1688 → Shopee → Google Sheets</p></div>
-<div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_vid" class="on">Tìm video</button><button id="t_run">Tìm sản phẩm</button><button id="t_fb">Facebook</button><button id="t_set">Cài đặt</button></div></header>
+<div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_vid" class="on">Tìm video</button><button id="t_run">Tìm sản phẩm</button><button id="t_fb">Facebook</button><button id="t_ag">Agent</button><button id="t_set">Cài đặt</button></div></header>
 <div id="namebox" class="hide" style="position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;z-index:9">
  <div class="card" style="width:380px"><h2>Bạn là ai?</h2><p class="muted">Tên này được ghi vào Google Sheets để phân biệt ai đã tìm sản phẩm nào.</p>
  <input id="uname" placeholder="Ví dụ: Lan" maxlength="40"><button id="usave">Lưu tên</button></div></div>
@@ -661,11 +798,17 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
   <div class="card" style="margin-top:16px"><h2>Tiến độ & nguồn lỗi</h2><div class="log" id="log"></div></div>
 </section>
 </div>
+<div id="v_ag" class="hide">
+ <div class="note" style="margin:0 0 14px" id="agnote"></div>
+ <div class="ag" id="aglist"></div>
+</div>
 <div id="v_set" class="hide"><div class="grid">
 <section class="card">
   <h2>Khóa truy cập</h2>
   <label>Apify API token <span class="muted" id="s_apify"></span></label><input id="apify" type="password" placeholder="apify_api_…" autocomplete="off">
   <label>Google Gemini API key – AI nhận diện sản phẩm, <b>miễn phí</b> <span class="muted" id="s_gem"></span></label><input id="gem" type="password" placeholder="AIza…" autocomplete="off">
+  <label>OpenAI (ChatGPT) API key – bộ não của 2 agent, trả phí theo lượt dùng <span class="muted" id="s_oai"></span></label><input id="oai" type="password" placeholder="sk-…" autocomplete="off">
+  <label>Mẫu ChatGPT cho agent <span class="muted">(bỏ trống = gpt-5.4-mini, rẻ và đủ dùng)</span></label><input id="oaim" placeholder="gpt-5.4-mini">
   <label>Anthropic (Claude) API key – AI trả phí, không bắt buộc <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
   <label>AI dùng để nhận diện</label><select id="aiprov"><option value="auto">Tự động (có Claude thì dùng Claude, không thì Gemini)</option><option value="gemini">Luôn dùng Gemini (miễn phí)</option><option value="claude">Luôn dùng Claude</option></select>
   <label>Link hoặc ID Google Sheets</label><input id="sheet" placeholder="https://docs.google.com/spreadsheets/d/…">
@@ -706,11 +849,11 @@ let timer=null,S={};
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
 function setRange(n){const t=new Date();$("dto").value=iso(t);$("dfrom").value=iso(new Date(t.getTime()-(n-1)*864e5));return false}
 document.addEventListener("click",e=>{const m={d7:7,d30:30,d90:90}[e.target.id];if(m){e.preventDefault();setRange(m)}});
-function tab(name){if(name==="fb")loadFb();for(const n of ["vid","run","set","fb"]){$("v_"+n).classList.toggle("hide",n!==name);$("t_"+n).classList.toggle("on",n===name)}}
-$("t_vid").onclick=()=>tab("vid");$("t_fb").onclick=()=>tab("fb");$("t_run").onclick=()=>tab("run");$("t_set").onclick=()=>tab("set");
+function tab(name){if(name==="fb")loadFb();if(name==="ag")loadAg();for(const n of ["vid","run","set","fb","ag"]){$("v_"+n).classList.toggle("hide",n!==name);$("t_"+n).classList.toggle("on",n===name)}}
+$("t_vid").onclick=()=>tab("vid");$("t_ag").onclick=()=>tab("ag");$("t_fb").onclick=()=>tab("fb");$("t_run").onclick=()=>tab("run");$("t_set").onclick=()=>tab("set");
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
-  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("aiprov").value=s.ai_provider||"auto";
+  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";
   $("sheet").value=s.sheet_id||"";$("s_sa").innerHTML=s.sa_email?`Đã lưu. Chia sẻ Google Sheets cho: <b>${esc(s.sa_email)}</b>`:"Chưa có file service account.";
   if(s.sink)$("s_sink").value=s.sink;$("ddir").textContent=s.data_dir;
   $("who").innerHTML=s.user?`Người dùng: <b>${esc(s.user)}</b>`:"";if(!s.user)$("namebox").classList.remove("hide");else $("namebox").classList.add("hide");
@@ -728,11 +871,11 @@ fetch("/api/config").then(r=>r.json()).then(c=>{
   if(!c.settings.apify&&c.run.mode!=="sample")$("mode").value="sample";
 });
 $("save").onclick=async()=>{
-  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,ai_provider:$("aiprov").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
+  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
   const f=$("sa").files[0];if(f)b.sa_json=await f.text();
   const r=await post("/api/settings",b);const j=await r.json();
   if(!r.ok){$("saved").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
-  $("apify").value="";$("ai").value="";$("gem").value="";$("sa").value="";showSettings(j.settings);$("sink").value=$("s_sink").value;
+  $("apify").value="";$("ai").value="";$("gem").value="";$("oai").value="";$("sa").value="";showSettings(j.settings);$("sink").value=$("s_sink").value;
   if(j.settings.apify)$("mode").value="auto";$("saved").textContent="Đã lưu.";
 };
 $("openf").onclick=()=>post("/api/open-folder");
@@ -921,5 +1064,50 @@ $("fb_conn").onclick=async()=>{$("fb_connmsg").textContent="Đang kết nối…
    $("fb_sec").value="";$("fb_tok").value="";
    $("fb_connmsg").innerHTML=`✓ Đã kết nối <b>${esc(j.account)}</b>: ${j.pages} Page (${j.new_pages} mới)`+(j.cannot_post.length?`<br><span class="LỖI">Không có quyền đăng: ${j.cannot_post.map(esc).join(", ")}</span>`:"");loadFb()}
   catch(e){$("fb_connmsg").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}};
+// ---------------- Agent
+const AG={data:null,timer:null,draft:{}};
+async function agpost(id,a,b){const r=await post(`/api/agents/${id}/${a}`,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}
+async function loadAg(){const r=await (await fetch("/api/agents")).json();AG.data=r;renderAg();
+  clearTimeout(AG.timer);if(!$("v_ag").classList.contains("hide"))AG.timer=setTimeout(loadAg,r.agents.some(a=>a.running)?2500:8000)}
+function agField(a,k,label,type,extra){const v=a.settings[k];const id=`ags_${a.id}_${k}`;
+  if(type==="bool")return `<label class="chk"><input type="checkbox" id="${id}" ${v?"checked":""}> ${label}</label>`;
+  return `<div><label>${label}</label><input id="${id}" ${type==="num"?'type="number" min="0"':''} value="${esc(v==null?"":String(v))}" ${extra||""}></div>`}
+const AGF={dang_video:[["enabled","Bật tự động hoàn toàn","bool"],["allow_publish","Được tự đăng (bỏ tick = chỉ chuẩn bị + duyệt)","bool"],
+  ["interval_min","Kiểm tra mỗi (phút)","num"],["max_posts_per_page_day","Tối đa bài/Page/ngày","num"],["active_from","Hoạt động từ","txt"],["active_to","đến","txt"],["min_gap_min","Giãn cách giữa 2 bài cùng Page (phút)","num"]],
+ tim_kiem:[["enabled","Bật tự động hoàn toàn","bool"],["fill_missing","Tự bổ sung link 1688 còn thiếu","bool"],["topics","Chủ đề / ngách (cách nhau dấu phẩy)","txt",'placeholder="túi xách nữ, balo, ví"'],["times","Giờ chạy mỗi ngày","txt",'placeholder="08:00, 14:00"'],
+  ["max_runs_per_day","Tối đa lượt tìm/ngày","num"],["keywords_per_run","Từ khóa/lượt","num"],["max_products","Sản phẩm/lượt","num"],["days_back","Video trong (ngày)","num"]]};
+const AGHINT={dang_video:"Ví dụ: “Kiểm tra các Page và đăng bài còn thiếu hôm nay”, “Gắn thư mục D:\\Video\\Tui cho Page Túi Xinh”, “Từ nay viết giọng trẻ trung, xưng shop – hãy nhớ”",
+ tim_kiem:"Ví dụ: “Tìm sản phẩm túi đeo chéo nữ mini”, “Hôm nay có sản phẩm nào đáng test?”, “Ngách của shop là túi xách và balo – hãy nhớ”"};
+function renderAg(){const d=AG.data;if(!d)return;
+  $("agnote").innerHTML=d.openai?`2 agent dùng <b>ChatGPT</b> để tự suy nghĩ và điều khiển ProductScout. Bật <b>tự động hoàn toàn</b> để agent tự chạy theo lịch khi app đang mở; mỗi chu kỳ ghi báo cáo vào tab <b>AGENT</b> trên Google Sheets.`
+   :`<b>Chưa có khóa OpenAI API.</b> Vào <a href="#" onclick="tab('set');return false">Cài đặt</a> → ô “OpenAI (ChatGPT) API key”. Khóa lấy tại platform.openai.com/api-keys (gói ChatGPT Plus không dùng được cho API).`;
+  for(const a of d.agents){const ta=$("agin_"+a.id);if(ta)AG.draft[a.id]=ta.value}
+  const focus=document.activeElement&&document.activeElement.id;
+  const keep={};document.querySelectorAll("#aglist input,#aglist textarea").forEach(e=>{if(e.id&&e.type!=="checkbox")keep[e.id]=e.value;else if(e.id)keep[e.id]=e.checked});
+  const opened=[...document.querySelectorAll("#aglist details")].map(x=>x.open);
+  $("aglist").innerHTML=d.agents.map(a=>`<section class="card">
+   <div class="agh"><h2>${a.id==="dang_video"?"📤":"🔎"} ${esc(a.name)}</h2>
+    <span>${a.running?`<span class="st2 appr">Đang ${esc(a.running)}…</span>`:a.settings.enabled?'<span class="st2 done">Tự động: BẬT</span>':'<span class="st2">Tự động: tắt</span>'}</span></div>
+   <div class="muted">Chu kỳ gần nhất: ${esc(a.last_cycle||"chưa chạy")} · mẫu ${esc(a.model)}</div>
+   <div class="msgs" id="msgs_${a.id}">${a.chat.length?a.chat.map(m=>`<div class="m ${m.role==="user"?"u":"a"}">${esc(m.content)}<small>${esc(m.time||"")}</small></div>`).join(""):`<div class="muted">${AGHINT[a.id]}</div>`}</div>
+   <div class="ask"><textarea id="agin_${a.id}" placeholder="Ra lệnh cho agent…" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();agSend('${a.id}')}">${esc(AG.draft[a.id]||"")}</textarea><button onclick="agSend('${a.id}')" ${a.running?"disabled":""}>Gửi</button></div>
+   <div class="frow"><button class="ghost sm" style="width:auto;margin:0;padding:6px 12px" onclick="agRun('${a.id}')" ${a.running?"disabled":""}>Chạy 1 chu kỳ ngay</button>
+    <button class="ghost sm" style="width:auto;margin:0;padding:6px 12px" onclick="agpost('${a.id}','chat/clear').then(loadAg)">Xóa hội thoại</button></div>
+   <details><summary>Cài đặt & giới hạn</summary><div class="agset">${AGF[a.id].map(f=>agField(a,...f)).join("")}</div>
+    <button class="sm" style="width:auto;padding:7px 16px" onclick="agSave('${a.id}')">Lưu cài đặt agent</button></details>
+   <details><summary>Ghi nhớ của agent (${a.notes.length})</summary><div class="notes">${a.notes.map((n,i)=>`<div><span>${i+1}. ${esc(n)}</span><a onclick="agpost('${a.id}','notes/delete',{index:${i}}).then(loadAg)">xóa</a></div>`).join("")||'<div class="muted">Chưa có. Dặn agent “hãy nhớ …” trong khung chat, hoặc thêm ở đây.</div>'}</div>
+    <div class="ask"><input id="agn_${a.id}" placeholder="Thêm quy tắc, ví dụ: Không đăng Page X vào Chủ nhật"><button class="ghost" onclick="agNote('${a.id}')">Thêm</button></div></details>
+   <details><summary>Nhật ký hoạt động</summary><div class="log">${a.activity.map(e=>`<div class="${e.level.split(" ")[0]}">${esc(e.time)} – ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có</div>'}</div></details>
+  </section>`).join("");
+  for(const a of d.agents){const m=$("msgs_"+a.id);if(m)m.scrollTop=m.scrollHeight}
+  document.querySelectorAll("#aglist details").forEach((x,i)=>{if(opened[i]){x.open=true;x.querySelectorAll("input,textarea").forEach(e=>{if(e.id in keep){if(e.type==="checkbox")e.checked=keep[e.id];else e.value=keep[e.id]}})}});
+  if(focus&&$(focus))$(focus).focus();}
+async function agSend(id){const t=$("agin_"+id).value.trim();if(!t)return;await agpost(id,"chat",{text:t});AG.draft[id]="";$("agin_"+id).value="";loadAg()}
+async function agRun(id){await agpost(id,"run");loadAg()}
+async function agNote(id){const t=$("agn_"+id).value.trim();if(!t)return;await agpost(id,"notes/add",{text:t});loadAg()}
+async function agSave(id){const a=AG.data.agents.find(x=>x.id===id);const b={};
+  for(const [k,,type] of AGF[id]){const el=$(`ags_${id}_${k}`);b[k]=type==="bool"?el.checked:el.value}
+  await agpost(id,"settings",b);loadAg();alert("Đã lưu cài đặt "+a.name)}
+
 loadV();fetch("/api/videos").then(r=>r.json()).then(r=>{if(r.running)V.timer=setInterval(loadV,2500)});
 </script></body></html>"""

@@ -11,12 +11,13 @@ TAB_SOURCES = "NGUỒN 1688"
 TAB_MARKET = "THỊ TRƯỜNG VN"
 TAB_LOG = "NHẬT KÝ"
 TAB_POSTS = "ĐĂNG BÀI"
-TAB_ORDER = [TAB_SUMMARY, TAB_POSTS, TAB_PRODUCTS, TAB_CONFIG, TAB_VIDEOS, TAB_SOURCES, TAB_MARKET, TAB_LOG]
+TAB_AGENT = "AGENT"
+TAB_ORDER = [TAB_SUMMARY, TAB_POSTS, TAB_AGENT, TAB_PRODUCTS, TAB_CONFIG, TAB_VIDEOS, TAB_SOURCES, TAB_MARKET, TAB_LOG]
 
 STATUS_COLORS = {  # màu nền theo trạng thái / nhãn
     "Ưu tiên test": "#b7e1cd", "Test nhỏ": "#d2e3fc", "Cần xác minh": "#fce8b2", "Tạm bỏ": "#f4c7c3",
     "Đã xác minh đúng mẫu": "#b7e1cd", "Mẫu tương tự": "#f4c7c3",
-    "Đã đăng": "#b7e1cd", "Lỗi": "#f4c7c3",
+    "Đã đăng": "#b7e1cd", "Lỗi": "#f4c7c3", "Agent Đăng video": "#e8dcf5", "Agent Tìm kiếm": "#d9ead3",
     "OK": "#b7e1cd", "LỖI": "#f4c7c3", "BỎ QUA": "#eeeeee", "THÀNH CÔNG SAU THỬ LẠI": "#fce8b2",
 }
 
@@ -136,4 +137,10 @@ POSTS = Tab(TAB_POSTS, "ID dòng", (
     Col("Lỗi", width=260), Col("ID dòng", width=120), Col("Ghi chú", manual=True, width=200),
 ), mode="append", sort_by="ID dòng", sort_text=True)
 
-ALL_TABS = {t.name: t for t in (SUMMARY, POSTS, PRODUCTS, CONFIG, VIDEOS, SOURCES, MARKET, LOG)}
+AGENT = Tab(TAB_AGENT, "ID dòng", (
+    Col("Thời điểm", "datetime", width=130), Col("Người dùng", width=120), Col("Agent", color=True, width=150),
+    Col("Loại", width=90), Col("Kết quả", width=520), Col("Số thao tác", "int", width=90), Col("Lỗi", width=260),
+    Col("ID dòng", width=150), Col("Ghi chú", manual=True, width=200),
+), mode="append", sort_by="ID dòng", sort_text=True)
+
+ALL_TABS = {t.name: t for t in (SUMMARY, POSTS, AGENT, PRODUCTS, CONFIG, VIDEOS, SOURCES, MARKET, LOG)}

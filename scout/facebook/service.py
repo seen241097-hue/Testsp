@@ -28,6 +28,11 @@ def store() -> Store:
 
 
 def sheet_logger(row: dict, cfg_path=None):
+    append_row(POSTS, row, cfg_path)
+
+
+def append_row(tab, row: dict, cfg_path=None):
+    """Thêm 1 dòng vào một tab dạng nhật ký (ĐĂNG BÀI, AGENT) của bảng tính chung; chưa có Google → Excel."""
     with _sheet_lock:
         cfg = load_config(cfg_path)
         if os.environ.get("SCOUT_SINK"):
@@ -36,9 +41,9 @@ def sheet_logger(row: dict, cfg_path=None):
             backend = make_backend(cfg)
         except Exception:  # noqa: BLE001 – chưa cấu hình Google → ghi Excel
             backend = make_backend(cfg, override="xlsx")
-        h, rows = backend.read(POSTS.name)
-        headers, new_rows, _ = merge_table(POSTS, h, rows, [row])
-        backend.write(POSTS, headers, new_rows)
+        h, rows = backend.read(tab.name)
+        headers, new_rows, _ = merge_table(tab, h, rows, [row])
+        backend.write(tab, headers, new_rows)
         backend.finalize()
 
 
