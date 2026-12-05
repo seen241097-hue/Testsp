@@ -81,6 +81,36 @@ Tab đầu tiên của app hoạt động giống phần Search Video của các
 
 Mỗi lần bấm Tìm đều dùng tín dụng Apify. Kết quả lần tìm gần nhất được lưu lại, nên mở lại app vẫn thấy mà không tốn thêm phí. Điều kiện sản phẩm và chế độ xuất kết quả lấy theo những gì bạn đã đặt ở tab Tìm sản phẩm.
 
+### Tab "Facebook": đăng video lên Page kèm link nhắn tin
+App dùng **API chính thức của Facebook (Graph API)**, không đăng nhập Facebook trong trình duyệt ẩn, nên không bị checkpoint vì "đăng nhập lạ".
+
+**1. Tài khoản Facebook** (làm một lần):
+- Tạo một app tại developers.facebook.com, lấy **App ID** và **App Secret**.
+- Vào Graph API Explorer, lấy **User access token** có đủ 3 quyền `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`.
+- Dán cả ba vào app. App tự đổi sang token dài hạn rồi **quét toàn bộ Page** tài khoản đó quản lý; Page nào tài khoản không có quyền đăng sẽ được đánh dấu. Hướng dẫn chi tiết có ngay trong tab.
+- Token được mã hóa bằng tài khoản Windows của bạn.
+
+**2. Page & thư mục:** với mỗi Page, bạn cài đặt:
+- **Thư mục video nguồn** (file .mp4; có thể lấy cả thư mục con);
+- **giờ tự đăng mỗi ngày** (ví dụ `09:00, 20:30`) và **số video mỗi lần**;
+- khi tự đăng: **chờ duyệt** hoặc **đăng luôn**;
+- **giọng văn cho AI**, **dòng thêm cuối bài**, **hashtag cố định**.
+
+Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mục**; nếu chưa tick, app không lấy video từ thư mục đó.
+
+**3. Tạo bài:** app lấy video **chưa đăng** (cũ nhất trước) và đưa lên **Gemini xem video** (gói miễn phí). Gemini viết bài gồm câu mở đầu, các lợi ích, lời kêu gọi nhắn tin và hashtag, và chỉ viết những gì thấy hoặc nghe trong video, không bịa giá hay khuyến mãi. Cuối bài app tự thêm **"📩 Nhắn tin cho shop: m.me/…"**, bấm vào là mở Messenger của Page.
+
+**4. Hàng chờ đăng:** bạn sửa tiêu đề và nội dung, rồi bấm **Duyệt**, **Đăng ngay**, **AI viết lại** hoặc **Xóa**. Nút **"Đăng tất cả bài đã duyệt"** đăng lần lượt, mỗi bài cách nhau khoảng 20 giây.
+
+**5. Chống trùng:** app nhận ra video theo nội dung file, **đổi tên file vẫn nhận ra**, nên một video không bị đăng hai lần lên cùng một Page. Mặc định app cũng **không đăng trùng một video lên nhiều Page**; bạn tắt được tùy chọn này.
+
+**6. Ghi nhận:** mỗi lần đăng thêm một dòng vào tab **ĐĂNG BÀI** của Google Sheets chung: thời điểm, người đăng, Page, file, link bài, nội dung, trạng thái và lỗi nếu có.
+
+**Lưu ý:**
+- **Lịch tự đăng chỉ chạy khi ProductScout đang mở.**
+- **Nút "Gửi tin nhắn":** API chính thức không gắn được nút này lên bài đăng thường, nên app dùng link m.me trong nội dung. Muốn có nút "Gửi tin nhắn" thật thì phải chạy video đó thành quảng cáo Click-to-Messenger (tốn tiền quảng cáo).
+- **Bản quyền:** đăng lại video của người khác khi chưa được phép có thể bị Facebook gỡ bài, hạn chế kiếm tiền hoặc hạn chế Page.
+
 ### Cách tool tự tìm
 1. **Video:** tìm theo từ khóa tiếng Việt trên TikTok VN (kèm bình luận) và theo từ khóa tiếng Trung tự sinh trên Douyin, thông qua các actor của Apify.
 2. **Nhận diện sản phẩm:** AI (Gemini miễn phí hoặc Claude) đọc caption và hashtag, rồi ghi lại tên mẫu, đặc điểm, từ khóa tìm 1688 và từ khóa tìm Shopee. Các video cùng một mẫu được gộp lại. Nếu chưa có khóa AI, video được gom theo từ khóa và ghi rõ "chưa nhận diện mẫu".
@@ -204,7 +234,7 @@ Khi chưa có API, bạn dán link kèm số liệu vào các file CSV trong th�
 ```bash
 python -m pytest -q
 ```
-Bộ kiểm thử gồm 55 trường hợp:
+Bộ kiểm thử gồm 65 trường hợp:
 - Dữ liệu thiếu chỉ số
 - Phân loại bình luận tiếng Việt và tiếng Trung
 - Ngưỡng lọc riêng theo nền tảng và ngành hàng

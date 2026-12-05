@@ -1,0 +1,131 @@
+"""Xem video và viết nội dung quảng cáo bằng Gemini (gói miễn phí xem được video).
+
+Quy trình: tải video lên Gemini File API → chờ xử lý xong (ACTIVE) → yêu cầu viết nội dung → xóa file.
+Không có khóa Gemini: dùng mẫu nội dung theo tên file để người dùng tự sửa trước khi đăng.
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from .. import ai
+
+UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files"
+API = "https://generativelanguage.googleapis.com/v1beta"
+VIDEO_MODELS = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+
+
+def _req(method, url, data=None, headers=None, timeout=300, want_headers=False):
+    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        body = r.read().decode("utf-8") or "{}"
+        return (json.loads(body), r.headers) if want_headers else json.loads(body)
+
+
+class GeminiVideo:
+    def __init__(self, key: str | None = None, model: str | None = None, transport=None, sleep=time.sleep):
+        self.key = key or os.environ.get("GEMINI_API_KEY", "")
+        self.model = model or os.environ.get("SCOUT_GEMINI_VIDEO_MODEL", "gemini-3.5-flash")
+        self.t = transport or _req
+        self.sleep = sleep
+
+    def upload(self, path: Path) -> dict:
+        size = path.stat().st_size
+        _, headers = self.t("POST", UPLOAD_URL, data=json.dumps({"file": {"display_name": path.name[:100]}}).encode(),
+                            headers={"x-goog-api-key": self.key, "X-Goog-Upload-Protocol": "resumable",
+                                     "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": str(size),
+                                     "X-Goog-Upload-Header-Content-Type": "video/mp4", "Content-Type": "application/json"},
+                            want_headers=True)
+        up_url = headers.get("x-goog-upload-url") or headers.get("X-Goog-Upload-URL")
+        if not up_url:
+            raise RuntimeError("Gemini không trả địa chỉ tải video lên")
+        with open(path, "rb") as f:
+            info = self.t("POST", up_url, data=f, timeout=1800, headers={
+                "Content-Length": str(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"})
+        file = info.get("file", info)
+        for _ in range(120):                       # chờ tối đa ~10 phút
+            if file.get("state") == "ACTIVE":
+                return file
+            if file.get("state") == "FAILED":
+                raise RuntimeError("Gemini xử lý video thất bại")
+            self.sleep(5)
+            file = self.t("GET", f"{API}/{file['name']}", headers={"x-goog-api-key": self.key})
+        raise RuntimeError("Gemini xử lý video quá lâu")
+
+    def delete(self, file: dict):
+        try:
+            self.t("DELETE", f"{API}/{file['name']}", headers={"x-goog-api-key": self.key})
+        except Exception:  # noqa: BLE001 – file tự xóa sau 48 giờ
+            pass
+
+    def write(self, path: Path, page: dict, product_hint: str = "") -> dict:
+        file = self.upload(path)
+        try:
+            body = {"contents": [{"role": "user", "parts": [
+                {"file_data": {"mime_type": "video/mp4", "file_uri": file["uri"]}},
+                {"text": prompt(page, product_hint)}]}],
+                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}}
+            res, last = None, None
+            for model in [self.model] + [m for m in VIDEO_MODELS if m != self.model]:
+                for attempt in range(3):
+                    try:
+                        res = self.t("POST", f"{API}/models/{model}:generateContent", data=json.dumps(body).encode(),
+                                     headers={"x-goog-api-key": self.key, "Content-Type": "application/json"})
+                        break
+                    except urllib.error.HTTPError as e:
+                        last = e
+                        if e.code in (429, 500, 503):       # hết lượt miễn phí tạm thời / máy chủ bận
+                            self.sleep(20 * (attempt + 1))
+                            continue
+                        break                               # 404: mẫu không dùng được → thử mẫu khác
+                if res is not None:
+                    break
+            if res is None:
+                raise RuntimeError(f"Gemini không viết được nội dung: {last}")
+            parts = ((res.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+            out = ai._extract_json("".join(p.get("text", "") for p in parts))
+            return out if isinstance(out, dict) else {}
+        finally:
+            self.delete(file)
+
+
+def prompt(page: dict, product_hint: str = "") -> str:
+    style = page.get("style") or "thân thiện, gần gũi, ngắn gọn, đúng chất bán hàng online Việt Nam"
+    return f"""Bạn là người viết nội dung quảng cáo Facebook cho shop "{page.get('name', '')}" bán hàng online tại Việt Nam.
+XEM KỸ video (hình ảnh, chữ trên video, lời nói) rồi viết bài đăng kèm video.
+
+Yêu cầu:
+- Xác định đúng sản phẩm trong video và các điểm bán hàng NHÌN/NGHE THẤY ĐƯỢC (chất liệu, kích thước, số ngăn, màu, công dụng...).
+- KHÔNG bịa thông tin không có trong video (giá, khuyến mãi, chứng nhận, cam kết). Không ghi giá nếu video không nói giá.
+- Giọng văn: {style}.
+- Cấu trúc: 1 câu mở đầu gây chú ý (hook) → 3–5 gạch đầu dòng lợi ích có emoji → 1 câu kêu gọi nhắn tin cho shop để được tư vấn/đặt hàng.
+- Không chèn link (app sẽ tự thêm link nhắn tin). Tối đa khoảng 120 từ.
+- 3–6 hashtag tiếng Việt không dấu liên quan sản phẩm.
+{('- Thông tin thêm từ shop: ' + product_hint) if product_hint else ''}
+
+Chỉ trả JSON: {{"product_name": "...", "title": "tiêu đề ngắn ≤ 80 ký tự", "caption": "nội dung bài", "hashtags": ["#..."]}}"""
+
+
+def fallback(path: Path, page: dict) -> dict:
+    name = path.stem.replace("_", " ").replace("-", " ").strip()
+    return {"product_name": name, "title": name[:80],
+            "caption": f"✨ {name}\n\n👉 Hàng có sẵn, nhắn tin cho shop để được tư vấn mẫu và giá nhé!",
+            "hashtags": [], "fallback": True}
+
+
+def compose(gen: dict, page: dict, msg_link: str) -> tuple[str, str]:
+    """Ghép nội dung cuối cùng: nội dung AI + đoạn thêm của Page + link nhắn tin + hashtag."""
+    caption = (gen.get("caption") or "").strip()
+    parts = [caption]
+    if page.get("extra_text"):
+        parts.append(page["extra_text"].strip())
+    parts.append(f"📩 Nhắn tin cho shop: {msg_link}")
+    tags = [t if str(t).startswith("#") else f"#{t}" for t in (gen.get("hashtags") or [])]
+    tags += [t for t in (page.get("hashtags") or "").split() if t.startswith("#") and t not in tags]
+    if tags:
+        parts.append(" ".join(dict.fromkeys(tags)))
+    return (gen.get("title") or gen.get("product_name") or "").strip()[:100], "\n\n".join(p for p in parts if p)

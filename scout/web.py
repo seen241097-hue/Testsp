@@ -35,6 +35,46 @@ def _saved_conditions(cfg: dict) -> dict:
         return dict(cfg.get("conditions") or {})
 
 
+FB_BUSY: dict = {}
+FB_LOCK = threading.Lock()
+
+
+def _fb_bg(label: str, fn, *args):
+    """Chạy việc Facebook (AI xem video, tải video lên) ở luồng nền."""
+    def run():
+        try:
+            fn(*args)
+        except Exception as e:  # noqa: BLE001
+            from .facebook import service as fbs
+            fbs.poster()._event(f"{label}: {type(e).__name__}: {e}", "LỖI")
+        finally:
+            with FB_LOCK:
+                FB_BUSY.pop(label, None)
+    with FB_LOCK:
+        if label in FB_BUSY:
+            return False
+        FB_BUSY[label] = time.time()
+    threading.Thread(target=run, daemon=True).start()
+    return True
+
+
+def _fb_payload():
+    from .facebook import service as fbs
+    st = fbs.store()
+    pages = st.public_pages()
+    for p in pages:
+        p.update(fbs.folder_stats(p.get("folder"), p.get("recursive")))
+        p["messenger"] = f"https://m.me/{p.get('username') or p['id']}"
+    q = sorted(st.data["queue"], key=lambda x: x.get("created", ""), reverse=True)[:150]
+    names = {p["id"]: p.get("name", "") for p in pages}
+    with FB_LOCK:
+        busy = sorted(FB_BUSY)
+    return {"accounts": st.public_accounts(), "pages": pages,
+            "queue": [{**it, "page_name": names.get(it["page_id"], it["page_id"])} for it in q],
+            "events": list(reversed(fbs.poster().events[-60:])), "busy": busy, "settings": st.data["settings"],
+            "gemini": bool(os.environ.get("GEMINI_API_KEY")), "now": time.strftime("%H:%M")}
+
+
 VSTATE = {"running": False, "msg": "", "logs": [], "error": None, "platforms": {}, "started": 0.0}
 VCANCEL = threading.Event()
 VLOCK = threading.Lock()
@@ -219,6 +259,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dict(STATE))
         if self.path == "/api/videos":
             return self._send(200, _video_payload())
+        if self.path == "/api/fb":
+            return self._send(200, _fb_payload())
         self._send(404, {"error": "not found"})
 
     def _json(self):
@@ -257,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
             VCANCEL.clear()
             threading.Thread(target=_video_job, args=(body,), daemon=True).start()
             return self._send(202, {"ok": True})
+        if self.path.startswith("/api/fb/"):
+            return self._fb_post(self.path[len("/api/fb/"):], body)
         if self.path == "/api/videos/cancel":
             VCANCEL.set()
             with VLOCK:
@@ -298,6 +342,69 @@ class Handler(BaseHTTPRequestHandler):
                 h.replace(h.with_name("lich_su_san_pham.backup.json"))
             return self._send(200, {"ok": True, "settings": _settings_status()})
         self._send(404, {"error": "not found"})
+
+    def _fb_post(self, action: str, body: dict):
+        from .facebook import service as fbs
+        from .facebook.store import ST_APPROVED, ST_REVIEW
+        st = fbs.store()
+        try:
+            if action == "connect":
+                return self._send(200, fbs.connect_account(body.get("app_id", ""), body.get("app_secret", ""),
+                                                           body.get("token", "")))
+            if action == "rescan":
+                return self._send(200, fbs.rescan(body["account_id"]))
+            if action == "account/delete":
+                st.remove_account(body["account_id"])
+                return self._send(200, {"ok": True})
+            if action == "page":
+                pid = body.pop("page_id")
+                times = body.get("times")
+                if isinstance(times, str):
+                    import re
+                    body["times"] = sorted({f"{int(h):02d}:{int(m):02d}" for h, m in re.findall(r"(\d{1,2})[:h.](\d{2})", times)
+                                            if int(h) < 24 and int(m) < 60})
+                if "per_run" in body:
+                    body["per_run"] = max(1, min(int(body["per_run"] or 1), 10))
+                p = st.update_page(pid, **body)
+                return self._send(200, {"ok": True, "page": {k: v for k, v in p.items() if k != "token"}})
+            if action == "pick-folder":
+                return self._send(200, {"folder": fbs.pick_folder(body.get("initial", ""))})
+            if action == "settings":
+                with st.lock:
+                    st.data["settings"]["no_cross_page_dupes"] = bool(body.get("no_cross_page_dupes", True))
+                    st.save()
+                return self._send(200, {"ok": True})
+            if action == "prepare":
+                pid, n = body["page_id"], int(body.get("count") or 1)
+                if not st.data["pages"][pid].get("rights_ok"):
+                    return self._send(400, {"error": "Tick xác nhận quyền đăng video trong thư mục này trước"})
+                ok = _fb_bg(f"Tạo bài · {st.data['pages'][pid]['name']}", fbs.poster().prepare, pid, n,
+                            body.get("hint", ""))
+                return self._send(202 if ok else 409, {"ok": ok})
+            if action == "item":
+                fields = {k: body[k] for k in ("title", "caption") if k in body}
+                if body.get("approve"):
+                    fields["status"] = ST_APPROVED
+                elif body.get("unapprove"):
+                    fields["status"] = ST_REVIEW
+                return self._send(200, st.update_item(body["id"], **fields))
+            if action == "item/delete":
+                st.remove_item(body["id"])
+                return self._send(200, {"ok": True})
+            if action == "item/rewrite":
+                ok = _fb_bg(f"Viết lại · {body['id']}", fbs.poster().rewrite, body["id"], body.get("hint", ""))
+                return self._send(202 if ok else 409, {"ok": ok})
+            if action == "publish":
+                if body.get("id"):
+                    ok = _fb_bg(f"Đăng · {body['id']}", fbs.poster().publish, body["id"])
+                else:
+                    ok = _fb_bg("Đăng các bài đã duyệt", fbs.poster().publish_approved)
+                return self._send(202 if ok else 409, {"ok": ok})
+        except fbs.GraphError as e:
+            return self._send(400, {"error": str(e)})
+        except (ValueError, KeyError, PermissionError, FileNotFoundError) as e:
+            return self._send(400, {"error": str(e)})
+        return self._send(404, {"error": "not found"})
 
     def _save_settings(self, body):
         values = {
@@ -362,6 +469,11 @@ def serve(cfg_path=None, port=8765, open_browser=True):
     global CFG_PATH
     CFG_PATH = cfg_path
     ensure_user_files()
+    try:
+        from .facebook import service as fbs
+        fbs.poster().start_scheduler()          # lịch tự đăng chạy khi app đang mở
+    except Exception as e:  # noqa: BLE001
+        print("Không khởi động được lịch tự đăng:", e)
     for p in range(port, port + 20):
         try:
             srv = ThreadingHTTPServer(("127.0.0.1", p), Handler)
@@ -426,6 +538,19 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .vch{color:var(--mute);font-size:12px;margin:2px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vst{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;font-size:12px}.vst span:nth-child(odd){color:var(--mute)}.vst span:nth-child(even){font-weight:600;font-variant-numeric:tabular-nums}
 .vint{margin-top:5px;font-size:12px;color:#6d28d9;font-weight:500}.vdone{margin-top:5px;font-size:12px;color:var(--warn)}
+.fbtabs{display:flex;gap:6px;align-items:center;margin-bottom:14px;flex-wrap:wrap}.fbtabs b{font-weight:500;padding:7px 14px;border-radius:8px;background:#fff;border:1px solid var(--line);cursor:pointer}
+.fbtabs b.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.fbform{display:grid;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;max-width:760px}.fbform label{margin:0}
+.fbform button,.fbform #fb_connmsg{grid-column:2}
+.pg{border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:12px;display:grid;grid-template-columns:52px 1fr;gap:12px}
+.pg img{width:52px;height:52px;border-radius:50%;object-fit:cover;background:#eef2f6}
+.pg h3{margin:0;font-size:15px}.pg .row2{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px 14px;margin-top:10px}
+.pg label{font-size:12px;margin:0 0 3px}.pg input,.pg select,.pg textarea{font-size:14px;padding:6px 8px}
+.pg .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}.pg .acts button{width:auto;margin:0;padding:7px 14px;font-size:14px}
+.badge{font-size:11px;padding:1px 7px;border-radius:6px;background:#eef2f6;margin-left:6px}.badge.ok{background:#d1fadf}.badge.no{background:#fee4e2}
+.qi{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:1fr 240px;gap:12px}
+.qi textarea{min-height:200px;font-size:14px}.qi input{font-size:14px}.qi .side{font-size:13px}.qi .side button{width:100%;margin:6px 0 0;padding:7px;font-size:13px}
+.st2{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:#eef2f6}.st2.done{background:#d1fadf}.st2.err{background:#fee4e2}.st2.appr{background:#d6e4ff}.st2.rev{background:#fef0c7}
 .vprog{margin-top:12px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:13px;background:#f8fafc}
 .vprog div{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.vprog b{font-weight:600}
 .vbar{position:sticky;bottom:0;margin-top:16px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 -4px 14px rgba(16,24,40,.06)}
@@ -433,7 +558,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .two{display:flex;gap:6px;align-items:center}.two input{flex:1;min-width:0}.steps{margin:6px 0 0;padding-left:18px;font-size:13px;color:var(--mute)}
 </style></head><body>
 <header><div><h1>Product Scout</h1><p>TikTok VN / Douyin → 1688 → Shopee → Google Sheets</p></div>
-<div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_vid" class="on">Tìm video</button><button id="t_run">Tìm sản phẩm</button><button id="t_set">Cài đặt</button></div></header>
+<div class="tabs"><span class="muted" id="who" style="margin-right:8px"></span><button id="t_vid" class="on">Tìm video</button><button id="t_run">Tìm sản phẩm</button><button id="t_fb">Facebook</button><button id="t_set">Cài đặt</button></div></header>
 <div id="namebox" class="hide" style="position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;z-index:9">
  <div class="card" style="width:380px"><h2>Bạn là ai?</h2><p class="muted">Tên này được ghi vào Google Sheets để phân biệt ai đã tìm sản phẩm nào.</p>
  <input id="uname" placeholder="Ví dụ: Lan" maxlength="40"><button id="usave">Lưu tên</button></div></div>
@@ -465,6 +590,41 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
   <div id="vempty" class="muted" style="padding:30px 0;text-align:center">Chưa có kết quả. Nhập từ khóa và bấm Tìm.</div>
  </section>
  <div class="vbar"><span id="vsel">0 video đã chọn</span><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></div>
+</div>
+<div id="v_fb" class="hide">
+ <div class="fbtabs"><b data-s="pages" class="on">Page & thư mục</b><b data-s="queue">Hàng chờ đăng <span id="qcount"></span></b><b data-s="acc">Tài khoản Facebook</b><b data-s="log">Hoạt động</b>
+  <span class="muted" id="fbbusy" style="margin-left:auto"></span></div>
+ <section id="fb_acc" class="card hide">
+  <h2>Tài khoản Facebook đã kết nối</h2><div id="acclist" class="muted">Chưa có tài khoản nào.</div>
+  <h2 style="margin-top:18px">Thêm / cập nhật tài khoản</h2>
+  <div class="fbform"><label>App ID</label><input id="fb_app" placeholder="vd 1234567890">
+   <label>App Secret</label><input id="fb_sec" type="password" autocomplete="off">
+   <label>User access token</label><textarea id="fb_tok" placeholder="EAAG…" style="min-height:60px"></textarea>
+   <button id="fb_conn" style="width:auto;padding:9px 20px">Kết nối & quét Page</button><div id="fb_connmsg" class="muted"></div></div>
+  <details style="margin-top:14px"><summary><b>Hướng dẫn lấy App ID, App Secret và token (làm 1 lần, khoảng 10 phút)</b></summary>
+   <ol class="steps">
+    <li>Vào <b>developers.facebook.com/apps</b> → <b>Create app</b> → chọn loại cho doanh nghiệp (Business) → đặt tên, ví dụ "ProductScout".</li>
+    <li>Trong app: <b>App settings → Basic</b> → copy <b>App ID</b> và <b>App Secret</b> (bấm Show).</li>
+    <li>Thêm sản phẩm <b>Facebook Login for Business</b> (hoặc Facebook Login) vào app.</li>
+    <li>Mở <b>developers.facebook.com/tools/explorer</b> → chọn đúng app ở góc phải → <b>Get User Access Token</b> → tick <b>pages_show_list, pages_read_engagement, pages_manage_posts</b> → đăng nhập, chọn các Page cần đăng → copy token.</li>
+    <li>Dán 3 thông tin vào đây và bấm Kết nối. App tự đổi sang token dài hạn (khoảng 60 ngày); token của từng Page lấy từ đó không tự hết hạn trừ khi bạn đổi mật khẩu/thu hồi quyền.</li>
+    <li>Nhân viên muốn dùng tài khoản Facebook của họ: thêm họ vào <b>App roles</b> (Developer/Tester) của app rồi họ làm lại bước 4 bằng tài khoản của họ. App ở chế độ phát triển vẫn đăng được lên Page của chính những người có vai trò trong app.</li>
+   </ol>
+   <div class="note">App ID/Secret và token được mã hóa bằng tài khoản Windows của bạn và chỉ gửi tới Facebook. Đây là API chính thức nên không cần đăng nhập Facebook trong trình duyệt ẩn và không lo checkpoint vì "đăng nhập lạ".</div>
+  </details>
+ </section>
+ <section id="fb_pages" class="card">
+  <div class="frow" style="margin-top:0"><h2 style="margin:0">Page</h2>
+   <label class="chk" style="margin-left:auto"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label></div>
+  <div id="pagelist" class="muted" style="margin-top:10px">Chưa có Page. Vào "Tài khoản Facebook" để kết nối.</div>
+ </section>
+ <section id="fb_queue" class="card hide">
+  <div class="frow" style="margin-top:0"><h2 style="margin:0">Hàng chờ đăng</h2>
+   <span class="chips" data-g="qf"><b data-v="" class="on">Tất cả</b><b data-v="Chờ duyệt">Chờ duyệt</b><b data-v="Đã duyệt – chờ đăng">Đã duyệt</b><b data-v="Đã đăng">Đã đăng</b><b data-v="Lỗi">Lỗi</b></span>
+   <button id="fb_pubAll" style="width:auto;margin:0 0 0 auto;padding:8px 16px">Đăng tất cả bài đã duyệt</button></div>
+  <div id="qlist" style="margin-top:12px"></div>
+ </section>
+ <section id="fb_log" class="card hide"><h2>Hoạt động</h2><div id="evlist" class="log" style="max-height:none"></div></section>
 </div>
 <div id="v_run" class="grid hide">
 <section class="card">
@@ -546,8 +706,8 @@ let timer=null,S={};
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
 function setRange(n){const t=new Date();$("dto").value=iso(t);$("dfrom").value=iso(new Date(t.getTime()-(n-1)*864e5));return false}
 document.addEventListener("click",e=>{const m={d7:7,d30:30,d90:90}[e.target.id];if(m){e.preventDefault();setRange(m)}});
-function tab(name){for(const n of ["vid","run","set"]){$("v_"+n).classList.toggle("hide",n!==name);$("t_"+n).classList.toggle("on",n===name)}}
-$("t_vid").onclick=()=>tab("vid");$("t_run").onclick=()=>tab("run");$("t_set").onclick=()=>tab("set");
+function tab(name){if(name==="fb")loadFb();for(const n of ["vid","run","set","fb"]){$("v_"+n).classList.toggle("hide",n!==name);$("t_"+n).classList.toggle("on",n===name)}}
+$("t_vid").onclick=()=>tab("vid");$("t_fb").onclick=()=>tab("fb");$("t_run").onclick=()=>tab("run");$("t_set").onclick=()=>tab("set");
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
   $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("aiprov").value=s.ai_provider||"auto";
@@ -690,5 +850,76 @@ $("vana").onclick=async()=>{if(!S.user){$("namebox").classList.remove("hide");re
   const j=await r.json();if(!r.ok){alert(j.error);return}
   tab("run");$("go").disabled=true;$("fillbtn").disabled=true;$("res").innerHTML="";$("seen").innerHTML="";$("loc").textContent=`Đang phân tích ${j.count} video đã chọn…`;
   clearInterval(timer);timer=setInterval(poll,800)};
+// ---------------- Tab Facebook ----------------
+const F={data:null,sub:"pages",qf:"",timer:null,dirty:new Set()};
+document.querySelectorAll(".fbtabs b").forEach(b=>b.onclick=()=>{F.sub=b.dataset.s;document.querySelectorAll(".fbtabs b").forEach(x=>x.classList.toggle("on",x===b));
+  for(const n of ["pages","queue","acc","log"])$("fb_"+n).classList.toggle("hide",n!==F.sub);renderFb()});
+document.querySelector('.chips[data-g="qf"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;F.qf=b.dataset.v;renderFb()});
+async function fbpost(a,b){const r=await post("/api/fb/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}
+async function loadFb(){const r=await (await fetch("/api/fb")).json();F.data=r;renderFb();
+  clearTimeout(F.timer);if(!$("v_fb").classList.contains("hide"))F.timer=setTimeout(loadFb,r.busy.length?2500:8000)}
+const stc=s=>s==="Đã đăng"?"done":s==="Lỗi"?"err":s.startsWith("Đã duyệt")?"appr":s==="Chờ duyệt"?"rev":"";
+function renderFb(){const d=F.data;if(!d)return;
+  $("fbbusy").textContent=d.busy.length?"Đang chạy: "+d.busy.join(" · "):"";
+  $("fb_nodup").checked=d.settings.no_cross_page_dupes!==false;
+  const waiting=d.queue.filter(q=>q.status==="Chờ duyệt").length;$("qcount").textContent=waiting?`(${waiting})`:"";
+  $("acclist").innerHTML=d.accounts.length?d.accounts.map(a=>`<div class="frow" style="margin-top:6px">${a.picture?`<img src="${esc(a.picture)}" referrerpolicy="no-referrer" style="width:32px;height:32px;border-radius:50%">`:""}
+    <b>${esc(a.name)}</b><span class="muted">UID ${esc(a.id)} · token hết hạn: ${a.expires_at?new Date(a.expires_at*1000).toLocaleDateString("vi-VN"):"không rõ"} · cập nhật ${esc(a.updated||"")}</span>
+    <button class="ghost sm" style="width:auto;margin:0;padding:5px 12px" onclick="fbRescan('${esc(a.id)}')">Quét lại Page</button>
+    <button class="ghost sm" style="width:auto;margin:0;padding:5px 12px" onclick="fbDelAcc('${esc(a.id)}')">Xóa</button></div>`).join(""):"Chưa có tài khoản nào.";
+  if(F.sub==="pages"){const focused=document.activeElement&&document.activeElement.closest(".pg");if(!focused)$("pagelist").innerHTML=d.pages.length?d.pages.map(pageCard).join(""):"Chưa có Page. Vào \"Tài khoản Facebook\" để kết nối."}
+  if(F.sub==="queue"){const focused=document.activeElement&&document.activeElement.closest(".qi");if(!focused){
+    const q=d.queue.filter(x=>!F.qf||x.status===F.qf);$("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
+  $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
+}
+function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">${p.picture?`<img src="${esc(p.picture)}" referrerpolicy="no-referrer">`:'<img>'}
+ <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token?"":'<span class="badge no">Mất token</span>'}</h3>
+  <div class="muted" style="font-size:12px">ID ${id} · nút nhắn tin: <a href="${esc(p.messenger)}" target="_blank" rel="noopener">${esc(p.messenger)}</a></div>
+  <div class="row2">
+   <div style="grid-column:1/-1"><label>Thư mục video nguồn (.mp4)</label><div class="two"><input id="pf_${id}" value="${esc(p.folder||"")}" placeholder="vd D:\\Video\\TuiXach">
+    <button class="ghost" style="width:auto;margin:0;padding:6px 12px;font-size:13px" onclick="fbPick('${id}')">Chọn…</button></div>
+    <div class="muted" style="font-size:12px;margin-top:3px">${p.folder?(p.exists?`${p.videos} video .mp4 trong thư mục`:"⚠ Không tìm thấy thư mục"):"Chưa chọn thư mục"}
+     · <label class="chk" style="display:inline-flex;font-size:12px"><input type="checkbox" id="pr_${id}" ${p.recursive?"checked":""}> lấy cả thư mục con</label></div></div>
+   <div><label>Giờ tự đăng mỗi ngày</label><input id="pt_${id}" value="${esc((p.times||[]).join(", "))}" placeholder="vd 09:00, 20:30 (trống = không tự đăng)"></div>
+   <div><label>Số video mỗi lần</label><select id="pn_${id}">${[1,2,3,4,5].map(n=>`<option ${+p.per_run===n?"selected":""}>${n}</option>`).join("")}</select></div>
+   <div><label>Khi tự đăng</label><select id="pa_${id}"><option value="0" ${p.auto_publish?"":"selected"}>Viết nội dung, chờ tôi duyệt</option><option value="1" ${p.auto_publish?"selected":""}>Đăng luôn không cần duyệt</option></select></div>
+   <div><label>Giọng văn / yêu cầu cho AI</label><input id="ps_${id}" value="${esc(p.style||"")}" placeholder="vd: trẻ trung, nhấn mạnh giá rẻ, xưng 'shop'"></div>
+   <div><label>Dòng thêm cuối bài</label><input id="pe_${id}" value="${esc(p.extra_text||"")}" placeholder="vd: 🚚 Freeship đơn từ 2 món"></div>
+   <div><label>Hashtag cố định</label><input id="ph_${id}" value="${esc(p.hashtags||"")}" placeholder="#tuixachnu #shopABC"></div>
+  </div>
+  <label class="chk" style="margin-top:10px;font-size:13px"><input type="checkbox" id="pk_${id}" ${p.rights_ok?"checked":""}> Tôi xác nhận có quyền đăng các video trong thư mục này (video tự quay, hoặc được chủ sở hữu cho phép)</label>
+  <div class="acts"><button onclick="fbSave('${id}')">Lưu</button>
+   <button class="ghost" onclick="fbPrep('${id}')">Tạo bài ngay</button><input id="pc_${id}" type="number" min="1" max="10" value="1" class="sm" style="width:60px"><span class="muted" style="font-size:12px">video · AI ${F.data.gemini?"Gemini xem video và viết nội dung":"chưa có khóa Gemini → nội dung mẫu"}</span></div>
+ </div></div>`}
+function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==="Đang đăng"||q.status==="Đang viết nội dung";
+ return `<div class="qi" data-id="${id}"><div><input id="qt_${id}" value="${esc(q.title)}" placeholder="Tiêu đề video" ${locked?"disabled":""}>
+  <textarea id="qc_${id}" style="margin-top:6px" ${locked?"disabled":""}>${esc(q.caption)}</textarea></div>
+  <div class="side"><span class="st2 ${stc(q.status)}">${esc(q.status)}</span><div style="margin-top:6px"><b>${esc(q.page_name)}</b></div>
+   <div class="muted" title="${esc(q.path)}">🎬 ${esc(q.file)}</div><div class="muted">Tạo ${esc(q.created)}${q.created_by?" · "+esc(q.created_by):""}</div>
+   ${q.url?`<div><a href="${esc(q.url)}" target="_blank" rel="noopener">Xem bài đã đăng ↗</a></div>`:""}
+   ${q.error?`<div class="${q.status==="Lỗi"?"LỖI":"muted"}" style="font-size:12px;margin-top:4px">${esc(q.error)}</div>`:""}
+   ${locked?"":`<button onclick="fbItem('${id}',{approve:1})">${q.status.startsWith("Đã duyệt")?"Lưu sửa":"Duyệt"}</button>
+   <button class="ghost" onclick="fbPub('${id}')">Đăng ngay</button><button class="ghost" onclick="fbRew('${id}')">AI viết lại</button>
+   <button class="ghost" onclick="fbDel('${id}')">Xóa khỏi hàng chờ</button>`}</div></div>`}
+const pv=(id,k)=>$(k+"_"+id);
+window.fbSave=async id=>{await fbpost("page",{page_id:id,folder:pv(id,"pf").value.trim(),recursive:pv(id,"pr").checked,times:pv(id,"pt").value,
+  per_run:+pv(id,"pn").value,auto_publish:pv(id,"pa").value==="1",style:pv(id,"ps").value,extra_text:pv(id,"pe").value,hashtags:pv(id,"ph").value,
+  rights_ok:pv(id,"pk").checked});document.activeElement.blur();loadFb()};
+window.fbPick=async id=>{const j=await fbpost("pick-folder",{initial:pv(id,"pf").value});if(j.folder)pv(id,"pf").value=j.folder;else alert("Chưa chọn thư mục – có thể dán đường dẫn vào ô.")};
+window.fbPrep=async id=>{await fbSave(id);await fbpost("prepare",{page_id:id,count:+pv(id,"pc").value||1});loadFb()};
+window.fbItem=async(id,extra)=>{await fbpost("item",{id,title:$("qt_"+id).value,caption:$("qc_"+id).value,...extra});document.activeElement.blur();loadFb()};
+window.fbPub=async id=>{if(!confirm("Đăng video này lên Page ngay?"))return;await fbpost("item",{id,title:$("qt_"+id).value,caption:$("qc_"+id).value});await fbpost("publish",{id});loadFb()};
+window.fbRew=async id=>{await fbpost("item/rewrite",{id});loadFb()};
+window.fbDel=async id=>{if(!confirm("Xóa bài này khỏi hàng chờ? (video trong thư mục vẫn giữ nguyên)"))return;await fbpost("item/delete",{id});loadFb()};
+window.fbRescan=async id=>{const j=await fbpost("rescan",{account_id:id});alert(`Đã quét: ${j.pages} Page (${j.new_pages} Page mới)`);loadFb()};
+window.fbDelAcc=async id=>{if(!confirm("Xóa tài khoản này khỏi app? (cài đặt thư mục của các Page được giữ lại)"))return;await fbpost("account/delete",{account_id:id});loadFb()};
+$("fb_pubAll").onclick=async()=>{const n=F.data.queue.filter(q=>q.status.startsWith("Đã duyệt")).length;if(!n){alert("Chưa có bài nào đã duyệt");return}
+  if(!confirm(`Đăng ${n} bài đã duyệt lên Page? (mỗi bài cách nhau khoảng 20 giây)`))return;await fbpost("publish",{});loadFb()};
+$("fb_nodup").onchange=()=>fbpost("settings",{no_cross_page_dupes:$("fb_nodup").checked});
+$("fb_conn").onclick=async()=>{$("fb_connmsg").textContent="Đang kết nối…";
+  try{const j=await fbpost("connect",{app_id:$("fb_app").value,app_secret:$("fb_sec").value,token:$("fb_tok").value});
+   $("fb_sec").value="";$("fb_tok").value="";
+   $("fb_connmsg").innerHTML=`✓ Đã kết nối <b>${esc(j.account)}</b>: ${j.pages} Page (${j.new_pages} mới)`+(j.cannot_post.length?`<br><span class="LỖI">Không có quyền đăng: ${j.cannot_post.map(esc).join(", ")}</span>`:"");loadFb()}
+  catch(e){$("fb_connmsg").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}};
 loadV();fetch("/api/videos").then(r=>r.json()).then(r=>{if(r.running)V.timer=setInterval(loadV,2500)});
 </script></body></html>"""
