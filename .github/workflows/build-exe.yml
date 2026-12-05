@@ -26,15 +26,28 @@ jobs:
         run: python -m pytest -q
       - name: Đóng gói
         run: >
-          pyinstaller --noconfirm --clean --onefile --name ProductScout --icon assets/icon.ico
+          pyinstaller --noconfirm --clean --onefile --windowed --name ProductScout --icon assets/icon.ico
+          --add-data "assets/icon.ico;assets" --collect-all webview --collect-all pystray --hidden-import clr
           --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input" --collect-data tzdata --collect-all playwright
           app.py
       - name: Thử khởi động .exe (chế độ dòng lệnh, dữ liệu minh họa)
         shell: pwsh
         run: |
           $env:PRODUCT_SCOUT_DATA = "$env:RUNNER_TEMP\scout-data"
-          .\dist\ProductScout.exe --mode sample --sink xlsx
-          if (!(Test-Path "$env:RUNNER_TEMP\scout-data\output\ket_qua.xlsx")) { throw "Không tạo được file kết quả" }
+          Start-Process -FilePath .\dist\ProductScout.exe -ArgumentList "--mode","sample","--sink","xlsx" -Wait
+          if (!(Test-Path "$env:RUNNER_TEMP\scout-data\output\ket_qua.xlsx")) { Get-Content "$env:RUNNER_TEMP\scout-data\cli.log" -ErrorAction SilentlyContinue; throw "Không tạo được file kết quả" }
+      - name: Thử mở cửa sổ ứng dụng (WebView2)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:PRODUCT_SCOUT_DATA = "$env:RUNNER_TEMP\scout-gui"
+          $env:SCOUT_SMOKE_SECONDS = "10"
+          $p = Start-Process -FilePath .\dist\ProductScout.exe -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill(); Write-Host "Hết thời gian chờ cửa sổ" }
+          Get-Content "$env:RUNNER_TEMP\scout-gui\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 40
+          $r = Get-Content "$env:RUNNER_TEMP\scout-gui\smoke_ok.txt" -ErrorAction SilentlyContinue
+          Write-Host "Kết quả: $r"
+          if ("$r" -notlike "webview:*") { throw "Cửa sổ WebView2 không mở được" }
       - uses: actions/upload-artifact@v4
         with:
           name: ProductScout-windows

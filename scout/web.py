@@ -381,6 +381,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, _video_payload())
         if self.path == "/api/fb":
             return self._send(200, _fb_payload())
+        if self.path == "/api/ping":
+            return self._send(200, {"app": "ProductScout", "version": __version__})
+        if self.path == "/api/desktop":
+            from . import desktop
+            return self._send(200, desktop.public_settings())
         if self.path == "/api/agents":
             from .agents import service as ags
             return self._send(200, {"agents": ags.all_public(), "openai": bool(os.environ.get("OPENAI_API_KEY"))})
@@ -424,6 +429,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(202, {"ok": True})
         if self.path.startswith("/api/fb/"):
             return self._fb_post(self.path[len("/api/fb/"):], body)
+        if self.path == "/api/show":
+            if SHOW_HOOK["fn"]:
+                SHOW_HOOK["fn"]()
+            return self._send(200, {"ok": bool(SHOW_HOOK["fn"])})
+        if self.path == "/api/desktop":
+            from . import desktop
+            try:
+                return self._send(200, desktop.save_settings(body))
+            except OSError as e:
+                return self._send(400, {"error": f"Không lưu được: {e}"})
         if self.path.startswith("/api/agents/"):
             return self._agent_post(self.path[len("/api/agents/"):], body)
         if self.path == "/api/videos/cancel":
@@ -700,7 +715,8 @@ def _sheet_id(v: str | None) -> str | None:
     return m.group(1) if m else v.strip()
 
 
-def serve(cfg_path=None, port=8765, open_browser=True):
+def start_services(cfg_path=None):
+    """Chuẩn bị file người dùng + lịch tự đăng + 2 agent (dùng chung cho chế độ trình duyệt và cửa sổ riêng)."""
     global CFG_PATH
     CFG_PATH = cfg_path
     ensure_user_files()
@@ -715,15 +731,37 @@ def serve(cfg_path=None, port=8765, open_browser=True):
                  lambda: _saved_conditions(load_config(CFG_PATH)))
     except Exception as e:  # noqa: BLE001
         print("Không khởi động được agent:", e)
+
+
+def make_server(port=8765):
     for p in range(port, port + 20):
         try:
-            srv = ThreadingHTTPServer(("127.0.0.1", p), Handler)
-            break
+            return ThreadingHTTPServer(("127.0.0.1", p), Handler), f"http://127.0.0.1:{p}"
         except OSError:
             continue
-    else:
-        raise SystemExit("Không mở được cổng mạng cục bộ (8765–8784 đều bận)")
-    url = f"http://127.0.0.1:{p}"
+    raise SystemExit("Không mở được cổng mạng cục bộ (8765–8784 đều bận)")
+
+
+def find_running(port=8765, timeout=0.6) -> str:
+    """URL của ProductScout đang chạy sẵn trên máy (để không mở 2 bản), hoặc ''."""
+    import urllib.request
+    for p in range(port, port + 20):
+        url = f"http://127.0.0.1:{p}"
+        try:
+            with urllib.request.urlopen(url + "/api/ping", timeout=timeout) as r:
+                if json.loads(r.read().decode()).get("app") == "ProductScout":
+                    return url
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
+
+SHOW_HOOK = {"fn": None}       # cửa sổ desktop đăng ký hàm "hiện cửa sổ" ở đây
+
+
+def serve(cfg_path=None, port=8765, open_browser=True):
+    start_services(cfg_path)
+    srv, url = make_server(port)
     print("=" * 60)
     print(f"  Product Scout {__version__} đang chạy tại {url}")
     print(f"  Thư mục dữ liệu: {data_dir()}")
@@ -1052,6 +1090,12 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
   <div class="muted" id="s_sa"></div>
   <label>Mặc định xuất ra</label><select id="s_sink"><option value="google">Google Sheets</option><option value="xlsx">File Excel</option></select>
   <button id="save">Lưu cài đặt</button><div class="muted" id="saved"></div>
+</section>
+<section class="card" id="appcard">
+  <h2>Ứng dụng</h2>
+  <label class="chk"><input type="checkbox" id="ds_tray"> Đóng cửa sổ thì chạy nền ở khay hệ thống (lịch đăng và agent vẫn chạy)</label>
+  <label class="chk"><input type="checkbox" id="ds_auto"> Khởi động cùng Windows (chạy ẩn ở khay khi bật máy)</label>
+  <div class="muted" id="ds_note" style="margin-top:6px"></div>
 </section>
 <section class="card">
   <h2>Hướng dẫn nhanh</h2>
@@ -1458,6 +1502,13 @@ function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=to
   $("pg_wait").innerHTML=wait.slice(0,30).map(x=>`<div class="li"><b>${esc(x.page_name)}</b> · ${esc(x.file)}</div>`).join("")||'<div style="text-align:center;padding:20px">Hàng chờ trống</div>';
   const done=d.queue.filter(x=>x.status==="Đã đăng"||x.status==="Lỗi").sort((a,b)=>(b.posted_at||b.created).localeCompare(a.posted_at||a.created));
   $("pg_done").innerHTML=done.slice(0,20).map(x=>`<div class="li"><span class="st2 ${stc(x.status)}">${esc(x.status)}</span> <b>${esc(x.page_name)}</b> · ${esc(x.file)} ${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">↗</a>`:""}${x.error?`<br><small class="LỖI">${esc(x.error.slice(0,180))}</small>`:""}</div>`).join("")||'<div style="text-align:center;padding:20px">Chưa có bài nào xong</div>';}
+
+// ---------------- Ứng dụng (cửa sổ riêng, khay hệ thống)
+async function loadDesk(){try{const d=await (await fetch("/api/desktop")).json();$("ds_tray").checked=d.tray_on_close;$("ds_auto").checked=d.autostart;
+  $("ds_auto").disabled=!d.windows;$("ds_note").textContent=d.desktop?"Đang chạy dạng ứng dụng (cửa sổ riêng). Thoát hẳn: chuột phải biểu tượng ProductScout ở khay → Thoát hẳn.":"Đang mở trong trình duyệt. Bấm đúp ProductScout.exe để mở dạng cửa sổ riêng."}catch(e){}}
+for(const id of ["ds_tray","ds_auto"])$(id).onchange=async()=>{const r=await post("/api/desktop",{tray_on_close:$("ds_tray").checked,autostart:$("ds_auto").checked});
+  if(!r.ok)alert((await r.json()).error||"Lỗi");loadDesk()};
+loadDesk();
 // ---------------- Agent
 const AG={data:null,timer:null,draft:{}};
 async function agpost(id,a,b){const r=await post(`/api/agents/${id}/${a}`,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}

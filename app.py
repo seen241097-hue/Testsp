@@ -1,7 +1,9 @@
 """Điểm khởi động của ứng dụng ProductScout.exe.
 
-Bấm đúp → mở giao diện trong trình duyệt. Có tham số → chạy dòng lệnh như run.py
-(ví dụ: ProductScout.exe --mode auto --keywords "túi xách nữ" --sink google).
+Bấm đúp → mở ProductScout trong cửa sổ riêng (như ReelHub), có biểu tượng ở khay hệ thống.
+  --tray     khởi động ẩn ở khay (dùng khi bật "Khởi động cùng Windows")
+  --browser  mở giao diện trong trình duyệt như bản cũ
+Tham số khác → chạy dòng lệnh như run.py (vd: ProductScout.exe --mode auto --keywords "túi xách nữ" --sink google).
 """
 import sys
 
@@ -12,17 +14,26 @@ def main():
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
-    if len(sys.argv) > 1 and sys.argv[1] != "--web":
+    args = sys.argv[1:]
+    if args and args[0] not in ("--web", "--browser", "--tray"):
         from run import main as cli
-        from scout.paths import ensure_user_files
+        from scout.paths import data_dir, ensure_user_files
         ensure_user_files()
-        sys.exit(cli(sys.argv[1:]))
-    from scout.web import serve
+        if sys.stdout is None:          # bản .exe dạng cửa sổ không có màn hình đen → ghi ra file
+            sys.stdout = sys.stderr = open(data_dir() / "cli.log", "a", encoding="utf-8")  # noqa: SIM115
+        sys.exit(cli(args))
     try:
-        serve()
+        if args and args[0] in ("--web", "--browser"):
+            from scout.web import serve
+            serve()
+        else:
+            from scout.desktop import run
+            sys.exit(run(hidden=bool(args and args[0] == "--tray")))
     except SystemExit as e:
-        print(e)
-        input("Nhấn Enter để đóng…")
+        if e.code not in (None, 0, 1):
+            from scout.desktop import message
+            message(str(e.code))
+        raise
 
 
 if __name__ == "__main__":
