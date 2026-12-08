@@ -346,7 +346,9 @@ class TestRealBrowser(Base):
         out = w.post_reel(f"fb_{UID}", "501", str(vid), "Túi xinh 😍 #tuixach", headless=True)
         self.assertIn("/501/reels", out["url"])
         self.assertEqual(FakeFB.posted[-1], {"file": "reel_test.mp4", "caption": "Túi xinh 😍 #tuixach"})
-        self.assertTrue(w.ads_token(f"fb_{UID}").startswith("EAAG"))      # quyền đọc quảng cáo từ phiên đăng nhập
+        s = w.ads_token(f"fb_{UID}")                                     # quyền đọc quảng cáo từ phiên đăng nhập
+        self.assertTrue(s["token"].startswith("EAAG"))
+        self.assertIn(f"c_user={UID}", s["cookie"])
         out = w.post_video(f"fb_{UID}", "602", str(vid), "Video bài viết", headless=True)
         self.assertIn("/602/videos", out["url"])
         self.assertEqual(FakeFB.posted[-1], {"kind": "video", "file": "reel_test.mp4", "caption": "Video bài viết"})

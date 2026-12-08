@@ -171,5 +171,30 @@ class TestMonetized(unittest.TestCase):
         self.assertEqual(len(st.data["queue"]), 1)
 
 
+class TestSessionTransport(unittest.TestCase):
+    def test_cookie_and_version_sent(self):
+        seen = {}
+
+        class Resp:
+            def __init__(self, req):
+                seen["url"], seen["h"] = req.full_url, dict(req.header_items())
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b'{"data": [{"id": "act_9", "name": "X", "account_status": 1, "currency": "VND"}]}'
+        t = ads_api.session_transport("c_user=1; xs=abc", "Mozilla/5.0 Chrome/140")
+        a = ads_api.AdsAPI("EAAB", lambda *ar, **kw: t(*ar, **{**kw, "opener": lambda req, timeout: Resp(req)}),
+                           base="https://graph.facebook.com/v21.0")
+        self.assertEqual(a.ad_accounts()[0]["id"], "act_9")
+        self.assertTrue(seen["url"].startswith("https://graph.facebook.com/v21.0/me/adaccounts"))
+        self.assertEqual(seen["h"]["Cookie"], "c_user=1; xs=abc")
+        self.assertIn("Chrome", seen["h"]["User-agent"])
+
+
 if __name__ == "__main__":
     unittest.main()

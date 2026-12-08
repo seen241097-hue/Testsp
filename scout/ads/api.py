@@ -52,12 +52,21 @@ def parse_insights(ins: dict | None) -> dict:
             "cost_per_purchase": round(spend / purchases) if purchases else None}
 
 
+def session_transport(cookie: str, ua: str = ""):
+    """Gửi kèm cookie + trình duyệt của phiên đăng nhập (mã Ads Manager chỉ dùng được trong phiên đó)."""
+    def t(method, url, params=None, data=None, headers=None, timeout=120, opener=None):
+        h = {"Cookie": cookie, "User-Agent": ua or "Mozilla/5.0", "Origin": "https://adsmanager.facebook.com",
+             "Referer": "https://adsmanager.facebook.com/", **(headers or {})}
+        return request(method, url, params=params, data=data, headers=h, timeout=timeout, opener=opener)
+    return t
+
+
 class AdsAPI:
-    def __init__(self, token: str, transport=request):
-        self.token, self.t = token, transport
+    def __init__(self, token: str, transport=request, base: str = BASE):
+        self.token, self.t, self.base = token, transport, base.rstrip("/")
 
     def _get(self, path: str, **params) -> dict:
-        return self.t("GET", f"{BASE}/{path}" if not path.startswith("http") else path,
+        return self.t("GET", f"{self.base}/{path}" if not path.startswith("http") else path,
                       params={**params, "access_token": self.token} if not path.startswith("http") else None)
 
     def _all(self, path: str, **params) -> list[dict]:
@@ -72,7 +81,7 @@ class AdsAPI:
 
     def _post(self, path: str, **data) -> dict:
         body = {k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v) for k, v in data.items()}
-        return self.t("POST", f"{BASE}/{path}", data={**body, "access_token": self.token}, timeout=120)
+        return self.t("POST", f"{self.base}/{path}", data={**body, "access_token": self.token}, timeout=120)
 
     # ---------------------------------------------------------------- đọc
     def me(self) -> dict:
@@ -80,7 +89,7 @@ class AdsAPI:
 
     def ad_accounts(self) -> list[dict]:
         rows = self._all("me/adaccounts", fields="id,account_id,name,account_status,currency,amount_spent,balance,"
-                                                  "spend_cap,timezone_name,business{id,name}", limit=200)
+                                                  "spend_cap,timezone_name", limit=100)
         for r in rows:
             r["status_vi"] = ACCOUNT_STATUS.get(r.get("account_status"), str(r.get("account_status")))
         return rows
@@ -93,7 +102,7 @@ class AdsAPI:
                  "ads": ",campaign_id,adset_id,campaign{name},adset{name},creative{thumbnail_url,effective_object_story_id}"}[level]
         preset = preset if preset in PRESETS else "today"
         fields = f"{base}{extra},insights.date_preset({preset}){{{INSIGHT_FIELDS}}}"
-        rows = self._all(f"{account_id}/{level}", fields=fields, limit=200,
+        rows = self._all(f"{account_id}/{level}", fields=fields, limit=100,
                          effective_status=json.dumps(LIVE_STATUSES))
         out = []
         for r in rows:
@@ -112,7 +121,7 @@ class AdsAPI:
 
     def page_videos(self, page_id: str, page_token: str = "", limit: int = 30) -> list[dict]:
         tok = page_token or self.token
-        d = self.t("GET", f"{BASE}/{page_id}/videos", params={
+        d = self.t("GET", f"{self.base}/{page_id}/videos", params={
             "fields": "id,description,title,created_time,picture,permalink_url,length,post_id",
             "limit": limit, "access_token": tok})
         return [{"id": v["id"], "title": (v.get("title") or v.get("description") or "")[:120], "created": v.get("created_time", "")[:16],

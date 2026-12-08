@@ -14,13 +14,14 @@ from ..facebook import service as fbs
 from ..facebook.graph import GraphError
 from ..paths import data_dir
 from ..util import fmt_vn, now_vn
-from .api import PRESETS, AdsAPI
+from ..facebook.graph import BASE
+from .api import PRESETS, AdsAPI, session_transport
 
 DEFAULT_ALERTS = {"enabled": False, "interval_min": 30, "max_cost_per_message": 0, "no_message_spend": 0,
                   "max_daily_spend": 0, "auto_pause": False, "accounts": []}
 
 _lock = threading.RLock()
-_tokens: dict[str, tuple[str, float]] = {}       # uid → (mã, thời điểm lấy)
+_tokens: dict[str, tuple[dict, float]] = {}      # uid → ({token, cookie, ua, graph}, thời điểm lấy)
 _act_owner: dict[str, str] = {}                  # act_… → uid tài khoản Facebook dùng để đọc
 _api_factory = AdsAPI                            # thay được khi kiểm thử
 _token_getter = None                             # hàm(uid) → mã; mặc định lấy bằng trình duyệt
@@ -55,7 +56,7 @@ def event(text: str, level: str = "OK"):
 
 
 # ---------------------------------------------------------------- quyền truy cập
-def _token_for(uid: str, fresh: bool = False) -> str:
+def _token_for(uid: str, fresh: bool = False) -> dict:
     with _lock:
         cached = _tokens.get(uid)
         if cached and not fresh and time.time() - cached[1] < 3 * 3600:
@@ -68,8 +69,10 @@ def _token_for(uid: str, fresh: bool = False) -> str:
         from ..facebook.browser import worker
         tok = worker().ads_token(f"fb_{uid}")
     elif acc.get("app_id"):
-        tok = fbs.store().account_secrets(uid)[2]
-    if not tok:
+        tok = {"token": fbs.store().account_secrets(uid)[2]}
+    if isinstance(tok, str):
+        tok = {"token": tok}
+    if not tok or not tok.get("token"):
         raise RuntimeError("Tài khoản này chưa có quyền đọc quảng cáo")
     with _lock:
         _tokens[uid] = (tok, time.time())
@@ -77,7 +80,12 @@ def _token_for(uid: str, fresh: bool = False) -> str:
 
 
 def api_for(uid: str) -> AdsAPI:
-    return _api_factory(_token_for(uid))
+    s = _token_for(uid)
+    if _api_factory is not AdsAPI:
+        return _api_factory(s["token"])
+    if s.get("cookie"):
+        return AdsAPI(s["token"], session_transport(s["cookie"], s.get("ua", "")), s.get("graph") or BASE)
+    return AdsAPI(s["token"])
 
 
 def _call(uid: str, fn):
@@ -85,10 +93,14 @@ def _call(uid: str, fn):
     try:
         return fn(api_for(uid))
     except GraphError as e:
-        if e.code != 190:
+        if e.code not in (1, 2, 190, 102):           # mã hết hạn/phiên đổi → lấy lại quyền 1 lần
             raise
         _token_for(uid, fresh=True)
-        return fn(api_for(uid))
+        try:
+            return fn(api_for(uid))
+        except GraphError as e2:
+            raise GraphError(f"{e2} – mở Trình quản lý quảng cáo một lần bằng 'Hiện trình duyệt' ở Acc FB "
+                             f"(đăng nhập/xác minh nếu Facebook hỏi) rồi bấm Kết nối lại", e2.code) from e2
 
 
 def owner(act: str) -> str:

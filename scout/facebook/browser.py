@@ -262,8 +262,9 @@ class BrowserWorker:
                     return tok
         return ""
 
-    def ads_token(self, key: str, headless: bool = True) -> str:
-        """Mã truy cập của Trình quản lý quảng cáo (phiên đăng nhập của tài khoản) – dùng cho phần Quảng cáo."""
+    def ads_token(self, key: str, headless: bool = True) -> dict:
+        """Quyền đọc Trình quản lý quảng cáo từ phiên đăng nhập: {"token", "cookie", "ua"}.
+        Mã của Ads Manager gắn với phiên trình duyệt → mọi lời gọi sau phải gửi kèm cookie phiên đó."""
         def run():
             ctx = self._open(key, headless=headless)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -282,7 +283,10 @@ class BrowserWorker:
                     html = page.content()
                     for tok in dict.fromkeys(re.findall(r"(EAA[A-Za-z0-9]{30,})", html)):
                         if "data" in self._gget(page, f"{GRAPH}/me/adaccounts?limit=1&fields=id&access_token={tok}"):
-                            return tok
+                            cookie = "; ".join(f"{c['name']}={c['value']}" for c in ctx.cookies()
+                                               if c.get("domain", "").endswith(COOKIE_DOMAIN))
+                            return {"token": tok, "cookie": cookie, "ua": page.evaluate("navigator.userAgent"),
+                                    "graph": GRAPH}
                 raise BrowserError("Không lấy được quyền đọc quảng cáo – mở Trình quản lý quảng cáo một lần bằng "
                                    "'Hiện trình duyệt' ở Acc FB rồi thử lại", self._shot(page, "ads"))
             finally:
