@@ -158,7 +158,7 @@ def browser_rescan(acc_id: str, worker=None) -> dict:
     st = store()
     if info.get("name"):
         st.upsert_browser_account(acc_id, info["name"])
-    added, total = st.set_browser_pages(acc_id, pages)
+    added, total = st.set_browser_pages(acc_id, pages, prune=info.get("method") == "token")
     if info.get("method") == "token":
         how = f"cá nhân {info['personal']} + doanh nghiệp {info['business']}"
         if info.get("businesses"):

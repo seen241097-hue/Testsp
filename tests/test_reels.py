@@ -179,6 +179,19 @@ class TestReelsFlow(Base):
         self.st.set_browser_pages(UID, [{"id": "a3", "name": "Chỉ quảng cáo", "tasks": ["ADVERTISE"]}])
         self.assertTrue(P["a3"]["can_post"])                               # quét lại vẫn giữ xác nhận
 
+    def test_me_accounts_without_tasks_and_prune(self):
+        self.st.update_page("501", folder="D:/x")                           # Page cũ có thư mục → giữ, đánh dấu
+        self.st.set_browser_pages(UID, [{"id": "900", "name": "AUDI", "tasks": [], "source": "me"},
+                                        {"id": "901", "name": "Biz", "business": "BM 1"}], prune=True)
+        P = self.st.data["pages"]
+        self.assertEqual((P["900"]["access"], P["900"]["can_post"]), ("direct", True))
+        self.assertNotIn("502", P)                                          # bản ghi cũ không còn thấy, chưa dùng → bỏ
+        self.assertTrue(P["501"]["stale"])
+        raw = json.loads((self.tmp / "facebook.json").read_text(encoding="utf-8"))
+        raw["pages"]["900"].update(access="none", can_post=False)          # dữ liệu do bản 1.3.25 báo nhầm
+        (self.tmp / "facebook.json").write_text(json.dumps(raw), encoding="utf-8")
+        self.assertEqual(Store(self.tmp / "facebook.json").data["pages"]["900"]["access"], "direct")
+
     def test_migrate_old_scan(self):
         raw = json.loads((self.tmp / "facebook.json").read_text(encoding="utf-8"))
         for p in raw["pages"].values():

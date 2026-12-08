@@ -65,6 +65,9 @@ class Store:
             if "access" not in p:                    # dữ liệu quét bằng bản cũ: chưa biết quyền chi tiết
                 p["access"] = "direct" if p.get("can_post") else "unknown"
                 p["can_post"] = True
+            elif p["access"] == "none" and not p.get("tasks") and not p.get("business"):
+                # bản 1.3.25 báo nhầm "Thiếu quyền" cho Page cá nhân khi Facebook không trả danh sách quyền
+                p["access"], p["can_post"] = "direct", True
             if "post_type" not in p:                 # Page cũ đăng qua API trước đây là video thường
                 p["post_type"] = "video" if p.get("method", "api") == "api" else "reel"
             for k, v in DEFAULT_PAGE_SETTINGS.items():
@@ -124,7 +127,9 @@ class Store:
                 raw = pg.get("tasks")
                 tasks = set(raw or [])
                 via_biz = pg.get("business", "") or cur.get("business", "")
-                if tasks & {"CREATE_CONTENT", "MANAGE"}:
+                if tasks & {"CREATE_CONTENT", "MANAGE"} or (not tasks and pg.get("source") == "me"):
+                    # Mã truy cập của Business Suite không trả "tasks"; Page có trong /me/accounts nghĩa là
+                    # tài khoản có vai trò trực tiếp (như ReelHub vẫn đăng được) → coi là đăng được.
                     access = "direct"
                 elif via_biz:
                     access = "business"         # quyền đến từ vai trò trong doanh nghiệp
@@ -141,9 +146,26 @@ class Store:
             self.save()
         return added, len(pages)
 
-    def set_browser_pages(self, acc_id: str, pages: list[dict]) -> tuple[int, int]:
-        """Page quét bằng trình duyệt: mặc định đăng Reels bằng trình duyệt của tài khoản này."""
+    def set_browser_pages(self, acc_id: str, pages: list[dict], prune: bool = False) -> tuple[int, int]:
+        """Page quét bằng trình duyệt: mặc định đăng Reels bằng trình duyệt của tài khoản này.
+        prune=True (quét đầy đủ qua Business Suite): bỏ Page cũ của tài khoản này không còn thấy (vd bản ghi trùng
+        do lần quét cũ đọc từ facebook.com với mã hồ sơ khác) nếu Page đó chưa có thư mục/bài đăng."""
         before = set(self.data["pages"])
+        if prune:
+            seen = {pg["id"] for pg in pages}
+            with self.lock:
+                busy = {q["page_id"] for q in self.data["queue"]}
+                for pid, p in list(self.data["pages"].items()):
+                    if pid in seen or p.get("browser_account") != acc_id:
+                        continue
+                    other_acc = p.get("account_id") and p.get("account_id") != acc_id
+                    if other_acc:
+                        p["browser_account"] = ""
+                    elif not p.get("folder") and pid not in busy:
+                        del self.data["pages"][pid]
+                    else:
+                        p["stale"] = True
+                self.save()
         with self.lock:
             added, total = 0, 0
             for pg in pages:
@@ -155,6 +177,7 @@ class Store:
                                [{**pg, "access_token": token}])
                 p = self.data["pages"][pg["id"]]
                 p["browser_account"] = acc_id
+                p.pop("stale", None)
                 if pg["id"] not in before:
                     p["method"], p["post_type"] = "browser", "reel"
                     added += 1

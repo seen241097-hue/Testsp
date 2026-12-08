@@ -1412,6 +1412,7 @@ const ini=n=>esc((n||"?").trim().slice(0,1).toUpperCase());
 const av=p=>p.picture?`<img class="pav" src="${esc(p.picture)}" referrerpolicy="no-referrer">`:`<span class="pav">${ini(p.name)}</span>`;
 const TASKVI={CREATE_CONTENT:"Tạo nội dung",MANAGE:"Quản lý",MODERATE:"Kiểm duyệt",MESSAGING:"Nhắn tin",ADVERTISE:"Quảng cáo",ANALYZE:"Phân tích",VIEW_MONETIZATION_INSIGHTS:"Xem kiếm tiền",PROFILE_PLUS_FULL_CONTROL:"Toàn quyền"};
 const canLbl=p=>{const t=(p.tasks||[]).map(x=>TASKVI[x]||x).join(", ");
+  if(p.stale)return '<span class="tag t-unk" title="Lần quét gần nhất không còn thấy Page này trong tài khoản">Không còn thấy</span>';
   if(p.post_ok_manual&&p.access==="none")return '<span class="tag t-ok" title="Bạn đã tự xác nhận đăng được">Được</span><br><small class="muted">tự xác nhận</small>';
   if(p.access==="business")return `<span class="tag t-ok" title="Quyền đăng qua doanh nghiệp ${esc(p.business||"")}">Được</span><br><small class="muted">qua DN ${esc(p.business||"")}</small>`;
   if(p.access==="unknown")return '<span class="tag t-unk" title="Facebook không trả về quyền chi tiết của Page này. Vẫn đăng bình thường; nếu thật sự thiếu quyền, lúc đăng sẽ báo lỗi.">Chưa rõ</span><br><small class="muted">vẫn đăng được</small>';

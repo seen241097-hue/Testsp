@@ -216,6 +216,7 @@ class BrowserWorker:
                     info["name"] = me.get("name", "")
                     fields = "id,name,username,access_token,tasks,category,link,picture{url}"
                     for pg in self._gall(page, f"{GRAPH}/me/accounts?fields={fields}&limit=100&access_token={tok}", info):
+                        pg["source"] = "me"              # có trong /me/accounts = tài khoản có vai trò trực tiếp trên Page
                         pages[pg["id"]] = pg
                     info["personal"] = len(pages)
                     for biz in self._gall(page, f"{GRAPH}/me/businesses?fields=id,name&limit=100&access_token={tok}", info):
