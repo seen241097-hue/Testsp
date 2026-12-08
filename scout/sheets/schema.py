@@ -12,12 +12,13 @@ TAB_MARKET = "THỊ TRƯỜNG VN"
 TAB_LOG = "NHẬT KÝ"
 TAB_POSTS = "ĐĂNG BÀI"
 TAB_AGENT = "AGENT"
-TAB_ORDER = [TAB_SUMMARY, TAB_POSTS, TAB_AGENT, TAB_PRODUCTS, TAB_CONFIG, TAB_VIDEOS, TAB_SOURCES, TAB_MARKET, TAB_LOG]
+TAB_ADS = "QUẢNG CÁO"
+TAB_ORDER = [TAB_SUMMARY, TAB_POSTS, TAB_ADS, TAB_AGENT, TAB_PRODUCTS, TAB_CONFIG, TAB_VIDEOS, TAB_SOURCES, TAB_MARKET, TAB_LOG]
 
 STATUS_COLORS = {  # màu nền theo trạng thái / nhãn
     "Ưu tiên test": "#b7e1cd", "Test nhỏ": "#d2e3fc", "Cần xác minh": "#fce8b2", "Tạm bỏ": "#f4c7c3",
     "Đã xác minh đúng mẫu": "#b7e1cd", "Mẫu tương tự": "#f4c7c3",
-    "Đã đăng": "#b7e1cd", "Lỗi": "#f4c7c3", "Agent Đăng video": "#e8dcf5", "Agent Tìm kiếm": "#d9ead3",
+    "Đã đăng": "#b7e1cd", "Lỗi": "#f4c7c3", "Agent Đăng video": "#e8dcf5", "Đang chạy": "#b7e1cd", "Tạm dừng": "#eeeeee", "Bị từ chối": "#f4c7c3", "Agent Tìm kiếm": "#d9ead3",
     "OK": "#b7e1cd", "LỖI": "#f4c7c3", "BỎ QUA": "#eeeeee", "THÀNH CÔNG SAU THỬ LẠI": "#fce8b2",
 }
 
@@ -143,4 +144,13 @@ AGENT = Tab(TAB_AGENT, "ID dòng", (
     Col("ID dòng", width=150), Col("Ghi chú", manual=True, width=200),
 ), mode="append", sort_by="ID dòng", sort_text=True)
 
-ALL_TABS = {t.name: t for t in (SUMMARY, POSTS, AGENT, PRODUCTS, CONFIG, VIDEOS, SOURCES, MARKET, LOG)}
+ADS = Tab(TAB_ADS, "ID dòng", (
+    Col("Ngày xuất", "datetime", width=130), Col("Người xuất", width=110), Col("Khoảng thời gian", width=100),
+    Col("Tài khoản QC", width=170), Col("Cấp", width=90), Col("Tên", width=300), Col("Trạng thái", color=True, width=110),
+    Col("Ngân sách ngày", "money", width=110), Col("Chi tiêu", "money", width=110), Col("Hiển thị", "int", width=90),
+    Col("CPM", "money", width=90), Col("CTR (%)", "float", width=70), Col("Lượt nhấp", "int", width=80),
+    Col("Tin nhắn", "int", width=80), Col("Giá mỗi tin nhắn", "money", width=110), Col("Đơn mua", "int", width=80),
+    Col("Giá mỗi đơn", "money", width=100), Col("ID", width=150), Col("ID dòng", width=220), Col("Ghi chú", manual=True, width=200),
+), sort_by="ID dòng", sort_text=True)
+
+ALL_TABS = {t.name: t for t in (SUMMARY, POSTS, ADS, AGENT, PRODUCTS, CONFIG, VIDEOS, SOURCES, MARKET, LOG)}

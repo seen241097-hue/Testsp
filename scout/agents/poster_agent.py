@@ -72,7 +72,8 @@ class PosterAgent(Agent):
         return f"{now:%Y-%m-%d}|{iv}|{slot}"
 
     def precheck(self):
-        pages = [p for p in self.store.data["pages"].values() if p.get("enabled") and p.get("can_post")]
+        pages = [p for p in self.store.data["pages"].values()
+                 if p.get("enabled") and p.get("can_post") and not self.store.excluded(p["id"])]
         if not pages:
             return "chưa có Page nào bật đăng"
         if not any(p.get("rights_ok") and p.get("folder") for p in pages):
@@ -102,6 +103,8 @@ class PosterAgent(Agent):
             return "Không có Page này"
         if not page.get("enabled"):
             return "Page đang tắt đăng bài"
+        if self.store.excluded(page_id):
+            return self.store.excluded(page_id)
         if not page.get("rights_ok"):
             return "Người dùng chưa xác nhận quyền đăng video của thư mục nguồn Page này"
         now = now_vn()

@@ -29,6 +29,7 @@ POST_COMPOSER_URL = os.environ.get("SCOUT_FB_POST_COMPOSER",
                                    "https://business.facebook.com/latest/composer/?asset_id={page_id}")
 ADD_MEDIA_RE = re.compile(r"(Thêm ảnh\/video|Ảnh\/video|Thêm video|Add photo\/video|Photo\/video|Add video)", re.I)
 PAGES_URL = os.environ.get("SCOUT_FB_PAGES_URL", "https://business.facebook.com/content_management")
+ADS_URLS = ["https://adsmanager.facebook.com/adsmanager/manage/campaigns", "https://business.facebook.com/adsmanager/manage/campaigns"]
 TOKEN_URLS = [PAGES_URL, "https://business.facebook.com/latest/home", "https://business.facebook.com/business_locations",
               "https://adsmanager.facebook.com/adsmanager/manage/campaigns"]
 HOME_URL = os.environ.get("SCOUT_FB_HOME", "https://www.facebook.com/")
@@ -260,6 +261,33 @@ class BrowserWorker:
                 if self._gget(page, f"{GRAPH}/me?fields=id&access_token={tok}").get("id"):
                     return tok
         return ""
+
+    def ads_token(self, key: str, headless: bool = True) -> str:
+        """Mã truy cập của Trình quản lý quảng cáo (phiên đăng nhập của tài khoản) – dùng cho phần Quảng cáo."""
+        def run():
+            ctx = self._open(key, headless=headless)
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            try:
+                if not self._uid(ctx):
+                    raise BrowserError("Tài khoản chưa đăng nhập – bấm 'Đăng nhập lại' ở Acc FB")
+                for url in ADS_URLS:
+                    try:
+                        page.goto(url, wait_until="domcontentloaded", timeout=60000)
+                        page.wait_for_timeout(5000)
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if "checkpoint" in page.url:
+                        raise BrowserError("Facebook yêu cầu xác minh tài khoản – bấm 'Hiện trình duyệt' ở Acc FB",
+                                           self._shot(page, "checkpoint"))
+                    html = page.content()
+                    for tok in dict.fromkeys(re.findall(r"(EAA[A-Za-z0-9]{30,})", html)):
+                        if "data" in self._gget(page, f"{GRAPH}/me/adaccounts?limit=1&fields=id&access_token={tok}"):
+                            return tok
+                raise BrowserError("Không lấy được quyền đọc quảng cáo – mở Trình quản lý quảng cáo một lần bằng "
+                                   "'Hiện trình duyệt' ở Acc FB rồi thử lại", self._shot(page, "ads"))
+            finally:
+                ctx.close()
+        return self.call("Kết nối Trình quản lý quảng cáo", run)
 
     @staticmethod
     def _gget(page, url: str) -> dict:

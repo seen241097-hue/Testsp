@@ -1,0 +1,175 @@
+"""Trình quản lý quảng cáo (Marketing API giả lập), cảnh báo tự tắt, Page bật kiếm tiền bị bỏ khỏi đăng bài."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from scout.ads import api as ads_api  # noqa: E402
+from scout.ads import service as ads  # noqa: E402
+from scout.facebook import service as fbs  # noqa: E402
+from scout.facebook.graph import Graph, GraphError  # noqa: E402
+from scout.facebook.poster import Poster  # noqa: E402
+from scout.facebook.store import Store  # noqa: E402
+
+from tests.test_facebook import make_video  # noqa: E402
+
+INS = {"spend": "300000", "impressions": "25000", "clicks": "410", "cpm": "12000", "ctr": "1.64", "cpc": "731",
+       "actions": [{"action_type": "onsite_conversion.messaging_conversation_started_7d", "value": "12"},
+                   {"action_type": "link_click", "value": "300"}]}
+
+
+class FakeMarketing:
+    def __init__(self):
+        self.posts = []
+        self.fail_190 = 0
+
+    def __call__(self, method, url, params=None, data=None, headers=None, timeout=120, opener=None):
+        if self.fail_190:
+            self.fail_190 -= 1
+            raise GraphError("expired", 190)
+        if method == "POST":
+            self.posts.append((url.rsplit("/", 2)[-2:], dict(data)))
+            tail = url.rsplit("/", 1)[-1]
+            return {"id": {"campaigns": "C9", "adsets": "S9", "adcreatives": "CR9", "ads": "AD9"}.get(tail, "x"), "success": True}
+        if url.endswith("/me/adaccounts"):
+            return {"data": [{"id": "act_1", "name": "TK Túi", "account_status": 1, "currency": "VND", "amount_spent": "5000000"}]}
+        if url.endswith("/act_1/campaigns"):
+            assert "insights.date_preset(last_7d)" in params["fields"] and "ACTIVE" in params["effective_status"]
+            return {"data": [{"id": "C1", "name": "Túi kẹp nách", "status": "ACTIVE", "effective_status": "ACTIVE",
+                              "objective": "OUTCOME_ENGAGEMENT", "daily_budget": "200000", "insights": {"data": [INS]}},
+                             {"id": "C2", "name": "Balo", "status": "PAUSED", "effective_status": "PAUSED"}]}
+        if url.endswith("/act_1/ads"):
+            return {"data": [
+                {"id": "A1", "name": "QC đắt", "status": "ACTIVE", "effective_status": "ACTIVE",
+                 "insights": {"data": [{"spend": "200000", "actions": [{"action_type": "onsite_conversion.messaging_conversation_started_7d", "value": "2"}]}]}},
+                {"id": "A2", "name": "QC không tin", "status": "ACTIVE", "effective_status": "ACTIVE", "insights": {"data": [{"spend": "90000"}]}},
+                {"id": "A3", "name": "QC tốt", "status": "ACTIVE", "effective_status": "ACTIVE",
+                 "insights": {"data": [{"spend": "50000", "actions": [{"action_type": "onsite_conversion.messaging_conversation_started_7d", "value": "5"}]}]}}]}
+        if url.endswith("/P1/videos"):
+            return {"data": [{"id": "V1", "description": "Túi xinh", "created_time": "2026-12-08T03:00:00+0000",
+                              "picture": "https://x/p.jpg", "permalink_url": "/P1/videos/V1/", "post_id": "777"}]}
+        raise AssertionError(url)
+
+
+class TestAdsAPI(unittest.TestCase):
+    def test_read_parse_and_edit(self):
+        t = FakeMarketing()
+        a = ads_api.AdsAPI("TOK", t)
+        self.assertEqual(a.ad_accounts()[0]["status_vi"], "Hoạt động")
+        rows = a.objects("act_1", "campaigns", "last_7d", "VND")
+        r = rows[0]
+        self.assertEqual((r["spend"], r["messages"], r["cost_per_message"], r["daily_budget"]), (300000, 12, 25000, 200000))
+        self.assertEqual(rows[1]["status_vi"], "Tạm dừng")
+        a.set_status("C1", False)
+        a.set_daily_budget("C1", 350000, "VND")
+        a.set_daily_budget("C1", 12.5, "USD")
+        self.assertEqual([p[1].get("status") or p[1].get("daily_budget") for p in t.posts], ["PAUSED", 350000, 1250])
+        self.assertEqual(ads_api.from_minor("1250", "USD"), 12.5)
+
+    def test_create_message_ad_from_posted_video(self):
+        t = FakeMarketing()
+        a = ads_api.AdsAPI("TOK", t)
+        v = a.page_videos("P1")[0]
+        self.assertEqual((v["post_id"], v["url"]), ("777", "https://www.facebook.com/P1/videos/V1/"))
+        res = a.create_message_ad("act_1", "P1", v, name="TN túi", daily_budget=200000, currency="VND",
+                                  age_min=22, age_max=45, genders=[2])
+        self.assertEqual(res, {"campaign_id": "C9", "adset_id": "S9", "creative_id": "CR9", "ad_id": "AD9", "status": "PAUSED"})
+        steps = {p[0][1]: p[1] for p in t.posts}
+        self.assertEqual(steps["campaigns"]["objective"], "OUTCOME_ENGAGEMENT")
+        self.assertEqual(steps["adsets"]["destination_type"], "MESSENGER")
+        self.assertEqual(steps["adsets"]["optimization_goal"], "CONVERSATIONS")
+        self.assertEqual(steps["adsets"]["daily_budget"], 200000)
+        tg = json.loads(steps["adsets"]["targeting"])
+        self.assertEqual((tg["age_min"], tg["genders"], tg["geo_locations"]["countries"]), (22, [2], ["VN"]))
+        self.assertEqual(steps["adcreatives"]["object_story_id"], "P1_777")      # dùng đúng bài đã đăng
+        self.assertEqual(json.loads(steps["ads"]["creative"]), {"creative_id": "CR9"})
+        self.assertEqual(steps["ads"]["status"], "PAUSED")
+
+
+class TestAdsService(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        os.environ["PRODUCT_SCOUT_DATA"] = str(self.tmp)
+        fbs._store, fbs._poster = Store(self.tmp / "facebook.json"), None
+        fbs.store().upsert_browser_account("U1", "Anh Lê")
+        self.t = FakeMarketing()
+        ads._tokens.clear()
+        ads._act_owner.clear()
+        self.got = []
+        ads._token_getter = lambda uid: self.got.append(uid) or "TOK"
+        ads._api_factory = lambda tok: ads_api.AdsAPI(tok, self.t)
+
+    def tearDown(self):
+        ads._token_getter, ads._api_factory = None, ads_api.AdsAPI
+        os.environ.pop("PRODUCT_SCOUT_DATA", None)
+        fbs._store, fbs._poster = None, None
+
+    def test_accounts_token_refresh_and_alerts_autopause(self):
+        accs = ads.accounts()
+        self.assertEqual((accs[0]["id"], accs[0]["fb_account"]), ("act_1", "Anh Lê"))
+        self.t.fail_190 = 1                                   # mã hết hạn → lấy mã mới và gọi lại
+        self.assertEqual(len(ads.objects("act_1", "campaigns", "last_7d", "VND")), 2)
+        self.assertEqual(self.got, ["U1", "U1"])
+        d = ads.load()
+        d["alerts"].update(enabled=True, max_cost_per_message=60000, no_message_spend=80000, max_daily_spend=300000,
+                           auto_pause=True, accounts=[{"id": "act_1", "name": "TK Túi", "currency": "VND"}])
+        ads.save(d)
+        found = ads.check_alerts()
+        self.assertTrue(any("tiêu 340,000" in f for f in found))
+        self.assertTrue(any("QC đắt" in f and "100,000 > 60,000" in f and "ĐÃ TỰ TẮT" in f for f in found))
+        self.assertTrue(any("QC không tin" in f and "ĐÃ TỰ TẮT" in f for f in found))
+        self.assertFalse(any("QC tốt" in f for f in found))
+        paused = [p[0][1] for p in self.t.posts if p[1].get("status") == "PAUSED"]
+        self.assertEqual(sorted(paused), ["A1", "A2"])
+        self.assertEqual(ads.load()["events"][-1]["level"], "CẢNH BÁO")
+
+
+class TestMonetized(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        os.environ["PRODUCT_SCOUT_DATA"] = str(self.tmp)
+        fbs._store, fbs._poster = Store(self.tmp / "facebook.json"), None
+        st = fbs.store()
+        st.upsert_browser_account("U1", "Anh Lê")
+        st.set_browser_pages("U1", [{"id": "M1", "name": "Có tiền", "source": "me", "access_token": "PT1"},
+                                    {"id": "M2", "name": "Không", "source": "me", "access_token": "PT2"},
+                                    {"id": "M3", "name": "Thiếu mã", "source": "me"}])
+
+    def tearDown(self):
+        os.environ.pop("PRODUCT_SCOUT_DATA", None)
+        fbs._store, fbs._poster = None, None
+
+    def test_check_and_exclude_from_posting(self):
+        def t(method, url, params=None, **kw):
+            if "/M1/insights" in url:
+                return {"data": [{"name": "content_monetization_earnings", "values": [{"value": {"microAmount": 1520000}}]}]}
+            raise GraphError("(#100) metric invalid", 100)
+        res = fbs.check_monetization(Graph(t))
+        self.assertEqual(res, {"monetized": 1, "not": 1, "unknown": 1})
+        st = fbs.store()
+        self.assertTrue(st.excluded("M1"))
+        self.assertFalse(st.excluded("M2"))
+        st.bulk_update(["M2"], monetized_manual=True)          # đánh dấu tay
+        self.assertTrue(st.excluded("M2"))
+        st.bulk_update(["M2"], monetized_manual="auto")
+        self.assertFalse(st.excluded("M2"))
+        d = self.tmp / "v"
+        d.mkdir()
+        make_video(d, "a.mp4", b"a" * 4000)
+        st.update_page("M1", folder=str(d), rights_ok=True, caption_mode="original")
+        poster = Poster(st, user="Lan", sleep=lambda s: None)
+        poster.batch(["M1"], 1, publish=False)
+        self.assertEqual(st.data["queue"], [])
+        self.assertTrue(any("kiếm tiền" in e["text"] for e in poster.events))
+        st.data["settings"]["hide_monetized"] = False          # tắt tùy chọn bỏ Page kiếm tiền
+        poster.batch(["M1"], 1, publish=False)
+        self.assertEqual(len(st.data["queue"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

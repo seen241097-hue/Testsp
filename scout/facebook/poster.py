@@ -192,6 +192,10 @@ class Poster:
             page = self.store.data["pages"].get(pid)
             if not page:
                 continue
+            why = self.store.excluded(pid)
+            if why:
+                self._event(f"{page.get('name')}: {why}", "BỎ QUA")
+                continue
             try:
                 items = self.prepare(pid, per_page, approve=publish, caption_mode=caption_mode, post_type=post_type)
                 ids += [i["id"] for i in items]
@@ -245,6 +249,8 @@ class Poster:
                     self.store.data["last_runs"].pop(k, None)
                 self.store.save()
             page = self.store.data["pages"][pid]
+            if self.store.excluded(pid):
+                continue
             try:
                 items = self.prepare(pid, int(page.get("per_run") or 1))
                 done += len(items)

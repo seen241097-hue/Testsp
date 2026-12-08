@@ -30,7 +30,7 @@ DEFAULT_PAGE_SETTINGS = {
     "caption_mode": "ai",       # "ai" (Gemini xem video viết) | "original" (giữ tiêu đề + hashtag gốc của video)
     "post_type": "reel",        # "reel" (Reels) | "video" (video dạng bài viết)
 }
-DEFAULT_SETTINGS = {"no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
+DEFAULT_SETTINGS = {"hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
                     "browser_visible": False, "msg_link": True}
 
 
@@ -193,12 +193,21 @@ class Store:
                     for k, v in settings.items():
                         if k in DEFAULT_PAGE_SETTINGS:
                             p[k] = v
+                        elif k == "monetized_manual":    # đánh dấu tay Page bật kiếm tiền (None = theo kiểm tra)
+                            p[k] = None if v in (None, "", "auto") else bool(v)
                         elif k == "post_ok_manual":      # người dùng tự xác nhận "đăng được" khi app báo sai
                             p[k] = bool(v)
                             p["can_post"] = bool(v) or p.get("access", "direct") != "none"
                     n += 1
             self.save()
         return n
+
+    def excluded(self, page_id: str) -> str:
+        """Lý do không đăng lên Page này (Page bật kiếm tiền khi đang bật 'bỏ Page kiếm tiền'), hoặc ''."""
+        p = self.data["pages"].get(page_id) or {}
+        m = p.get("monetized_manual")
+        on = bool(p.get("monetized")) if m is None else bool(m)
+        return "Page đang bật kiếm tiền (đã bỏ khỏi đăng bài)" if on and self.data["settings"].get("hide_monetized", True) else ""
 
     def posted_on_day(self, page_id: str, day: str) -> list[dict]:
         return [e for entries in self.data["posted"].values() for e in entries

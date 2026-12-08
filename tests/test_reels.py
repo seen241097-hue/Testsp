@@ -268,6 +268,8 @@ class FakeFB(http.server.BaseHTTPRequestHandler):
         J = "application/json"
         if self.path.startswith("/graph/"):
             assert "access_token=EAAG" in self.path
+        if self.path.startswith("/graph/me/adaccounts"):
+            return self._send(json.dumps({"data": [{"id": "act_1"}]}), J)
         if self.path.startswith("/graph/me?"):
             return self._send(json.dumps({"id": UID, "name": "Anh Lê"}), J)
         if self.path.startswith("/graph/me/accounts"):
@@ -311,9 +313,10 @@ class TestRealBrowser(Base):
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{cls.srv.server_port}"
         cls.saved = {k: getattr(fbb, k) for k in ("HOME_URL", "PAGES_URL", "COMPOSER_URL", "GRAPH", "PROFILE_URL",
-                                                  "COOKIE_DOMAIN", "TOKEN_URLS", "POST_COMPOSER_URL")}
+                                                  "COOKIE_DOMAIN", "TOKEN_URLS", "POST_COMPOSER_URL", "ADS_URLS")}
         fbb.HOME_URL, fbb.PAGES_URL, fbb.COMPOSER_URL = f"{base}/home", f"{base}/content", f"{base}/composer?asset_id={{page_id}}"
         fbb.TOKEN_URLS, fbb.POST_COMPOSER_URL = [f"{base}/home", f"{base}/content"], f"{base}/postcomposer?asset_id={{page_id}}"
+        fbb.ADS_URLS = [f"{base}/home", f"{base}/content"]
         fbb.GRAPH, fbb.PROFILE_URL, fbb.COOKIE_DOMAIN = f"{base}/graph", f"{base}/profile?id={{uid}}", "127.0.0.1"
 
     @classmethod
@@ -343,6 +346,7 @@ class TestRealBrowser(Base):
         out = w.post_reel(f"fb_{UID}", "501", str(vid), "Túi xinh 😍 #tuixach", headless=True)
         self.assertIn("/501/reels", out["url"])
         self.assertEqual(FakeFB.posted[-1], {"file": "reel_test.mp4", "caption": "Túi xinh 😍 #tuixach"})
+        self.assertTrue(w.ads_token(f"fb_{UID}").startswith("EAAG"))      # quyền đọc quảng cáo từ phiên đăng nhập
         out = w.post_video(f"fb_{UID}", "602", str(vid), "Video bài viết", headless=True)
         self.assertIn("/602/videos", out["url"])
         self.assertEqual(FakeFB.posted[-1], {"kind": "video", "file": "reel_test.mp4", "caption": "Video bài viết"})

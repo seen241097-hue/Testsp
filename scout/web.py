@@ -64,6 +64,12 @@ def _fb_note(res, label):
     fbs.poster()._event(label + extra)
 
 
+def _fb_note_text(label, res):
+    from .facebook import service as fbs
+    fbs.poster()._event(f"{label}: {res.get('monetized', 0)} Page bật kiếm tiền, {res.get('not', 0)} Page không, "
+                        f"{res.get('unknown', 0)} Page chưa đọc được (thiếu mã Page – quét lại Page hoặc đánh dấu tay)")
+
+
 def _safe(fn, *a):
     try:
         fn(*a)
@@ -387,6 +393,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/desktop":
             from . import desktop
             return self._send(200, desktop.public_settings())
+        if self.path == "/api/ads":
+            from .ads import service as ads
+            from .ads.api import PRESETS
+            d = ads.load()
+            return self._send(200, {"alerts": d["alerts"], "events": list(reversed(d["events"][-80:])),
+                                    "created": list(reversed(d["created"][-30:])), "presets": PRESETS,
+                                    "last_check": d.get("last_check", "")})
         if self.path == "/api/agents":
             from .agents import service as ags
             return self._send(200, {"agents": ags.all_public(), "openai": bool(os.environ.get("OPENAI_API_KEY"))})
@@ -440,6 +453,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, desktop.save_settings(body))
             except OSError as e:
                 return self._send(400, {"error": f"Không lưu được: {e}"})
+        if self.path.startswith("/api/ads/"):
+            return self._ads_post(self.path[len("/api/ads/"):], body)
         if self.path.startswith("/api/agents/"):
             return self._agent_post(self.path[len("/api/agents/"):], body)
         if self.path == "/api/videos/cancel":
@@ -483,6 +498,60 @@ class Handler(BaseHTTPRequestHandler):
                 h.replace(h.with_name("lich_su_san_pham.backup.json"))
             return self._send(200, {"ok": True, "settings": _settings_status()})
         self._send(404, {"error": "not found"})
+
+    def _ads_post(self, action: str, body: dict):
+        from .ads import service as ads
+        try:
+            if action == "accounts":
+                return self._send(200, {"accounts": ads.accounts()})
+            if action == "objects":
+                level = body.get("level") if body.get("level") in ("campaigns", "adsets", "ads") else "campaigns"
+                return self._send(200, {"rows": ads.objects(body["act"], level, body.get("preset") or "today",
+                                                            body.get("currency") or "VND")})
+            if action == "status":
+                return self._send(200, ads.set_status(body["act"], body["id"], bool(body.get("active"))))
+            if action == "budget":
+                return self._send(200, ads.set_budget(body["act"], body["id"], float(body["amount"]), body.get("currency") or "VND"))
+            if action == "videos":
+                return self._send(200, {"videos": ads.page_videos(body["page_id"])})
+            if action == "create":
+                v = body.get("video") or {}
+                if not v.get("id"):
+                    return self._send(400, {"error": "Chọn video trước"})
+                g = body.get("gender")
+                res = ads.create_ad(body["act"], body["page_id"], v, name=str(body.get("name") or "QC tin nhắn")[:180],
+                                    daily_budget=float(body.get("daily_budget") or 0), currency=body.get("currency") or "VND",
+                                    age_min=int(body.get("age_min") or 18), age_max=int(body.get("age_max") or 65),
+                                    genders=[1] if g == "male" else ([2] if g == "female" else None),
+                                    message=str(body.get("message") or ""), active=bool(body.get("active")))
+                return self._send(200, res)
+            if action == "alerts":
+                with ads._lock:
+                    d = ads.load()
+                    a = d["alerts"]
+                    for k in ("enabled", "auto_pause"):
+                        if k in body:
+                            a[k] = bool(body[k])
+                    for k in ("interval_min", "max_cost_per_message", "no_message_spend", "max_daily_spend"):
+                        if k in body:
+                            try:
+                                a[k] = max(0, float(body[k] or 0))
+                            except (TypeError, ValueError):
+                                pass
+                    if isinstance(body.get("accounts"), list):
+                        a["accounts"] = [{"id": str(x.get("id")), "name": str(x.get("name", "")),
+                                          "currency": str(x.get("currency", "VND"))} for x in body["accounts"]][:50]
+                    ads.save(d)
+                return self._send(200, {"ok": True, "alerts": a})
+            if action == "check":
+                return self._send(200, {"found": ads.check_alerts()})
+            if action == "export":
+                where = ads.export_sheet(str(body.get("act_name", "")), body.get("level", "campaigns"),
+                                         body.get("preset", "today"), list(body.get("rows") or []), os.environ.get("SCOUT_USER", ""))
+                return self._send(200, {"ok": True, "where": where})
+        except Exception as e:  # noqa: BLE001
+            return self._send(400, {"error": f"{e}"})
+        return self._send(404, {"error": "not found"})
 
     def _agent_post(self, path: str, body: dict):
         from .agents import service as ags
@@ -549,6 +618,10 @@ class Handler(BaseHTTPRequestHandler):
                 ok = _fb_bg(f"Quét Page · {st.data['accounts'][aid].get('name')}",
                             lambda: _fb_note(fbs.browser_rescan(aid), "Quét Page xong"))
                 return self._send(202 if ok else 409, {"ok": ok, "background": True})
+            if action == "monetize/check":
+                ok = _fb_bg("Kiểm tra Page bật kiếm tiền",
+                            lambda: _fb_note_text("Kiểm tra kiếm tiền xong", fbs.check_monetization()))
+                return self._send(202 if ok else 409, {"ok": ok})
             if action == "browser/add":
                 ok = _fb_bg("Đăng nhập Facebook bằng trình duyệt", lambda: _fb_note(fbs.browser_add_account(), "Đã thêm tài khoản"))
                 return self._send(202 if ok else 409, {"ok": ok})
@@ -561,7 +634,7 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=lambda: _safe(fbs.browser_show, aid, body.get("url", "")), daemon=True).start()
                 return self._send(202, {"ok": True})
             if action == "bulk":
-                allowed = {"group", "owner", "payout", "poster", "method", "post_type", "post_ok_manual", "caption_mode", "enabled", "rights_ok", "note",
+                allowed = {"group", "owner", "payout", "poster", "method", "post_type", "post_ok_manual", "monetized_manual", "caption_mode", "enabled", "rights_ok", "note",
                            "auto_publish", "extra_text", "hashtags", "style"}
                 fields = {k: v for k, v in (body.get("fields") or {}).items() if k in allowed}
                 return self._send(200, {"ok": True, "updated": st.bulk_update(list(body.get("page_ids") or []), **fields)})
@@ -635,7 +708,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "settings":
                 with st.lock:
                     S = st.data["settings"]
-                    for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link"):
+                    for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link", "hide_monetized"):
                         if k in body:
                             S[k] = bool(body[k])
                     for k in ("max_per_page_day", "gap_sec"):
@@ -750,6 +823,11 @@ def start_services(cfg_path=None):
         fbs.poster().start_scheduler()          # lịch tự đăng chạy khi app đang mở
     except Exception as e:  # noqa: BLE001
         print("Không khởi động được lịch tự đăng:", e)
+    try:
+        from .ads import service as ads
+        ads.start_alerts()
+    except Exception as e:  # noqa: BLE001
+        print("Không khởi động được cảnh báo quảng cáo:", e)
     try:
         from .agents import service as ags
         ags.init(_agent_run_products, _agent_run_videos, _agent_history,
@@ -913,14 +991,24 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .glist{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:9px;margin-top:6px}.grow{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
 .grow>span:not(.pav){flex:1}.grow a{cursor:pointer;color:var(--bad)}.grow input{width:auto;margin:0}.gchip{display:inline-block;padding:4px 12px;border-radius:99px;background:#2a2d33;cursor:pointer;font-weight:500;font-size:13px}
 .gchip.on{background:var(--acc);color:#08160f}.gchip small{opacity:.7}a[onclick]{cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:14px}.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.tile small{color:var(--mute);display:block}.tile b{font-size:20px;color:#fff}@media(max-width:1100px){.tiles{grid-template-columns:repeat(3,1fr)}}
+.sw{position:relative;display:inline-block;width:38px;height:21px}.sw input{opacity:0;width:0;height:0}.sw i{position:absolute;inset:0;background:#3a3e45;border-radius:99px;cursor:pointer;transition:.2s}
+.sw i:before{content:"";position:absolute;width:15px;height:15px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}.sw input:checked+i{background:var(--acc)}.sw input:checked+i:before{transform:translateX(17px)}
+input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d18a}
+.vgrid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:12px;max-height:420px;overflow:auto}
+.vpick{display:flex;gap:10px;border:1px solid var(--line);border-radius:10px;padding:8px;cursor:pointer;font-size:13px}.vpick img{width:70px;height:90px;object-fit:cover;border-radius:6px;flex:none}
+.vpick.on{border-color:var(--acc);background:var(--acc2)}
 </style></head><body>
 <aside class="side">
  <div class="brand"><span class="logo">◎</span> MKT-<b>TALLC</b></div>
  <nav id="nav">
   <div class="sec">Quản lý</div>
-  <a data-nav="acc"><i>🌐</i>Acc FB</a><a data-nav="pmgr"><i>▦</i>Quản lý Page</a><a data-nav="staff"><i>👥</i>Nhân sự</a>
+  <a data-nav="acc"><i>🌐</i>Acc FB</a><a data-nav="pmgr"><i>▦</i>Quản lý Page</a><a data-nav="groups"><i>🗂</i>Nhóm trang</a><a data-nav="staff"><i>👥</i>Nhân sự</a>
   <div class="sec">Đăng bài</div>
   <a data-nav="post"><i>➤</i>Post bài</a><a data-nav="prog"><i>〰</i>Tiến trình <span id="nprog" class="cnt"></span></a><a data-nav="review"><i>✎</i>Duyệt nội dung <span id="qcount" class="cnt"></span></a>
+  <div class="sec">Quảng cáo</div>
+  <a data-nav="ads"><i>📊</i>Trình quản lý QC</a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
   <div class="sec">Tự động</div>
@@ -994,10 +1082,12 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
    <select id="mg_g" class="sm" style="width:auto"></select><select id="mg_who" class="sm" style="width:auto"></select>
    <span class="muted" id="mg_count" style="margin-left:auto"></span></div>
   <div class="bulk" id="mg_bulk"><b id="mg_sel">0 Page đã chọn</b>
-   <select id="bk_field" class="sm" style="width:auto"><option value="group">Gán nhóm</option><option value="poster">Người post</option><option value="owner">Chủ sở hữu</option><option value="payout">Cầm payout</option><option value="post_type">Loại bài</option><option value="method">Cách đăng</option><option value="caption_mode">Nguồn mô tả</option><option value="enabled">Bật/tắt đăng</option><option value="rights_ok">Xác nhận quyền đăng video</option><option value="post_ok_manual">Đánh dấu Page đăng được</option></select>
+   <select id="bk_field" class="sm" style="width:auto"><option value="group">Gán nhóm</option><option value="poster">Người post</option><option value="owner">Chủ sở hữu</option><option value="payout">Cầm payout</option><option value="post_type">Loại bài</option><option value="method">Cách đăng</option><option value="caption_mode">Nguồn mô tả</option><option value="enabled">Bật/tắt đăng</option><option value="rights_ok">Xác nhận quyền đăng video</option><option value="post_ok_manual">Đánh dấu Page đăng được</option><option value="monetized_manual">Đánh dấu bật kiếm tiền</option></select>
    <select id="bk_val" class="sm" style="width:auto"></select>
    <button class="sm" id="bk_go" style="width:auto;margin:0;padding:6px 14px">Áp dụng</button>
-   <button class="ghost sm" id="bk_dirs" style="width:auto;margin:0;padding:6px 14px">📁 Tạo thư mục theo tên Page</button></div>
+   <button class="ghost sm" id="bk_dirs" style="width:auto;margin:0;padding:6px 14px">📁 Tạo thư mục theo tên Page</button>
+   <button class="sm" id="bk_newgrp" style="width:auto;margin:0;padding:6px 14px">＋ Tạo nhóm</button>
+   <button class="ghost sm" id="bk_money" style="width:auto;margin:0 0 0 auto;padding:6px 14px">💰 Kiểm tra Page bật kiếm tiền</button></div>
   <div class="tbl"><table><thead><tr><th style="width:28px"><input type="checkbox" id="mg_all"></th><th>Page</th><th>Nhóm</th><th>Đăng bài</th><th>Cách đăng</th><th>Thư mục nguồn</th><th class="num">Hôm nay</th><th>Người post</th><th>Ghi chú</th></tr></thead><tbody id="mg_rows"></tbody></table></div>
  </section>
  <section id="fb_groups" class="fbsec hide">
@@ -1067,6 +1157,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
   <label class="chk"><input type="checkbox" id="lm_vis"> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</label>
   <label class="chk"><input type="checkbox" id="lm_msg"> Thêm dòng "📩 Nhắn tin cho shop: m.me/…" cuối mô tả</label>
   <label class="chk"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label>
+  <label class="chk"><input type="checkbox" id="lm_money"> Bỏ Page đang bật kiếm tiền khỏi đăng bài (không hiện ở Tạo bài đăng, lịch và Agent bỏ qua)</label>
   <button id="lm_save" style="width:auto;padding:9px 20px">Lưu</button>
  </section>
  <section id="fb_prog" class="fbsec hide">
@@ -1111,6 +1202,48 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
   <div class="card"><h2>Kết quả</h2><div id="loc" class="muted">Chưa chạy.</div><div id="seen"></div><div id="res"></div></div>
   <div class="card" style="margin-top:16px"><h2>Tiến độ & nguồn lỗi</h2><div class="log" id="log"></div></div>
 </section>
+</div>
+<div id="v_ads" class="hide">
+ <div class="card"><div class="frow" style="margin-top:0">
+  <span class="flab">Tài khoản quảng cáo</span><select id="ad_act" style="max-width:380px"><option value="">— bấm Kết nối —</option></select>
+  <button class="sm" id="ad_conn" style="width:auto;margin:0;padding:7px 14px">Kết nối / tải lại tài khoản</button>
+  <span class="chips" data-g="adp"></span>
+  <button class="ghost sm" id="ad_ref" style="width:auto;margin:0 0 0 auto;padding:7px 14px">⟳ Làm mới</button>
+  <button class="ghost sm" id="ad_exp" style="width:auto;margin:0;padding:7px 14px">⬇ Xuất Google Sheets</button></div>
+  <div class="muted" id="ad_info" style="margin-top:6px">App dùng phiên đăng nhập Facebook trong Acc FB để đọc Trình quản lý quảng cáo – lần đầu mất khoảng 30 giây.</div></div>
+ <section id="ad_list" class="adsec">
+  <div class="tiles" id="ad_tiles"></div>
+  <div class="card" style="margin-top:14px"><div class="frow" style="margin-top:0"><input id="ad_q" placeholder="Tìm theo tên…" style="max-width:260px">
+   <label class="chk" style="margin:0"><input type="checkbox" id="ad_live"> Chỉ đang chạy</label><span class="muted" id="ad_cnt" style="margin-left:auto"></span></div>
+   <div class="tbl"><table><thead><tr><th style="width:54px">Bật</th><th>Tên</th><th>Trạng thái</th><th class="num">Ngân sách ngày</th><th class="num">Chi tiêu</th><th class="num">Hiển thị</th><th class="num">CPM</th><th class="num">CTR</th><th class="num">Nhấp</th><th class="num">Tin nhắn</th><th class="num">Giá/tin nhắn</th><th class="num">Đơn</th><th class="num">Giá/đơn</th></tr></thead><tbody id="ad_rows"><tr><td colspan="13" class="muted" style="text-align:center;padding:30px">Chọn tài khoản quảng cáo.</td></tr></tbody></table></div></div>
+ </section>
+ <section id="ad_new" class="adsec hide"><div class="card">
+  <h2>Tạo quảng cáo tin nhắn từ video đã đăng</h2><div class="muted">Chiến dịch Tương tác → tối ưu cuộc trò chuyện Messenger, nút "Gửi tin nhắn". Mặc định tạo ở trạng thái <b>tạm dừng</b> để bạn kiểm tra rồi bật.</div>
+  <div class="frow"><span class="flab">Page</span><select id="an_page" style="max-width:380px"></select><button class="sm" id="an_load" style="width:auto;margin:0;padding:7px 14px">Tải video của Page</button></div>
+  <div id="an_videos" class="vgrid2"></div>
+  <div class="agset" style="max-width:820px;margin-top:10px">
+   <div><label>Tên chiến dịch</label><input id="an_name"></div>
+   <div><label>Ngân sách mỗi ngày (theo tiền của tài khoản QC)</label><input id="an_budget" type="number" min="0" value="200000"></div>
+   <div><label>Tuổi từ</label><input id="an_amin" type="number" value="22"></div><div><label>đến</label><input id="an_amax" type="number" value="55"></div>
+   <div><label>Giới tính</label><select id="an_gender"><option value="">Tất cả</option><option value="female">Nữ</option><option value="male">Nam</option></select></div>
+   <div><label>Nội dung kèm (khi video chưa có bài viết)</label><input id="an_msg" placeholder="để trống = dùng mô tả video"></div></div>
+  <label class="chk"><input type="checkbox" id="an_active"> Bật chạy ngay (bỏ tick = tạo ở trạng thái tạm dừng)</label>
+  <button id="an_go" style="width:auto;padding:10px 22px">Tạo quảng cáo</button><div id="an_res" class="muted" style="margin-top:8px"></div>
+  <h3 style="margin-top:18px">Đã tạo gần đây</h3><div id="an_created" class="muted"></div></div>
+ </section>
+ <section id="ad_alert" class="adsec hide"><div class="card">
+  <h2>Cảnh báo tự động</h2><div class="muted">App kiểm tra quảng cáo đang chạy hôm nay theo chu kỳ (khi app đang mở) và ghi cảnh báo; bật "tự tắt" để app tạm dừng quảng cáo vượt ngưỡng.</div>
+  <label class="chk"><input type="checkbox" id="al_on"> Bật cảnh báo</label>
+  <div class="agset" style="max-width:820px">
+   <div><label>Kiểm tra mỗi (phút)</label><input id="al_int" type="number" min="10"></div>
+   <div><label>Giá mỗi tin nhắn tối đa (0 = bỏ qua)</label><input id="al_cpm" type="number" min="0"></div>
+   <div><label>Tiêu bao nhiêu mà chưa có tin nhắn thì báo (0 = bỏ qua)</label><input id="al_nomsg" type="number" min="0"></div>
+   <div><label>Tổng chi tiêu tối đa mỗi ngày của 1 tài khoản (0 = bỏ qua)</label><input id="al_day" type="number" min="0"></div></div>
+  <label class="chk"><input type="checkbox" id="al_auto"> Tự tắt quảng cáo vượt ngưỡng giá mỗi tin nhắn / tiêu mà chưa có tin nhắn</label>
+  <div><b>Tài khoản theo dõi</b> <span class="muted">(bấm Kết nối ở trên để hiện danh sách)</span></div><div id="al_accs" class="muted" style="margin-top:6px"></div>
+  <div class="frow"><button id="al_save" style="width:auto;margin:0;padding:9px 20px">Lưu</button><button class="ghost" id="al_now" style="width:auto;margin:0;padding:9px 20px">Kiểm tra ngay</button><span class="muted" id="al_last"></span></div>
+  <h3 style="margin-top:18px">Nhật ký quảng cáo</h3><div class="log" id="al_log"></div></div>
+ </section>
 </div>
 <div id="v_ag" class="hide">
  <div class="note" style="margin:0 0 14px" id="agnote"></div>
@@ -1176,17 +1309,21 @@ const NAV={
  post:{t:"Post bài",v:"fb",subs:[["Tạo bài đăng",["fb_post"]],["Lịch đăng",["fb_sched"]],["Giới hạn đăng bài",["fb_limits"]]]},
  prog:{t:"Tiến trình",v:"fb",subs:[["Đợt đăng",["fb_prog"]],["Hoạt động",["fb_log"]]]},
  review:{t:"Duyệt nội dung",v:"fb",subs:[["Hàng chờ duyệt",["fb_queue"]]]},
+ groups:{t:"Nhóm trang",v:"fb",subs:[["Nhóm trang",["fb_groups"]]]},
+ ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
 function nav(key,sub){const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
-  for(const v of ["vid","run","set","fb","ag"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  for(const v of ["vid","run","set","fb","ag","ads"])$("v_"+v).classList.toggle("hide",v!==n.v);
   $("ptitle").textContent=n.t;
   $("psubs").innerHTML=(n.subs&&n.subs.length>1)?n.subs.map((s,i)=>`<b class="${i===CURSUB?"on":""}" onclick="nav('${key}',${i})">${s[0]}</b>`).join(""):"";
   if(n.v==="fb"){const sec=n.subs[CURSUB];document.querySelectorAll(".fbsec").forEach(x=>x.classList.toggle("hide",!sec[1].includes(x.id)));
     if(sec[2])F.staffMode=sec[2];F.limLoaded=false;if(F.data)renderFb();loadFb()}
   if(n.v==="ag")loadAg();
+  if(n.v==="ads"){const sec=n.subs[CURSUB];document.querySelectorAll(".adsec").forEach(x=>x.classList.toggle("hide",!sec[1].includes(x.id)));
+    if(sec[2]&&A.level!==sec[2]){A.level=sec[2];A.rows=[];}adsOpen()}
   try{localStorage.setItem("scout_nav",key)}catch(e){}}
 function tab(name){nav(name==="fb"?"acc":name)}
 document.querySelectorAll("[data-nav]").forEach(a=>a.onclick=e=>{e.preventDefault();nav(a.dataset.nav)});
@@ -1434,6 +1571,7 @@ function fillSelects(d){
    f==="post_type"?opt("reel","Reels")+opt("video","Video dạng bài viết"):
    f==="caption_mode"?opt("original","Giữ tiêu đề + hashtag gốc")+opt("ai","AI (Gemini) viết"):
    f==="post_ok_manual"?opt("1","Đăng được (app báo sai)")+opt("0","Theo kết quả quét"):
+   f==="monetized_manual"?opt("1","Đang bật kiếm tiền")+opt("0","Không bật kiếm tiền")+opt("auto","Theo kết quả kiểm tra"):
    opt("1","Bật")+opt("0","Tắt");if([...bv.options].some(o=>o.value===old))bv.value=old;}
 function pageFilter(d,q,g,who){q=(q||"").toLowerCase();
   return d.pages.filter(p=>(!q||(p.name+" "+p.id+" "+(p.note||"")).toLowerCase().includes(q))&&(!g||(g==="__none"?!p.group:p.group===g))&&
@@ -1462,7 +1600,7 @@ function renderMgr(d){const rows=pageFilter(d,$("mg_q").value,$("mg_g").value,$(
   if(document.activeElement&&document.activeElement.closest("#mg_rows"))return;
   $("mg_rows").innerHTML=rows.map(p=>`<tr><td><input type="checkbox" data-pid="${esc(p.id)}" ${F.sel.has(p.id)?"checked":""}></td>
    <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted">ID ${esc(p.id)}${p.account_name?" · "+esc(p.account_name):""}</small></span></div></td>
-   <td>${esc(p.group||"—")}</td><td>${canLbl(p)}${p.enabled?"":'<span class="tag">Tắt</span>'}</td>
+   <td>${esc(p.group||"—")}</td><td>${canLbl(p)}${p.enabled?"":'<span class="tag">Tắt</span>'}${monTag(p)?"<br>"+monTag(p):""}</td>
    <td>${methodLbl(p.method,p.post_type)}<br><small class="muted">${p.caption_mode==="original"?"Mô tả gốc":"AI viết"}</small></td>
    <td class="muted" style="max-width:260px;word-break:break-all">${p.folder?esc(p.folder)+`<br><small>${p.exists?p.new+" mới / "+p.videos+" video":"⚠ không tìm thấy"}</small>`:"(chưa có)"}${p.rights_ok?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
    <td class="num">${p.posted_today}</td><td>${esc(p.poster||"—")}</td>
@@ -1473,6 +1611,7 @@ for(const id of ["mg_q","mg_g","mg_who"])$(id).addEventListener("input",()=>rend
 $("bk_field").onchange=()=>fillSelects(F.data);
 $("bk_go").onclick=async()=>{if(!F.sel.size){alert("Tick chọn Page trước");return}const f=$("bk_field").value;let v=$("bk_val").value;
   if(f==="enabled"||f==="rights_ok"||f==="post_ok_manual")v=v==="1";
+  if(f==="monetized_manual")v=v==="auto"?"auto":v==="1";
   if(f==="rights_ok"&&v&&!confirm(`Xác nhận bạn có quyền đăng các video trong thư mục của ${F.sel.size} Page này (video tự quay hoặc được chủ sở hữu cho phép)?`))return;
   const j=await fbpost("bulk",{page_ids:[...F.sel],fields:{[f]:v}});loadFb();alert(`Đã cập nhật ${j.updated} Page`)};
 $("bk_dirs").onclick=async()=>{if(!F.sel.size){alert("Tick chọn Page trước");return}
@@ -1523,13 +1662,16 @@ for(const id of ["st_q","st_g"])$(id).addEventListener("input",()=>renderStaff(F
 $("st_add").onclick=async()=>{const n=$("st_new").value.trim();if(!n)return;await fbpost("staff/add",{name:n});$("st_new").value="";loadFb()};
 // Post bài – Tạo Reels
 F.rp=new Set();
-function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_ok);return rows}
+function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_ok);
+  if(d.settings.hide_monetized!==false)rows=rows.filter(p=>!isMon(p));return rows}
 function renderPost(d){
   $("rp_groups").innerHTML=d.groups.length?'<span class="flab">Chọn nhanh cả nhóm:</span>'+d.groups.map(g=>{const ids=d.pages.filter(p=>p.group===g).map(p=>p.id);const all=ids.length&&ids.every(i=>F.rp.has(i));
     return `<b class="gchip ${all?"on":""}" onclick="rpGroup('${esc(g)}')">${esc(g)} <small>${ids.length}</small></b>`}).join(""):'<span class="muted">Mẹo: tạo nhóm ở Quản lý Page → Nhóm trang để chọn đăng cả nhóm một lần.</span>';
   if(!$("rp_root").value&&d.settings.root_folder)$("rp_root").value=d.settings.root_folder;
   const rows=rpRows(d),per=Math.max(1,+$("rp_per").value||1),cap=+d.settings.max_per_page_day||0;
-  $("rp_tot").textContent=d.pages.length;$("rp_n").textContent=F.rp.size;
+  const nmon=d.settings.hide_monetized!==false?d.pages.filter(isMon).length:0;
+  $("rp_tot").textContent=d.pages.length-nmon+(nmon?` · đã bỏ ${nmon} Page bật kiếm tiền`:"");
+  d.pages.filter(isMon).forEach(p=>d.settings.hide_monetized!==false&&F.rp.delete(p.id));$("rp_n").textContent=F.rp.size;
   const sel=d.pages.filter(p=>F.rp.has(p.id));const reels=sel.reduce((s,p)=>s+Math.min(per,p.new||0,cap?Math.max(0,cap-p.posted_today):99),0);
   $("rp_sum").textContent=`${sel.length} Page · khoảng ${reels} bài`;
   if(document.activeElement&&document.activeElement.closest("#rp_rows"))return;
@@ -1574,9 +1716,9 @@ $("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Thời điể
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="lich_dang.csv";a.click()};
 // Giới hạn
 function renderLimits(d){F.limLoaded=true;const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
-  $("lm_trash").checked=!!s.trash_posted;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false}
+  $("lm_trash").checked=!!s.trash_posted;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false}
 $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_max").value,gap_sec:$("lm_gap").value,trash_posted:$("lm_trash").checked,
-  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
+  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
 // Tiến trình
 function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=tot?Math.round((b.done+b.error)/tot*100)+"%":"0";
   $("pg_sum").innerHTML=tot?`<b>${b.done+b.error}/${tot} bài</b> · <span style="color:var(--acc)">${b.done} đã đăng</span> · <span class="LỖI">${b.error} lỗi</span> · ${b.waiting} đang chờ · bắt đầu ${esc(b.started)}${b.by?" bởi "+esc(b.by):""}`:"Chưa có đợt đăng nào. Vào Post bài → Tạo bài đăng.";
@@ -1599,6 +1741,88 @@ async function loadDesk(){try{const d=await (await fetch("/api/desktop")).json()
 for(const id of ["ds_tray","ds_auto"])$(id).onchange=async()=>{const r=await post("/api/desktop",{tray_on_close:$("ds_tray").checked,autostart:$("ds_auto").checked});
   if(!r.ok)alert((await r.json()).error||"Lỗi");loadDesk()};
 loadDesk();
+// ---------------- Page bật kiếm tiền + tạo nhóm nhanh
+const isMon=p=>p.monetized_manual==null?!!p.monetized:!!p.monetized_manual;
+const monTag=p=>isMon(p)?`<span class="tag t-mon" title="${p.monetized_manual!=null?"Đánh dấu tay":"Có thu nhập nội dung trong 90 ngày"}">💰 Bật kiếm tiền</span>`:"";
+$("bk_money").onclick=async()=>{if(!confirm("Kiểm tra toàn bộ Page xem Page nào đang bật kiếm tiền (có thu nhập nội dung 90 ngày gần nhất)? Mất 1–3 phút."))return;
+  await fbpost("monetize/check",{});alert("Đang kiểm tra. Kết quả hiện ở Tiến trình → Hoạt động; Page bật kiếm tiền có nhãn 💰.");loadFb()};
+$("bk_newgrp").onclick=async()=>{const n=(prompt(F.sel.size?`Tên nhóm mới (sẽ thêm ${F.sel.size} Page đang chọn vào nhóm):`:"Tên nhóm mới:")||"").trim();if(!n)return;
+  await fbpost("group/add",{name:n});if(F.sel.size)await fbpost("bulk",{page_ids:[...F.sel],fields:{group:n}});await loadFb();alert(`Đã tạo nhóm "${n}"`+(F.sel.size?` và thêm ${F.sel.size} Page`:""))};
+// ---------------- Trình quản lý quảng cáo
+const A={accounts:[],act:"",preset:"today",level:"campaigns",rows:[],info:null,busy:false};
+const money=(v,c)=>v==null||v===""?"—":Number(v).toLocaleString("vi-VN",{maximumFractionDigits:c==="VND"||!c?0:2});
+function curAcc(){return A.accounts.find(a=>a.id===A.act)||{}}
+async function adpost(a,b){const r=await post("/api/ads/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"Lỗi");return j}
+async function adsOpen(){if(!$("ad_act").options.length||!A.presetsDone){const d=await (await fetch("/api/ads")).json();A.cfg=d;
+   document.querySelector('.chips[data-g="adp"]').innerHTML=Object.entries(d.presets).map(([k,v])=>`<b data-v="${k}" class="${k===A.preset?"on":""}">${v}</b>`).join("");A.presetsDone=1;renderAlerts()}
+  if(!A.accounts.length&&!A.busy)adsConnect();else if(A.act)adsLoad();renderNew()}
+async function adsConnect(){A.busy=true;$("ad_info").textContent="Đang kết nối Trình quản lý quảng cáo bằng phiên đăng nhập Facebook… (lần đầu khoảng 30 giây)";
+  try{const j=await adpost("accounts");A.accounts=j.accounts;
+   $("ad_act").innerHTML=A.accounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.currency)} · ${esc(a.status_vi)}${a.fb_account?" · "+esc(a.fb_account):""}</option>`).join("")||'<option value="">Không có tài khoản quảng cáo</option>';
+   if(!A.act||!A.accounts.some(a=>a.id===A.act))A.act=(A.accounts.find(a=>a.account_status===1)||A.accounts[0]||{}).id||"";$("ad_act").value=A.act;
+   $("ad_info").textContent=`${A.accounts.length} tài khoản quảng cáo.`;renderAlerts();if(A.act)adsLoad()}
+  catch(e){$("ad_info").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}finally{A.busy=false}}
+async function adsLoad(){if(!A.act||CUR!=="ads"||NAV.ads.subs[CURSUB][0].startsWith("Tạo")||NAV.ads.subs[CURSUB][0]==="Cảnh báo")return;
+  const a=curAcc();$("ad_rows").innerHTML='<tr><td colspan="13" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
+  $("ad_info").textContent=`${a.name||A.act} · ${a.status_vi||""} · đã tiêu từ trước tới nay ${money((+a.amount_spent||0)/(a.currency==="VND"?1:100),a.currency)} ${a.currency||""}`;
+  try{const j=await adpost("objects",{act:A.act,level:A.level,preset:A.preset,currency:a.currency});A.rows=j.rows;renderAds()}
+  catch(e){$("ad_rows").innerHTML=`<tr><td colspan="13" class="LỖI">${esc(e.message)}</td></tr>`}}
+function renderAds(){const a=curAcc(),c=a.currency||"VND",q=$("ad_q").value.toLowerCase(),live=$("ad_live").checked;
+  const rows=A.rows.filter(r=>(!q||(r.name+" "+r.campaign_name+" "+r.adset_name).toLowerCase().includes(q))&&(!live||r.effective_status==="ACTIVE"));
+  const S=k=>rows.reduce((s,r)=>s+(+r[k]||0),0);const sp=S("spend"),msg=S("messages"),imp=S("impressions"),pur=S("purchases");
+  $("ad_tiles").innerHTML=[["Chi tiêu",money(sp,c)+" "+c],["Tin nhắn",money(msg)],["Giá mỗi tin nhắn",msg?money(sp/msg,c):"—"],["Hiển thị",money(imp)],["CPM",imp?money(sp/imp*1000,c):"—"],["Đơn mua",money(pur)]].map(([k,v])=>`<div class="tile"><small>${k}</small><b>${v}</b></div>`).join("");
+  $("ad_cnt").textContent=`${rows.length} mục`;
+  const lvl=A.level,budgetable=lvl!=="ads";
+  $("ad_rows").innerHTML=rows.map(r=>`<tr><td><label class="sw"><input type="checkbox" ${r.status==="ACTIVE"?"checked":""} onchange="adToggle('${r.id}',this)"><i></i></label></td>
+   <td><div class="pcell">${r.thumbnail?`<img class="pav" src="${esc(r.thumbnail)}" referrerpolicy="no-referrer">`:""}<span>${esc(r.name)}<br><small class="muted">${esc([r.campaign_name,r.adset_name].filter(Boolean).join(" › ")||r.objective||"")} · ${esc(r.id)}</small></span></div></td>
+   <td><span class="st2 ${r.effective_status==="ACTIVE"?"done":(r.effective_status==="DISAPPROVED"||r.effective_status==="WITH_ISSUES"?"err":"")}">${esc(r.status_vi)}</span></td>
+   <td class="num">${budgetable&&r.daily_budget!=null?`<input class="sm bud" value="${r.daily_budget}" onkeydown="if(event.key==='Enter')adBudget('${r.id}',this)" onchange="adBudget('${r.id}',this)" title="Sửa rồi Enter để lưu">`:(r.lifetime_budget?money(r.lifetime_budget,c)+"<br><small class='muted'>trọn đời</small>":"—")}</td>
+   <td class="num">${money(r.spend,c)}</td><td class="num">${money(r.impressions)}</td><td class="num">${money(r.cpm,c)}</td><td class="num">${(+r.ctr||0).toFixed(2)}%</td><td class="num">${money(r.clicks)}</td>
+   <td class="num"><b>${money(r.messages)}</b></td><td class="num">${money(r.cost_per_message,c)}</td><td class="num">${money(r.purchases)}</td><td class="num">${money(r.cost_per_purchase,c)}</td></tr>`).join("")
+   ||'<tr><td colspan="13" class="muted" style="text-align:center;padding:30px">Không có mục nào trong khoảng thời gian này.</td></tr>';}
+window.adToggle=async(id,el)=>{const on=el.checked;if(!confirm(`${on?"BẬT":"TẮT"} mục này trên Facebook?`)){el.checked=!on;return}
+  try{await adpost("status",{act:A.act,id,active:on});const r=A.rows.find(x=>x.id===id);if(r){r.status=on?"ACTIVE":"PAUSED"}}catch(e){el.checked=!on;alert(e.message)}};
+window.adBudget=async(id,el)=>{const r=A.rows.find(x=>x.id===id);const v=+el.value;if(!r||!v||v===r.daily_budget)return;const c=curAcc().currency||"VND";
+  if(!confirm(`Đổi ngân sách ngày từ ${money(r.daily_budget,c)} thành ${money(v,c)} ${c}?`)){el.value=r.daily_budget;return}
+  try{await adpost("budget",{act:A.act,id,amount:v,currency:c});r.daily_budget=v;el.style.borderColor="var(--acc)"}catch(e){el.value=r.daily_budget;alert(e.message)}};
+document.querySelector('.chips[data-g="adp"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;A.preset=b.dataset.v;
+  b.parentNode.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));adsLoad()});
+$("ad_act").onchange=()=>{A.act=$("ad_act").value;adsLoad()};$("ad_conn").onclick=adsConnect;$("ad_ref").onclick=adsLoad;
+for(const id of ["ad_q","ad_live"])$(id).addEventListener("input",renderAds);
+$("ad_exp").onclick=async()=>{if(!A.rows.length){alert("Chưa có số liệu để xuất");return}
+  try{const j=await adpost("export",{act_name:curAcc().name||A.act,level:A.level,preset:A.preset,rows:A.rows});alert("Đã ghi vào tab QUẢNG CÁO ("+(j.where.includes("Google")?"Google Sheets":"Excel")+")")}catch(e){alert(e.message)}};
+// Tạo QC từ video
+A.video=null;
+function renderNew(){const pages=(F.data&&F.data.pages)||[];const sel=$("an_page"),v=sel.value;
+  sel.innerHTML=pages.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")||'<option value="">Chưa có Page – vào Acc FB</option>';if(v)sel.value=v;
+  const cr=(A.cfg&&A.cfg.created)||[];$("an_created").innerHTML=cr.map(x=>`<div>${esc(x.time)} · <b>${esc(x.name||"")}</b> · ${esc(x.act)} · ${x.status==="ACTIVE"?"đang chạy":"tạm dừng"}</div>`).join("")||"Chưa có.";
+  if(!F.data)fetch("/api/fb").then(r=>r.json()).then(r=>{F.data=r;renderNew()})}
+$("an_load").onclick=async()=>{const pid=$("an_page").value;if(!pid)return;$("an_videos").innerHTML='<div class="muted">Đang tải video…</div>';
+  try{const j=await adpost("videos",{page_id:pid});A.vids=j.videos;A.video=null;
+   $("an_videos").innerHTML=j.videos.map((v,i)=>`<div class="vpick" onclick="anPick(${i})" id="vp_${i}">${v.picture?`<img src="${esc(v.picture)}" referrerpolicy="no-referrer">`:""}<div><b>${esc(v.title||"(không tiêu đề)")}</b><br><small class="muted">${esc(v.created)}</small> ${v.url?`<a href="${esc(v.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">xem ↗</a>`:""}</div></div>`).join("")||'<div class="muted">Page chưa có video.</div>'}
+  catch(e){$("an_videos").innerHTML=`<div class="LỖI">${esc(e.message)}</div>`}};
+window.anPick=i=>{A.video=A.vids[i];document.querySelectorAll(".vpick").forEach((x,j)=>x.classList.toggle("on",j===i));
+  if(!$("an_name").value)$("an_name").value=`TN – ${$("an_page").selectedOptions[0].text.slice(0,40)} – ${(A.video.title||"video").slice(0,30)}`};
+$("an_go").onclick=async()=>{if(!A.act){alert("Chọn tài khoản quảng cáo ở trên (bấm Kết nối)");return}if(!A.video){alert("Chọn một video");return}
+  const c=curAcc().currency||"VND",b=+$("an_budget").value,on=$("an_active").checked;if(!b){alert("Nhập ngân sách");return}
+  if(!confirm(`Tạo chiến dịch tin nhắn "${$("an_name").value}" trên ${curAcc().name}\nNgân sách ${money(b,c)} ${c}/ngày · ${on?"CHẠY NGAY (bắt đầu tiêu tiền)":"tạo ở trạng thái tạm dừng"}?`))return;
+  $("an_res").textContent="Đang tạo…";
+  try{const j=await adpost("create",{act:A.act,page_id:$("an_page").value,video:A.video,name:$("an_name").value,daily_budget:b,currency:c,
+    age_min:$("an_amin").value,age_max:$("an_amax").value,gender:$("an_gender").value,message:$("an_msg").value,active:on});
+   $("an_res").innerHTML=`✅ Đã tạo: chiến dịch ${esc(j.campaign_id)}, quảng cáo ${esc(j.ad_id)} (${j.status==="ACTIVE"?"đang chạy":"tạm dừng – bật ở tab Chiến dịch"})`;
+   A.cfg=await (await fetch("/api/ads")).json();renderNew()}catch(e){$("an_res").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}};
+// Cảnh báo
+function renderAlerts(){const a=(A.cfg||{}).alerts;if(!a)return;$("al_on").checked=a.enabled;$("al_int").value=a.interval_min;$("al_cpm").value=a.max_cost_per_message;
+  $("al_nomsg").value=a.no_message_spend;$("al_day").value=a.max_daily_spend;$("al_auto").checked=a.auto_pause;
+  const watch=new Set((a.accounts||[]).map(x=>x.id));const list=A.accounts.length?A.accounts:(a.accounts||[]);
+  $("al_accs").innerHTML=list.map(x=>`<label class="chk" style="margin:2px 14px 2px 0;display:inline-flex"><input type="checkbox" class="al_acc" value="${esc(x.id)}" data-name="${esc(x.name)}" data-cur="${esc(x.currency||"VND")}" ${watch.has(x.id)?"checked":""}> ${esc(x.name)}</label>`).join("")||"Chưa có.";
+  $("al_last").textContent=A.cfg.last_check?"Lần kiểm tra gần nhất: "+A.cfg.last_check:"";
+  $("al_log").innerHTML=(A.cfg.events||[]).map(e=>`<div class="${esc(e.level.split(" ")[0])}">${esc(e.time)} · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có.</div>'}
+$("al_save").onclick=async()=>{const accs=[...document.querySelectorAll(".al_acc:checked")].map(x=>({id:x.value,name:x.dataset.name,currency:x.dataset.cur}));
+  try{await adpost("alerts",{enabled:$("al_on").checked,interval_min:$("al_int").value,max_cost_per_message:$("al_cpm").value,no_message_spend:$("al_nomsg").value,
+   max_daily_spend:$("al_day").value,auto_pause:$("al_auto").checked,accounts:accs});A.cfg=await (await fetch("/api/ads")).json();renderAlerts();alert("Đã lưu")}catch(e){alert(e.message)}};
+$("al_now").onclick=async()=>{$("al_last").textContent="Đang kiểm tra…";try{const j=await adpost("check");A.cfg=await (await fetch("/api/ads")).json();renderAlerts();
+  alert(j.found.length?j.found.join("\n"):"Không có quảng cáo nào vượt ngưỡng")}catch(e){alert(e.message)}};
 // ---------------- Agent
 const AG={data:null,timer:null,draft:{}};
 async function agpost(id,a,b){const r=await post(`/api/agents/${id}/${a}`,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}

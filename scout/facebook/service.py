@@ -11,6 +11,8 @@ from ..sheets.backends import make_backend
 from ..sheets.merge import merge_table
 from ..sheets.schema import POSTS
 from .content import GeminiVideo
+from .graph import BASE, Graph, GraphError
+from ..util import fmt_vn, now_vn
 from .graph import REQUIRED_PERMS, Graph, GraphError
 from .poster import Poster
 from .store import VIDEO_EXT, Store
@@ -29,6 +31,22 @@ def store() -> Store:
 
 def sheet_logger(row: dict, cfg_path=None):
     append_row(POSTS, row, cfg_path)
+
+
+def append_rows(tab, rows: list[dict], cfg_path=None):
+    """Ghi nhiều dòng một lần (cập nhật dòng trùng 'ID dòng')."""
+    with _sheet_lock:
+        cfg = load_config(cfg_path)
+        if os.environ.get("SCOUT_SINK"):
+            cfg.setdefault("sink", {})["type"] = os.environ["SCOUT_SINK"]
+        try:
+            backend = make_backend(cfg)
+        except Exception:  # noqa: BLE001
+            backend = make_backend(cfg, override="xlsx")
+        h, old = backend.read(tab.name)
+        headers, new_rows, _ = merge_table(tab, h, old, rows)
+        backend.write(tab, headers, new_rows)
+        return type(backend).__name__
 
 
 def append_row(tab, row: dict, cfg_path=None):
@@ -183,6 +201,56 @@ def browser_show(acc_id: str, url: str = "", worker=None):
     from .browser import HOME_URL
     from .browser import worker as get_worker
     (worker or get_worker()).show(f"fb_{acc_id}", url or HOME_URL)
+
+
+# ---------------------------------------------------------------- Page bật kiếm tiền
+def _earned(data: list) -> bool:
+    for m in data or []:
+        for v in m.get("values") or []:
+            val = v.get("value")
+            if isinstance(val, dict):
+                val = val.get("microAmount") or val.get("amount") or sum(x for x in val.values() if isinstance(x, (int, float)))
+            try:
+                if float(val or 0) > 0:
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
+
+
+def check_monetization(graph: Graph | None = None, progress=None) -> dict:
+    """Đánh dấu Page đang bật kiếm tiền: Page có thu nhập nội dung (content_monetization_earnings) trong 90 ngày.
+    Page không đọc được (thiếu mã Page) giữ nguyên; đánh dấu tay luôn được ưu tiên."""
+    g = graph or Graph()
+    st = store()
+    yes = no = unknown = 0
+    pages = list(st.data["pages"].values())
+    for i, p in enumerate(pages):
+        if progress:
+            progress(i, len(pages))
+        tok = st.page_token(p["id"]) if p.get("token") else ""
+        if not tok:
+            unknown += 1
+            continue
+        try:
+            d = g.t("GET", f"{BASE}/{p['id']}/insights", params={
+                "metric": "content_monetization_earnings", "period": "day", "date_preset": "last_90d", "access_token": tok})
+            on = _earned(d.get("data"))
+        except GraphError:
+            on = False                    # Facebook báo chỉ số không có → Page chưa bật kiếm tiền
+        with st.lock:
+            p["monetized"] = on
+            p["monetized_checked"] = fmt_vn(now_vn())
+        yes, no = yes + on, no + (not on)
+    with st.lock:
+        st.data["settings"]["monetize_checked"] = fmt_vn(now_vn())
+        st.save()
+    return {"monetized": yes, "not": no, "unknown": unknown}
+
+
+def is_monetized(p: dict) -> bool:
+    m = p.get("monetized_manual")
+    return bool(p.get("monetized")) if m is None else bool(m)
 
 
 def safe_name(name: str) -> str:

@@ -111,6 +111,19 @@ Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mụ
 - **Nút "Gửi tin nhắn":** API chính thức không gắn được nút này lên bài đăng thường, nên app dùng link m.me trong nội dung. Muốn có nút "Gửi tin nhắn" thật thì phải chạy video đó thành quảng cáo Click-to-Messenger (tốn tiền quảng cáo).
 - **Bản quyền:** đăng lại video của người khác khi chưa được phép có thể bị Facebook gỡ bài, hạn chế kiếm tiền hoặc hạn chế Page.
 
+### Trình quản lý quảng cáo (menu Quảng cáo)
+
+* **Kết nối:** dùng phiên đăng nhập Facebook trong Acc FB (Chrome riêng của app) để đọc Trình quản lý quảng cáo – không cần nhập gì thêm. Mã truy cập chỉ giữ trong bộ nhớ khi app đang mở.
+* **Chiến dịch / Nhóm quảng cáo / Quảng cáo:** chọn tài khoản QC và khoảng thời gian (Hôm nay, Hôm qua, 7 ngày, 30 ngày, Tháng này, Toàn bộ) → ô tổng (chi tiêu, tin nhắn, giá mỗi tin nhắn, hiển thị, CPM, đơn) và bảng chi tiết. **Bật/tắt** bằng công tắc, **sửa ngân sách ngày** ngay trong bảng (Enter để lưu, có hỏi xác nhận). **Xuất Google Sheets** → tab **QUẢNG CÁO**.
+* **Tạo QC từ video:** chọn Page → tải video đã đăng → chọn video → tên, ngân sách/ngày, tuổi, giới tính → tạo chiến dịch **tin nhắn Messenger** (Tương tác → tối ưu cuộc trò chuyện) dùng đúng bài đã đăng. Mặc định tạo ở trạng thái **tạm dừng** để kiểm tra rồi bật.
+* **Cảnh báo:** chọn tài khoản theo dõi, ngưỡng giá mỗi tin nhắn, số tiền tiêu mà chưa có tin nhắn, tổng chi tiêu/ngày; kiểm tra mỗi N phút khi app mở; tùy chọn **tự tắt** quảng cáo vượt ngưỡng.
+
+### Bỏ Page đang bật kiếm tiền
+
+* Quản lý Page → **💰 Kiểm tra Page bật kiếm tiền**: Page có thu nhập nội dung trong 90 ngày được gắn nhãn 💰. Có thể **đánh dấu tay** (thao tác hàng loạt → Đánh dấu bật kiếm tiền).
+* Mặc định (Post bài → Giới hạn đăng bài → "Bỏ Page đang bật kiếm tiền khỏi đăng bài"): Page 💰 không hiện ở Tạo bài đăng, lịch giờ cố định và Agent bỏ qua.
+* **Nhóm trang** có mục riêng ở menu trái; ở Danh sách trang có nút **＋ Tạo nhóm** (tạo và thêm luôn các Page đang tick).
+
 ### Chỉ dùng Google Chrome
 
 * Bấm đúp **MKT-TALLC.exe** → giao diện mở trong **cửa sổ ứng dụng của Google Chrome** (không thanh địa chỉ, không tab), dùng hồ sơ Chrome riêng của MKT-TALLC nên không lẫn với Chrome bạn đang dùng. Biểu tượng ở khay: đóng cửa sổ thì app vẫn chạy nền; bấm biểu tượng để mở lại; chuột phải → Thoát hẳn.
