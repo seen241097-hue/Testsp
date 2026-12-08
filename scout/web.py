@@ -383,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/fb":
             return self._send(200, _fb_payload())
         if self.path == "/api/ping":
-            return self._send(200, {"app": "ProductScout", "version": __version__})
+            return self._send(200, {"app": "MKT-TALLC", "version": __version__})
         if self.path == "/api/desktop":
             from . import desktop
             return self._send(200, desktop.public_settings())
@@ -720,7 +720,7 @@ def import_config(content: str) -> None:
         data = json.loads(content)
         assert data.get("format") == "productscout-config"
     except (json.JSONDecodeError, AssertionError, AttributeError):
-        raise ValueError("File không phải cấu hình ProductScout (cau_hinh_ProductScout.json)")
+        raise ValueError("File không phải cấu hình MKT-TALLC (cau_hinh_MKT-TALLC.json)")
     values = {k: v for k, v in (data.get("values") or {}).items() if k in SHARED_KEYS}
     sa = data.get("service_account_json") or ""
     if sa:
@@ -768,13 +768,13 @@ def make_server(port=8765):
 
 
 def find_running(port=8765, timeout=0.6) -> str:
-    """URL của ProductScout đang chạy sẵn trên máy (để không mở 2 bản), hoặc ''."""
+    """URL của MKT-TALLC đang chạy sẵn trên máy (để không mở 2 bản), hoặc ''."""
     import urllib.request
     for p in range(port, port + 20):
         url = f"http://127.0.0.1:{p}"
         try:
             with urllib.request.urlopen(url + "/api/ping", timeout=timeout) as r:
-                if json.loads(r.read().decode()).get("app") == "ProductScout":
+                if json.loads(r.read().decode()).get("app") in ("MKT-TALLC", "ProductScout"):
                     return url
         except Exception:  # noqa: BLE001
             continue
@@ -789,7 +789,7 @@ def serve(cfg_path=None, port=8765, open_browser=True):
     start_services(cfg_path)
     srv, url = make_server(port)
     print("=" * 60)
-    print(f"  Product Scout {__version__} đang chạy tại {url}")
+    print(f"  MKT-TALLC {__version__} đang chạy tại {url}")
     print(f"  Thư mục dữ liệu: {data_dir()}")
     print("  Đóng cửa sổ này để thoát ứng dụng.")
     print("=" * 60)
@@ -807,7 +807,7 @@ def serve(cfg_path=None, port=8765, open_browser=True):
 
 PAGE = r"""<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Product Scout – Tìm sản phẩm đáng test</title>
+<title>MKT-TALLC</title>
 <style>
 :root{--ink:#1d2433;--mute:#667085;--line:#e4e7ec;--bg:#f6f7f9;--acc:#0f766e;--acc2:#e6f4f1;--warn:#b45309;--bad:#b42318}
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
@@ -915,7 +915,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .gchip.on{background:var(--acc);color:#08160f}.gchip small{opacity:.7}a[onclick]{cursor:pointer}
 </style></head><body>
 <aside class="side">
- <div class="brand"><span class="logo">◎</span> Product<b>Scout</b></div>
+ <div class="brand"><span class="logo">◎</span> MKT-<b>TALLC</b></div>
  <nav id="nav">
   <div class="sec">Quản lý</div>
   <a data-nav="acc"><i>🌐</i>Acc FB</a><a data-nav="pmgr"><i>▦</i>Quản lý Page</a><a data-nav="staff"><i>👥</i>Nhân sự</a>
@@ -927,7 +927,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
   <a data-nav="ag"><i>🤖</i>Agent</a>
  </nav>
  <div class="sidefoot"><a data-nav="set"><i>⚙</i>Cài đặt</a>
-  <div class="me"><span class="av" id="meav">?</span><div><b id="who">Chưa đặt tên</b><div class="muted" style="font-size:11px">ProductScout · <span id="chname2" style="color:var(--acc);cursor:pointer">đổi tên</span></div></div></div></div>
+  <div class="me"><span class="av" id="meav">?</span><div><b id="who">Chưa đặt tên</b><div class="muted" style="font-size:11px">MKT-TALLC · <span id="chname2" style="color:var(--acc);cursor:pointer">đổi tên</span></div></div></div></div>
 </aside>
 <div class="topbar"><span class="pillg" id="topstat">Acc FB: đang tải…</span><span class="muted" id="topbusy"></span>
  <span style="display:none"><button id="t_vid"></button><button id="t_run"></button><button id="t_fb"></button><button id="t_ag"></button><button id="t_set"></button></span></div>
@@ -978,7 +978,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
    <button id="fb_conn" style="width:auto;padding:9px 20px">Kết nối & quét Page</button><div id="fb_connmsg" class="muted"></div></div>
   <details style="margin-top:10px"><summary><b>Hướng dẫn lấy App ID, App Secret và token (làm 1 lần, khoảng 10 phút)</b></summary>
    <ol class="steps">
-    <li>Vào <b>developers.facebook.com/apps</b> → <b>Create app</b> → chọn loại cho doanh nghiệp (Business) → đặt tên, ví dụ "ProductScout".</li>
+    <li>Vào <b>developers.facebook.com/apps</b> → <b>Create app</b> → chọn loại cho doanh nghiệp (Business) → đặt tên, ví dụ "MKT-TALLC".</li>
     <li>Trong app: <b>App settings → Basic</b> → copy <b>App ID</b> và <b>App Secret</b> (bấm Show).</li>
     <li>Thêm sản phẩm <b>Facebook Login for Business</b> (hoặc Facebook Login) vào app.</li>
     <li>Mở <b>developers.facebook.com/tools/explorer</b> → chọn đúng app ở góc phải → <b>Get User Access Token</b> → tick <b>pages_show_list, pages_read_engagement, pages_manage_posts</b> → đăng nhập, chọn các Page cần đăng → copy token.</li>
@@ -1147,7 +1147,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
   </ol>
   <div class="note">Khóa được lưu trên máy này tại <span id="ddir"></span> (file .env), không gửi đi đâu ngoài nhà cung cấp tương ứng.</div>
   <h2 style="margin-top:18px">Dùng chung cho nhân viên</h2>
-  <p class="muted">Người quản lý bấm <b>Xuất cấu hình</b> → gửi file cho nhân viên qua kênh riêng tư. Nhân viên mở ProductScout → Cài đặt → <b>Nhập cấu hình</b> → nhập tên của mình là dùng được, kết quả đổ chung về một Google Sheets.</p>
+  <p class="muted">Người quản lý bấm <b>Xuất cấu hình</b> → gửi file cho nhân viên qua kênh riêng tư. Nhân viên mở MKT-TALLC → Cài đặt → <b>Nhập cấu hình</b> → nhập tên của mình là dùng được, kết quả đổ chung về một Google Sheets.</p>
   <div class="note" style="background:#fef0c7">File cấu hình chứa toàn bộ khóa (Apify, AI, Google). Chỉ gửi cho người tin cậy, không đăng lên nhóm chat công khai.</div>
   <div class="row"><button class="ghost" id="expc" style="width:auto;padding:8px 14px">Xuất cấu hình</button>
   <label class="ghost" style="margin:16px 0 0;padding:8px 14px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-weight:500">Nhập cấu hình<input type="file" id="impc" accept=".json" style="display:none"></label>
@@ -1223,7 +1223,7 @@ $("usave").onclick=async()=>{const r=await post("/api/user",{name:$("uname").val
 $("chname").onclick=()=>{$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
 $("expc").onclick=async()=>{const j=await (await post("/api/export-config")).json();
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:"application/json"}));
-  a.download="cau_hinh_ProductScout.json";a.click();$("impmsg").textContent="Đã xuất file cau_hinh_ProductScout.json (trong thư mục Tải về).";};
+  a.download="cau_hinh_MKT-TALLC.json";a.click();$("impmsg").textContent="Đã xuất file cau_hinh_MKT-TALLC.json (trong thư mục Tải về).";};
 $("impc").onchange=async()=>{const f=$("impc").files[0];if(!f)return;const r=await post("/api/import-config",{content:await f.text()});const j=await r.json();
   $("impc").value="";if(!r.ok){$("impmsg").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
   showSettings(j.settings);$("mode").value="auto";$("impmsg").textContent="Đã nhập cấu hình. Kiểm tra tên người dùng của bạn ở góc trên.";};
@@ -1590,12 +1590,12 @@ function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=to
 // ---------------- Chỉ dùng trên Google Chrome
 (function(){const ua=navigator.userAgent;const chrome=/Chrome\//.test(ua)&&!/Edg\/|OPR\/|coc_coc|CocCoc|YaBrowser|SamsungBrowser|Vivaldi/i.test(ua)&&(!navigator.brave);
   if(!chrome){const d=document.createElement("div");d.id="onlychrome";
-   d.innerHTML='<div class="card" style="max-width:520px;text-align:center"><h2>ProductScout chỉ dùng trên Google Chrome</h2><p class="muted">Trình duyệt này không được hỗ trợ. Hãy mở ProductScout bằng cách bấm đúp <b>ProductScout.exe</b> (app tự mở bằng Chrome), hoặc copy địa chỉ <b>'+location.href+'</b> sang Google Chrome.</p><p><a href="https://www.google.com/chrome/" target="_blank" rel="noopener">Tải Google Chrome</a></p></div>';
+   d.innerHTML='<div class="card" style="max-width:520px;text-align:center"><h2>MKT-TALLC chỉ dùng trên Google Chrome</h2><p class="muted">Trình duyệt này không được hỗ trợ. Hãy mở MKT-TALLC bằng cách bấm đúp <b>MKT-TALLC.exe</b> (app tự mở bằng Chrome), hoặc copy địa chỉ <b>'+location.href+'</b> sang Google Chrome.</p><p><a href="https://www.google.com/chrome/" target="_blank" rel="noopener">Tải Google Chrome</a></p></div>';
    d.style.cssText="position:fixed;inset:0;z-index:999;background:rgba(10,11,13,.96);display:flex;align-items:center;justify-content:center;padding:20px";
    document.body.appendChild(d)}})();
 // ---------------- Ứng dụng (cửa sổ riêng, khay hệ thống)
 async function loadDesk(){try{const d=await (await fetch("/api/desktop")).json();$("ds_tray").checked=d.tray_on_close;$("ds_auto").checked=d.autostart;
-  $("ds_auto").disabled=!d.windows;$("ds_note").textContent=d.desktop?"ProductScout chạy trong cửa sổ ứng dụng của Google Chrome. Thoát hẳn: chuột phải biểu tượng ProductScout ở khay → Thoát hẳn.":"Đang mở trong tab Google Chrome. Bấm đúp ProductScout.exe để mở dạng cửa sổ ứng dụng."}catch(e){}}
+  $("ds_auto").disabled=!d.windows;$("ds_note").textContent=d.desktop?"MKT-TALLC chạy trong cửa sổ ứng dụng của Google Chrome. Thoát hẳn: chuột phải biểu tượng MKT-TALLC ở khay → Thoát hẳn.":"Đang mở trong tab Google Chrome. Bấm đúp MKT-TALLC.exe để mở dạng cửa sổ ứng dụng."}catch(e){}}
 for(const id of ["ds_tray","ds_auto"])$(id).onchange=async()=>{const r=await post("/api/desktop",{tray_on_close:$("ds_tray").checked,autostart:$("ds_auto").checked});
   if(!r.ok)alert((await r.json()).error||"Lỗi");loadDesk()};
 loadDesk();
@@ -1614,7 +1614,7 @@ const AGF={dang_video:[["enabled","Bật tự động hoàn toàn","bool"],["all
 const AGHINT={dang_video:"Ví dụ: “Kiểm tra các Page và đăng bài còn thiếu hôm nay”, “Gắn thư mục D:\\Video\\Tui cho Page Túi Xinh”, “Từ nay viết giọng trẻ trung, xưng shop – hãy nhớ”",
  tim_kiem:"Ví dụ: “Tìm sản phẩm túi đeo chéo nữ mini”, “Hôm nay có sản phẩm nào đáng test?”, “Ngách của shop là túi xách và balo – hãy nhớ”"};
 function renderAg(){const d=AG.data;if(!d)return;
-  $("agnote").innerHTML=d.openai?`2 agent dùng <b>ChatGPT</b> để tự suy nghĩ và điều khiển ProductScout. Bật <b>tự động hoàn toàn</b> để agent tự chạy theo lịch khi app đang mở; mỗi chu kỳ ghi báo cáo vào tab <b>AGENT</b> trên Google Sheets.`
+  $("agnote").innerHTML=d.openai?`2 agent dùng <b>ChatGPT</b> để tự suy nghĩ và điều khiển MKT-TALLC. Bật <b>tự động hoàn toàn</b> để agent tự chạy theo lịch khi app đang mở; mỗi chu kỳ ghi báo cáo vào tab <b>AGENT</b> trên Google Sheets.`
    :`<b>Chưa có khóa OpenAI API.</b> Vào <a href="#" onclick="tab('set');return false">Cài đặt</a> → ô “OpenAI (ChatGPT) API key”. Khóa lấy tại platform.openai.com/api-keys (gói ChatGPT Plus không dùng được cho API).`;
   for(const a of d.agents){const ta=$("agin_"+a.id);if(ta)AG.draft[a.id]=ta.value}
   const focus=document.activeElement&&document.activeElement.id;

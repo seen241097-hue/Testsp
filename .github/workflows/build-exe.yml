@@ -1,7 +1,7 @@
-# Tự động đóng gói ProductScout.exe trên máy Windows của GitHub (không cần cài Python trên máy bạn).
+# Tự động đóng gói MKT-TALLC.exe trên máy Windows của GitHub (không cần cài Python trên máy bạn).
 # Tự chạy mỗi khi đẩy mã lên nhánh main (hoặc bấm Run workflow ở tab Actions).
-# Tải file: tab Actions → lần chạy mới nhất → mục Artifacts → "ProductScout-windows".
-name: Build ProductScout.exe
+# Tải file: tab Actions → lần chạy mới nhất → mục Artifacts → "MKT-TALLC-windows".
+name: Build MKT-TALLC.exe
 on:
   workflow_dispatch:
   push:
@@ -26,7 +26,7 @@ jobs:
         run: python -m pytest -q
       - name: Đóng gói
         run: >
-          pyinstaller --noconfirm --clean --onefile --windowed --name ProductScout --icon assets/icon.ico
+          pyinstaller --noconfirm --clean --onefile --windowed --name MKT-TALLC --icon assets/icon.ico
           --add-data "assets/icon.ico;assets"  --collect-all pystray
           --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input" --collect-data tzdata --collect-all playwright
           app.py
@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: |
           $env:PRODUCT_SCOUT_DATA = "$env:RUNNER_TEMP\scout-data"
-          Start-Process -FilePath .\dist\ProductScout.exe -ArgumentList "--mode","sample","--sink","xlsx" -Wait
+          Start-Process -FilePath .\dist\MKT-TALLC.exe -ArgumentList "--mode","sample","--sink","xlsx" -Wait
           if (!(Test-Path "$env:RUNNER_TEMP\scout-data\output\ket_qua.xlsx")) { Get-Content "$env:RUNNER_TEMP\scout-data\cli.log" -ErrorAction SilentlyContinue; throw "Không tạo được file kết quả" }
       - name: Thử mở cửa sổ ứng dụng (Google Chrome)
         continue-on-error: true
@@ -42,7 +42,7 @@ jobs:
         run: |
           $env:PRODUCT_SCOUT_DATA = "$env:RUNNER_TEMP\scout-gui"
           $env:SCOUT_SMOKE_SECONDS = "10"
-          $p = Start-Process -FilePath .\dist\ProductScout.exe -PassThru
+          $p = Start-Process -FilePath .\dist\MKT-TALLC.exe -PassThru
           if (!$p.WaitForExit(120000)) { $p.Kill(); Write-Host "Hết thời gian chờ cửa sổ" }
           Get-Content "$env:RUNNER_TEMP\scout-gui\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 40
           $r = Get-Content "$env:RUNNER_TEMP\scout-gui\smoke_ok.txt" -ErrorAction SilentlyContinue
@@ -50,17 +50,17 @@ jobs:
           if ("$r" -notlike "chrome:*") { throw "Cửa sổ Google Chrome không mở được" }
       - uses: actions/upload-artifact@v4
         with:
-          name: ProductScout-windows
-          path: dist/ProductScout.exe
+          name: MKT-TALLC-windows
+          path: dist/MKT-TALLC.exe
       - name: Đăng bản phát hành (mỗi lần cập nhật nhánh main)
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/ProductScout.exe
+          files: dist/MKT-TALLC.exe
           tag_name: v1.3.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: ProductScout 1.3.${{ github.run_number }}
+          name: MKT-TALLC 1.3.${{ github.run_number }}
           make_latest: true
           body: |
-            Tải **ProductScout.exe** bên dưới, bấm đúp để mở. Lần đầu vào tab **Cài đặt** để nhập Apify token, Gemini API key (miễn phí) và Google Sheets.
+            Tải **MKT-TALLC.exe** bên dưới, bấm đúp để mở. Lần đầu vào tab **Cài đặt** để nhập Apify token, Gemini API key (miễn phí) và Google Sheets.
             Windows có thể cảnh báo "Windows protected your PC" vì file chưa ký số: bấm **More info → Run anyway**.

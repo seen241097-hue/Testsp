@@ -1,7 +1,7 @@
-"""ProductScout dạng ứng dụng máy tính, CHỈ dùng Google Chrome.
+"""MKT-TALLC dạng ứng dụng máy tính, CHỈ dùng Google Chrome.
 
 * Giao diện mở trong cửa sổ ứng dụng của Chrome (chế độ --app: không thanh địa chỉ, không tab, trông như app riêng),
-  dùng hồ sơ Chrome riêng của ProductScout nên không lẫn với Chrome bạn đang dùng.
+  dùng hồ sơ Chrome riêng của MKT-TALLC nên không lẫn với Chrome bạn đang dùng.
 * Đăng nhập/đăng Reels Facebook cũng chạy bằng Google Chrome (xem facebook/browser.py).
 * Biểu tượng ở khay hệ thống (góc phải thanh tác vụ): đóng cửa sổ thì app vẫn chạy nền để lịch đăng và agent
   tiếp tục làm việc; bấm biểu tượng để mở lại, chuột phải → Thoát để tắt hẳn.
@@ -23,7 +23,8 @@ from pathlib import Path
 
 from .paths import data_dir
 
-APP_NAME = "ProductScout"
+APP_NAME = "MKT-TALLC"
+OLD_NAMES = ("ProductScout",)   # tên cũ – dọn khỏi mục khởi động cùng Windows
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 DEFAULTS = {"tray_on_close": True, "autostart": False}
 
@@ -69,8 +70,13 @@ def autostart_enabled() -> bool:
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
-            winreg.QueryValueEx(k, APP_NAME)
-            return True
+            for name in (APP_NAME, *OLD_NAMES):
+                try:
+                    winreg.QueryValueEx(k, name)
+                    return True
+                except OSError:
+                    continue
+            return False
     except OSError:
         return False
 
@@ -78,6 +84,11 @@ def autostart_enabled() -> bool:
 def set_autostart(on: bool):
     import winreg
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:   # tạo khóa nếu máy chưa có
+        for name in OLD_NAMES:
+            try:
+                winreg.DeleteValue(k, name)
+            except OSError:
+                pass
         if on:
             winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, _exe_command())
         else:
@@ -183,7 +194,7 @@ def _icon_image():
 
 
 def show_window():
-    """Mở (lại) cửa sổ ProductScout trong Chrome."""
+    """Mở (lại) cửa sổ MKT-TALLC trong Chrome."""
     proc = STATE.get("proc")
     p = open_in_chrome(STATE["url"])
     if p is None:
@@ -196,8 +207,8 @@ def show_window():
 
 
 def no_chrome():
-    message("ProductScout chỉ chạy trên Google Chrome nhưng máy này chưa cài Chrome.\n\n"
-            f"Tải và cài tại {CHROME_URL} rồi mở lại ProductScout.")
+    message("MKT-TALLC chỉ chạy trên Google Chrome nhưng máy này chưa cài Chrome.\n\n"
+            f"Tải và cài tại {CHROME_URL} rồi mở lại MKT-TALLC.")
     try:
         os.startfile(CHROME_URL) if os.name == "nt" else None  # noqa: S606
     except OSError:
@@ -225,8 +236,8 @@ def _watch(proc):
         if not STATE.get("hint_shown"):
             STATE["hint_shown"] = True
             try:
-                STATE["tray"].notify("ProductScout vẫn chạy nền để đăng bài theo lịch. Bấm biểu tượng ở khay để mở lại.",
-                                     "ProductScout")
+                STATE["tray"].notify("MKT-TALLC vẫn chạy nền để đăng bài theo lịch. Bấm biểu tượng ở khay để mở lại.",
+                                     APP_NAME)
             except Exception:  # noqa: BLE001
                 pass
         return
@@ -238,9 +249,9 @@ def _make_tray():
         import pystray
     except Exception:  # noqa: BLE001
         return None
-    menu = pystray.Menu(pystray.MenuItem("Mở ProductScout", lambda *_: show_window(), default=True),
+    menu = pystray.Menu(pystray.MenuItem("Mở MKT-TALLC", lambda *_: show_window(), default=True),
                         pystray.MenuItem("Thoát hẳn", lambda *_: quit_app()))
-    tray = pystray.Icon(APP_NAME, _icon_image(), "ProductScout – đang chạy", menu)
+    tray = pystray.Icon(APP_NAME, _icon_image(), "MKT-TALLC – đang chạy", menu)
     STATE["tray"] = tray
     return tray
 
@@ -269,7 +280,7 @@ def run(hidden: bool = False, port: int = 8765) -> int:
     STATE["url"] = url
     threading.Thread(target=srv.serve_forever, daemon=True, name="http").start()
     web.SHOW_HOOK["fn"] = show_window
-    print(f"ProductScout chạy tại {url} · dữ liệu: {data_dir()} · Chrome: {find_chrome()}")
+    print(f"MKT-TALLC chạy tại {url} · dữ liệu: {data_dir()} · Chrome: {find_chrome()}")
 
     smoke = float(os.environ.get("SCOUT_SMOKE_SECONDS") or 0)
     if smoke:                                    # kiểm thử tự động: mở cửa sổ Chrome, xem trang có tải không

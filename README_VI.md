@@ -11,11 +11,11 @@ Quy trình gồm 4 bước:
 ## 0. Dùng như ứng dụng Windows (.exe)
 
 **Tạo file .exe (chỉ cần làm một lần), chọn một trong hai cách:**
-- **Cách A – trên máy bạn:** bấm đúp `build_exe.bat`. Nếu máy chưa có Python 3.11 trở lên, script sẽ thử cài bằng winget. Sau khoảng 3–5 phút, file `ProductScout.exe` xuất hiện ngay trong thư mục.
-- **Cách B – không cần cài gì:** đẩy thư mục này lên một repo GitHub (để chế độ riêng tư), vào tab **Actions**, chọn **Build ProductScout.exe**, bấm **Run workflow**, rồi tải `ProductScout-windows` ở mục Artifacts.
+- **Cách A – trên máy bạn:** bấm đúp `build_exe.bat`. Nếu máy chưa có Python 3.11 trở lên, script sẽ thử cài bằng winget. Sau khoảng 3–5 phút, file `MKT-TALLC.exe` xuất hiện ngay trong thư mục.
+- **Cách B – không cần cài gì:** đẩy thư mục này lên một repo GitHub (để chế độ riêng tư), vào tab **Actions**, chọn **Build MKT-TALLC.exe**, bấm **Run workflow**, rồi tải `MKT-TALLC-windows` ở mục Artifacts.
 
 **Dùng hằng ngày:**
-1. Bấm đúp `ProductScout.exe`. Một cửa sổ đen hiện ra (đóng cửa sổ này là thoát app) và trình duyệt tự mở giao diện.
+1. Bấm đúp `MKT-TALLC.exe`. Một cửa sổ đen hiện ra (đóng cửa sổ này là thoát app) và trình duyệt tự mở giao diện.
 2. Lần đầu, vào tab **Cài đặt** và nhập các thông tin sau, rồi bấm **Lưu cài đặt**:
    - **Apify token**: dùng để tự tìm video, nguồn 1688 và listing Shopee.
    - **Gemini API key (miễn phí)**: dùng để AI tách đúng từng mẫu sản phẩm. Lấy tại https://aistudio.google.com/apikey. Nếu muốn dùng Claude (trả phí) thì nhập khóa Claude thay thế.
@@ -23,7 +23,7 @@ Quy trình gồm 4 bước:
 3. Từ các lần sau, bạn chỉ cần **điền từ khóa** rồi bấm **Chạy phân tích**.
 4. Ô **"Loại bỏ sản phẩm đã tìm thấy ở lần trước"** được bật sẵn. Sản phẩm đã gặp ở các lần trước sẽ bị loại trước khi tìm 1688 và Shopee, nên không tốn phí cho chúng. Dòng cũ của sản phẩm đó trên Google Sheets (kèm ghi chú của bạn) được giữ nguyên.
 
-Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\ProductScout`. Nút **Mở thư mục dữ liệu** trong tab Cài đặt mở thẳng thư mục này.
+Cài đặt, lịch sử và file kết quả được lưu ở `%APPDATA%\ProductScout` (giữ tên thư mục cũ để không mất dữ liệu). Nút **Mở thư mục dữ liệu** trong tab Cài đặt mở thẳng thư mục này.
 
 ### Sản phẩm chưa có link 1688
 Mỗi lần chạy, app chỉ tìm nguồn 1688 cho một số sản phẩm có tín hiệu tốt nhất: 5 sản phẩm khi bật chế độ tiết kiệm, 10 khi tắt. Bạn đổi con số này ở **Tùy chọn khác → Số sản phẩm được tìm nguồn 1688 mỗi lần**.
@@ -56,9 +56,9 @@ Khung **Điều kiện sản phẩm** trên tab Tìm sản phẩm cho phép đ�
 - Nếu một điều kiện **Chưa rõ** (tiêu đề không ghi kích thước hoặc số ngăn), nguồn vẫn được giữ. Phần "Cần kiểm tra trước khi nhập" sẽ ghi rõ cần hỏi nhà cung cấp thông số nào.
 
 ### Dùng chung cho nhiều nhân viên (một Google Sheets chung)
-1. **Người quản lý** cấu hình đủ Apify, Gemini và Google Sheets trên máy mình, chạy thử một lần, rồi vào **Cài đặt → Xuất cấu hình**. App tạo file `cau_hinh_ProductScout.json`.
+1. **Người quản lý** cấu hình đủ Apify, Gemini và Google Sheets trên máy mình, chạy thử một lần, rồi vào **Cài đặt → Xuất cấu hình**. App tạo file `cau_hinh_MKT-TALLC.json`.
 2. Gửi file .exe và file cấu hình cho từng nhân viên **qua kênh riêng tư**. File cấu hình chứa toàn bộ khóa, nên không đăng vào nhóm chat chung.
-3. **Nhân viên** mở ProductScout, nhập **tên của mình** ở hộp hiện ra lần đầu, rồi vào **Cài đặt → Nhập cấu hình** và chọn file. Từ đó chỉ cần điền từ khóa và chạy.
+3. **Nhân viên** mở MKT-TALLC, nhập **tên của mình** ở hộp hiện ra lần đầu, rồi vào **Cài đặt → Nhập cấu hình** và chọn file. Từ đó chỉ cần điền từ khóa và chạy.
 4. Kết quả của mọi người đổ về cùng một file Sheets:
    - Cột **Người tìm** ghi người tìm ra đầu tiên và không bị ghi đè.
    - Cột **Người đã gặp** (ở tab Sản phẩm đề xuất) liệt kê mọi người đã gặp sản phẩm đó.
@@ -107,13 +107,13 @@ Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mụ
 **6. Ghi nhận:** mỗi lần đăng thêm một dòng vào tab **ĐĂNG BÀI** của Google Sheets chung: thời điểm, người đăng, Page, file, link bài, nội dung, trạng thái và lỗi nếu có.
 
 **Lưu ý:**
-- **Lịch tự đăng chỉ chạy khi ProductScout đang mở.**
+- **Lịch tự đăng chỉ chạy khi MKT-TALLC đang mở.**
 - **Nút "Gửi tin nhắn":** API chính thức không gắn được nút này lên bài đăng thường, nên app dùng link m.me trong nội dung. Muốn có nút "Gửi tin nhắn" thật thì phải chạy video đó thành quảng cáo Click-to-Messenger (tốn tiền quảng cáo).
 - **Bản quyền:** đăng lại video của người khác khi chưa được phép có thể bị Facebook gỡ bài, hạn chế kiếm tiền hoặc hạn chế Page.
 
 ### Chỉ dùng Google Chrome
 
-* Bấm đúp **ProductScout.exe** → giao diện mở trong **cửa sổ ứng dụng của Google Chrome** (không thanh địa chỉ, không tab), dùng hồ sơ Chrome riêng của ProductScout nên không lẫn với Chrome bạn đang dùng. Biểu tượng ở khay: đóng cửa sổ thì app vẫn chạy nền; bấm biểu tượng để mở lại; chuột phải → Thoát hẳn.
+* Bấm đúp **MKT-TALLC.exe** → giao diện mở trong **cửa sổ ứng dụng của Google Chrome** (không thanh địa chỉ, không tab), dùng hồ sơ Chrome riêng của MKT-TALLC nên không lẫn với Chrome bạn đang dùng. Biểu tượng ở khay: đóng cửa sổ thì app vẫn chạy nền; bấm biểu tượng để mở lại; chuột phải → Thoát hẳn.
 * Đăng nhập Facebook và đăng Reels cũng chỉ dùng **Google Chrome** (mỗi tài khoản một hồ sơ Chrome riêng).
 * Mở giao diện bằng trình duyệt khác (Edge, Cốc Cốc, Firefox…) sẽ hiện thông báo yêu cầu dùng Chrome. Máy chưa cài Chrome → app báo và mở trang tải Chrome.
 
@@ -140,7 +140,7 @@ Menu tối bên trái, chia nhóm Quản lý / Đăng bài / Video & sản phẩ
 * **Ra lệnh bằng chat** tiếng Việt, ví dụ "Gắn thư mục D:\Video\Tui cho Page Túi Xinh", "Tìm sản phẩm ví nữ cầm tay". Dặn "hãy nhớ …" để agent lưu quy tắc lâu dài (xem/xóa ở mục Ghi nhớ).
 * **Giới hạn nằm trong code, AI không vượt được:** số bài/Page/ngày, giãn cách giữa 2 bài, khung giờ, chỉ đăng thư mục đã được **người** tick xác nhận quyền (đổi thư mục là phải tick lại), không xóa file; số lượt tìm/ngày, số từ khóa và sản phẩm mỗi lượt (bảo vệ tín dụng Apify).
 * Mỗi chu kỳ/lần chat có thao tác được ghi vào tab **AGENT** trên Google Sheets chung (có tên người dùng).
-* Agent chỉ chạy khi ProductScout đang mở. Chi phí ChatGPT với mẫu gpt-5.4-mini thường vài trăm đến vài nghìn đồng mỗi chu kỳ.
+* Agent chỉ chạy khi MKT-TALLC đang mở. Chi phí ChatGPT với mẫu gpt-5.4-mini thường vài trăm đến vài nghìn đồng mỗi chu kỳ.
 
 ### Cách tool tự tìm
 1. **Video:** tìm theo từ khóa tiếng Việt trên TikTok VN (kèm bình luận) và theo từ khóa tiếng Trung tự sinh trên Douyin, thông qua các actor của Apify.
@@ -286,7 +286,7 @@ Bộ kiểm thử gồm 65 trường hợp:
 ## 9. Cấu trúc mã
 
 ```
-app.py                       điểm khởi động ProductScout.exe
+app.py                       điểm khởi động MKT-TALLC.exe
 run.py                       CLI và giao diện web (--web)
 build_exe.bat                đóng gói .exe trên Windows
 .github/workflows/           đóng gói .exe trên GitHub Actions

@@ -1,9 +1,9 @@
-"""Điểm khởi động của ứng dụng ProductScout.exe.
+"""Điểm khởi động của ứng dụng MKT-TALLC.exe.
 
-Bấm đúp → mở ProductScout trong cửa sổ ứng dụng của Google Chrome (chỉ dùng Chrome), có biểu tượng ở khay.
+Bấm đúp → mở MKT-TALLC trong cửa sổ ứng dụng của Google Chrome (chỉ dùng Chrome), có biểu tượng ở khay.
   --tray     khởi động ẩn ở khay (dùng khi bật "Khởi động cùng Windows")
   --browser  mở giao diện trong một tab Google Chrome thường
-Tham số khác → chạy dòng lệnh như run.py (vd: ProductScout.exe --mode auto --keywords "túi xách nữ" --sink google).
+Tham số khác → chạy dòng lệnh như run.py (vd: MKT-TALLC.exe --mode auto --keywords "túi xách nữ" --sink google).
 """
 import sys
 

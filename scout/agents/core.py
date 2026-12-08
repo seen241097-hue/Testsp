@@ -141,7 +141,7 @@ class Agent:
     def _system(self, mode: str) -> str:
         notes = "\n".join(f"{i}. {n}" for i, n in enumerate(self.state["notes"], 1)) or "(chưa có)"
         return (
-            f"Bạn là {self.name} trong phần mềm ProductScout của một shop bán hàng online ở Việt Nam.\n{self.role}\n\n"
+            f"Bạn là {self.name} trong phần mềm MKT-TALLC của một shop bán hàng online ở Việt Nam.\n{self.role}\n\n"
             "Quy tắc chung:\n"
             "- Luôn trả lời bằng tiếng Việt, ngắn gọn, rõ ràng.\n"
             "- Chỉ hành động bằng các công cụ được cấp; không bịa kết quả. Nếu công cụ báo lỗi hoặc từ chối, "
