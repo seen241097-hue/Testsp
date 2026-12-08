@@ -166,6 +166,10 @@ def browser_rescan(acc_id: str, worker=None) -> dict:
     else:
         how = ("không lấy được quyền đọc qua Business Suite – chỉ đọc được danh sách hiện trên facebook.com, "
                "có thể thiếu Page thuộc doanh nghiệp. Bấm 'Hiện trình duyệt', mở business.facebook.com một lần rồi quét lại")
+    acc_pages = [p for p in st.data["pages"].values() if p.get("browser_account") == acc_id]
+    cnt = {k: sum(1 for p in acc_pages if p.get("access") == k) for k in ("direct", "business", "unknown", "none")}
+    how += (f" · quyền đăng: trực tiếp {cnt['direct']}, qua doanh nghiệp {cnt['business']}, chưa rõ {cnt['unknown']}"
+            f", thiếu quyền {cnt['none']}")
     if info.get("errors"):
         how += " · lỗi đọc: " + "; ".join(dict.fromkeys(info["errors"]))[:300]
     with st.lock:

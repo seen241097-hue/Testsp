@@ -62,6 +62,9 @@ class Store:
         for k, v in (("staff", []), ("groups", []), ("batch", {})):
             self.data.setdefault(k, v)
         for p in self.data["pages"].values():
+            if "access" not in p:                    # dữ liệu quét bằng bản cũ: chưa biết quyền chi tiết
+                p["access"] = "direct" if p.get("can_post") else "unknown"
+                p["can_post"] = True
             if "post_type" not in p:                 # Page cũ đăng qua API trước đây là video thường
                 p["post_type"] = "video" if p.get("method", "api") == "api" else "reel"
             for k, v in DEFAULT_PAGE_SETTINGS.items():
@@ -118,16 +121,23 @@ class Store:
                     cur = {**copy.deepcopy(DEFAULT_PAGE_SETTINGS), "id": pg["id"], "post_type": "video"}
                     self.data["pages"][pg["id"]] = cur
                     added += 1
-                tasks = set(pg.get("tasks") or [])
-                direct = bool(tasks & {"CREATE_CONTENT", "MANAGE"})
-                via_biz = pg.get("business", "")
+                raw = pg.get("tasks")
+                tasks = set(raw or [])
+                via_biz = pg.get("business", "") or cur.get("business", "")
+                if tasks & {"CREATE_CONTENT", "MANAGE"}:
+                    access = "direct"
+                elif via_biz:
+                    access = "business"         # quyền đến từ vai trò trong doanh nghiệp
+                elif not tasks:
+                    access = "unknown"          # Facebook không trả về quyền chi tiết → chưa biết, vẫn cho đăng thử
+                else:
+                    access = "none"             # có vai trò nhưng không có quyền tạo nội dung (vd chỉ Quảng cáo/Phân tích)
                 cur.update(name=pg.get("name", ""), account_id=acc_id, token=protect(pg.get("access_token", "")),
                            username=pg.get("username", ""), link=pg.get("link", ""), category=pg.get("category", ""),
                            picture=((pg.get("picture") or {}).get("data") or {}).get("url", ""),
-                           # Page thuộc doanh nghiệp: quyền đăng đến từ vai trò trong doanh nghiệp, Facebook không trả
-                           # "tasks" cá nhân → coi là đăng được; nếu thật sự thiếu quyền, lúc đăng Facebook sẽ báo lỗi rõ.
-                           can_post=direct or bool(via_biz), access="direct" if direct else ("business" if via_biz else "none"),
-                           business=via_biz or cur.get("business", ""), scanned=fmt_vn(now_vn()))
+                           tasks=sorted(tasks), access=access,
+                           can_post=access != "none" or bool(cur.get("post_ok_manual")),
+                           business=via_biz, scanned=fmt_vn(now_vn()))
             self.save()
         return added, len(pages)
 
@@ -135,9 +145,6 @@ class Store:
         """Page quét bằng trình duyệt: mặc định đăng Reels bằng trình duyệt của tài khoản này."""
         before = set(self.data["pages"])
         with self.lock:
-            for pg in pages:
-                if not pg.get("business"):
-                    pg.setdefault("tasks", ["CREATE_CONTENT"])
             added, total = 0, 0
             for pg in pages:
                 cur = self.data["pages"].get(pg["id"])
@@ -159,9 +166,13 @@ class Store:
         with self.lock:
             for pid in page_ids:
                 if pid in self.data["pages"]:
+                    p = self.data["pages"][pid]
                     for k, v in settings.items():
                         if k in DEFAULT_PAGE_SETTINGS:
-                            self.data["pages"][pid][k] = v
+                            p[k] = v
+                        elif k == "post_ok_manual":      # người dùng tự xác nhận "đăng được" khi app báo sai
+                            p[k] = bool(v)
+                            p["can_post"] = bool(v) or p.get("access", "direct") != "none"
                     n += 1
             self.save()
         return n

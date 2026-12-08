@@ -561,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
                 threading.Thread(target=lambda: _safe(fbs.browser_show, aid, body.get("url", "")), daemon=True).start()
                 return self._send(202, {"ok": True})
             if action == "bulk":
-                allowed = {"group", "owner", "payout", "poster", "method", "post_type", "caption_mode", "enabled", "rights_ok", "note",
+                allowed = {"group", "owner", "payout", "poster", "method", "post_type", "post_ok_manual", "caption_mode", "enabled", "rights_ok", "note",
                            "auto_publish", "extra_text", "hashtags", "style"}
                 fields = {k: v for k, v in (body.get("fields") or {}).items() if k in allowed}
                 return self._send(200, {"ok": True, "updated": st.bulk_update(list(body.get("page_ids") or []), **fields)})
@@ -900,7 +900,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .vprog{background:#1b1d20}.vbar{background:#1e2024;border-color:var(--line);box-shadow:0 -4px 14px rgba(0,0,0,.4)}.msgs{background:#181a1d}.m.a{background:var(--card2);border-color:var(--line)}
 .m.u{color:#08160f}.qi{border-color:var(--line)}.cond{border-color:var(--line)}a{color:var(--acc)}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:6px;background:#2c3036;color:#cfd3da;margin:1px 4px 1px 0;white-space:nowrap}
-.tag.t-ok{background:#16422c;color:#7ee2ad}.tag.t-no{background:#4a1d1d;color:#fca5a5}.tag.t-br{background:#163a4a;color:#8fd3f5}
+.tag.t-ok{background:#16422c;color:#7ee2ad}.tag.t-no{background:#4a1d1d;color:#fca5a5}.tag.t-unk{background:#4a3a14;color:#f6d18a}.tag.t-br{background:#163a4a;color:#8fd3f5}
 .tbl{overflow:auto;margin-top:10px;border:1px solid var(--line);border-radius:10px}.tbl table th{background:#202226;position:sticky;top:0}
 .tbl tr:hover td{background:#22252a}.selrow td{background:#1b2f25!important}.pcell{display:flex;gap:10px;align-items:center}.pcell small{font-size:11px}
 .accbox{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px}.acch{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -994,7 +994,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
    <select id="mg_g" class="sm" style="width:auto"></select><select id="mg_who" class="sm" style="width:auto"></select>
    <span class="muted" id="mg_count" style="margin-left:auto"></span></div>
   <div class="bulk" id="mg_bulk"><b id="mg_sel">0 Page đã chọn</b>
-   <select id="bk_field" class="sm" style="width:auto"><option value="group">Gán nhóm</option><option value="poster">Người post</option><option value="owner">Chủ sở hữu</option><option value="payout">Cầm payout</option><option value="post_type">Loại bài</option><option value="method">Cách đăng</option><option value="caption_mode">Nguồn mô tả</option><option value="enabled">Bật/tắt đăng</option><option value="rights_ok">Xác nhận quyền đăng</option></select>
+   <select id="bk_field" class="sm" style="width:auto"><option value="group">Gán nhóm</option><option value="poster">Người post</option><option value="owner">Chủ sở hữu</option><option value="payout">Cầm payout</option><option value="post_type">Loại bài</option><option value="method">Cách đăng</option><option value="caption_mode">Nguồn mô tả</option><option value="enabled">Bật/tắt đăng</option><option value="rights_ok">Xác nhận quyền đăng video</option><option value="post_ok_manual">Đánh dấu Page đăng được</option></select>
    <select id="bk_val" class="sm" style="width:auto"></select>
    <button class="sm" id="bk_go" style="width:auto;margin:0;padding:6px 14px">Áp dụng</button>
    <button class="ghost sm" id="bk_dirs" style="width:auto;margin:0;padding:6px 14px">📁 Tạo thư mục theo tên Page</button></div>
@@ -1410,7 +1410,13 @@ $("fb_conn").onclick=async()=>{$("fb_connmsg").textContent="Đang kết nối…
 // ---------------- Giống ReelHub: Acc FB, Quản lý Page, Nhân sự, Post bài, Tiến trình
 const ini=n=>esc((n||"?").trim().slice(0,1).toUpperCase());
 const av=p=>p.picture?`<img class="pav" src="${esc(p.picture)}" referrerpolicy="no-referrer">`:`<span class="pav">${ini(p.name)}</span>`;
-const canLbl=p=>p.can_post?(p.access==="business"?`<span class="tag t-ok" title="Quyền đăng qua doanh nghiệp ${esc(p.business||"")}">Được</span><br><small class="muted">qua DN ${esc(p.business||"")}</small>`:'<span class="tag t-ok">Được</span>'):'<span class="tag t-no" title="Tài khoản không có quyền tạo nội dung trên Page này">Thiếu quyền</span>';
+const TASKVI={CREATE_CONTENT:"Tạo nội dung",MANAGE:"Quản lý",MODERATE:"Kiểm duyệt",MESSAGING:"Nhắn tin",ADVERTISE:"Quảng cáo",ANALYZE:"Phân tích",VIEW_MONETIZATION_INSIGHTS:"Xem kiếm tiền",PROFILE_PLUS_FULL_CONTROL:"Toàn quyền"};
+const canLbl=p=>{const t=(p.tasks||[]).map(x=>TASKVI[x]||x).join(", ");
+  if(p.post_ok_manual&&p.access==="none")return '<span class="tag t-ok" title="Bạn đã tự xác nhận đăng được">Được</span><br><small class="muted">tự xác nhận</small>';
+  if(p.access==="business")return `<span class="tag t-ok" title="Quyền đăng qua doanh nghiệp ${esc(p.business||"")}">Được</span><br><small class="muted">qua DN ${esc(p.business||"")}</small>`;
+  if(p.access==="unknown")return '<span class="tag t-unk" title="Facebook không trả về quyền chi tiết của Page này. Vẫn đăng bình thường; nếu thật sự thiếu quyền, lúc đăng sẽ báo lỗi.">Chưa rõ</span><br><small class="muted">vẫn đăng được</small>';
+  if(p.access==="none"||!p.can_post)return `<span class="tag t-no" title="Vai trò hiện có: ${esc(t||"không có")} – cần quyền Tạo nội dung">Thiếu quyền</span><br><small class="muted">${esc(t||"không có vai trò")}</small>`;
+  return '<span class="tag t-ok">Được</span>'};
 const typeLbl=t=>t==="video"?"Video bài viết":"Reels";
 const methodLbl=(m,t)=>m==="browser"?`<span class="tag t-br">${typeLbl(t)} · trình duyệt</span>`:`<span class="tag">${typeLbl(t)} · API</span>`;
 const opt=(v,l,cur)=>`<option value="${esc(v)}" ${String(cur)===String(v)?"selected":""}>${esc(l)}</option>`;
@@ -1426,6 +1432,7 @@ function fillSelects(d){
    f==="method"?opt("browser","Trình duyệt (Google Chrome)")+opt("api","API chính thức"):
    f==="post_type"?opt("reel","Reels")+opt("video","Video dạng bài viết"):
    f==="caption_mode"?opt("original","Giữ tiêu đề + hashtag gốc")+opt("ai","AI (Gemini) viết"):
+   f==="post_ok_manual"?opt("1","Đăng được (app báo sai)")+opt("0","Theo kết quả quét"):
    opt("1","Bật")+opt("0","Tắt");if([...bv.options].some(o=>o.value===old))bv.value=old;}
 function pageFilter(d,q,g,who){q=(q||"").toLowerCase();
   return d.pages.filter(p=>(!q||(p.name+" "+p.id+" "+(p.note||"")).toLowerCase().includes(q))&&(!g||(g==="__none"?!p.group:p.group===g))&&
@@ -1464,7 +1471,7 @@ $("mg_all").onchange=()=>{const rows=pageFilter(F.data,$("mg_q").value,$("mg_g")
 for(const id of ["mg_q","mg_g","mg_who"])$(id).addEventListener("input",()=>renderMgr(F.data));
 $("bk_field").onchange=()=>fillSelects(F.data);
 $("bk_go").onclick=async()=>{if(!F.sel.size){alert("Tick chọn Page trước");return}const f=$("bk_field").value;let v=$("bk_val").value;
-  if(f==="enabled"||f==="rights_ok")v=v==="1";
+  if(f==="enabled"||f==="rights_ok"||f==="post_ok_manual")v=v==="1";
   if(f==="rights_ok"&&v&&!confirm(`Xác nhận bạn có quyền đăng các video trong thư mục của ${F.sel.size} Page này (video tự quay hoặc được chủ sở hữu cho phép)?`))return;
   const j=await fbpost("bulk",{page_ids:[...F.sel],fields:{[f]:v}});loadFb();alert(`Đã cập nhật ${j.updated} Page`)};
 $("bk_dirs").onclick=async()=>{if(!F.sel.size){alert("Tick chọn Page trước");return}

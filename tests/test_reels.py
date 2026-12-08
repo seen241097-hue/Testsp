@@ -165,6 +165,29 @@ class TestReelsFlow(Base):
         self.assertEqual(Graph(transport).publish_reel("777", "PT", d / "v1.mp4", "Mô tả"), "R1")
         self.assertEqual([x[1] for x in seen], ["start", "<file>", "finish"])
 
+    def test_permission_states(self):
+        self.st.set_browser_pages(UID, [
+            {"id": "a1", "name": "Đủ quyền", "tasks": ["ANALYZE", "CREATE_CONTENT"]},
+            {"id": "a2", "name": "Không trả quyền", "tasks": []},
+            {"id": "a3", "name": "Chỉ quảng cáo", "tasks": ["ADVERTISE", "ANALYZE"]},
+            {"id": "a4", "name": "Doanh nghiệp", "business": "Trúc Anh"}])
+        P = self.st.data["pages"]
+        self.assertEqual([(P[i]["access"], P[i]["can_post"]) for i in ("a1", "a2", "a3", "a4")],
+                         [("direct", True), ("unknown", True), ("none", False), ("business", True)])
+        self.st.bulk_update(["a3"], post_ok_manual=True)                   # người dùng tự xác nhận đăng được
+        self.assertTrue(P["a3"]["can_post"])
+        self.st.set_browser_pages(UID, [{"id": "a3", "name": "Chỉ quảng cáo", "tasks": ["ADVERTISE"]}])
+        self.assertTrue(P["a3"]["can_post"])                               # quét lại vẫn giữ xác nhận
+
+    def test_migrate_old_scan(self):
+        raw = json.loads((self.tmp / "facebook.json").read_text(encoding="utf-8"))
+        for p in raw["pages"].values():
+            p.pop("access", None)
+            p["can_post"] = False
+        (self.tmp / "facebook.json").write_text(json.dumps(raw), encoding="utf-8")
+        st2 = Store(self.tmp / "facebook.json")
+        self.assertTrue(all(p["can_post"] and p["access"] == "unknown" for p in st2.data["pages"].values()))
+
     def test_original_caption_parsing(self):
         g = content.original(Path("Balo đi học chống nước #balo #xuhuong 7301234567890123.mp4"), {})
         self.assertEqual((g["caption"], g["hashtags"]), ("Balo đi học chống nước", ["#balo", "#xuhuong"]))
