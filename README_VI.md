@@ -111,6 +111,13 @@ Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mụ
 - **Nút "Gửi tin nhắn":** API chính thức không gắn được nút này lên bài đăng thường, nên app dùng link m.me trong nội dung. Muốn có nút "Gửi tin nhắn" thật thì phải chạy video đó thành quảng cáo Click-to-Messenger (tốn tiền quảng cáo).
 - **Bản quyền:** đăng lại video của người khác khi chưa được phép có thể bị Facebook gỡ bài, hạn chế kiếm tiền hoặc hạn chế Page.
 
+### Tải video TikTok / Douyin không logo (menu Video & sản phẩm)
+
+* **Tải TikTok** (qua snaptik.vn) và **Tải Douyin** (qua fdown.vn) là 2 mục riêng. Dán một hoặc nhiều link (dán cả câu "chia sẻ" của app cũng được) → **Tải xuống**: app tự mở trang bằng Google Chrome chạy ẩn, dán link, bấm tải, lấy bản MP4 **không logo** và lưu vào thư mục đã chọn (mặc định `Videos\MKT-TALLC\TikTok` / `Douyin`, hoặc chọn thẳng thư mục của một Page).
+* Lưu kèm file `.txt` cùng tên chứa mô tả gốc → khi đăng chọn "Giữ tiêu đề + hashtag gốc".
+* Video đã tải sẽ không tải lại (trừ khi tick "Tải lại"). Ở **Tìm video** có nút **⬇ Tải video đã chọn** đưa thẳng các video đã tick vào danh sách tải.
+* Lỗi (link riêng tư, trang tải đổi giao diện…) hiện ngay trong danh sách kèm ảnh chụp trong `browser_logs`; tick "Hiện cửa sổ Chrome khi tải" để xem trực tiếp.
+
 ### Trình quản lý quảng cáo (menu Quảng cáo)
 
 * **Kết nối:** dùng phiên đăng nhập Facebook trong Acc FB (Chrome riêng của app) để đọc Trình quản lý quảng cáo – không cần nhập gì thêm. Mã truy cập chỉ giữ trong bộ nhớ khi app đang mở.

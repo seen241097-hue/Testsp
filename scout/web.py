@@ -393,6 +393,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/desktop":
             from . import desktop
             return self._send(200, desktop.public_settings())
+        if self.path == "/api/dl":
+            from .downloader import downloader
+            return self._send(200, downloader().public())
         if self.path == "/api/ads":
             from .ads import service as ads
             from .ads.api import PRESETS
@@ -453,6 +456,30 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, desktop.save_settings(body))
             except OSError as e:
                 return self._send(400, {"error": f"Không lưu được: {e}"})
+        if self.path.startswith("/api/dl/"):
+            from . import downloader as dlm
+            act = self.path[len("/api/dl/"):]
+            if act == "start":
+                site = body.get("site")
+                if site not in dlm.SITES:
+                    return self._send(400, {"error": "Chọn TikTok hoặc Douyin"})
+                try:
+                    jobs = dlm.downloader().add(site, str(body.get("text", "")), str(body.get("folder") or ""),
+                                                bool(body.get("sidecar", True)), bool(body.get("redownload")),
+                                                bool(body.get("visible")))
+                except (ValueError, OSError) as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"ok": True, "added": len(jobs)})
+            if act == "clear":
+                dlm.downloader().clear()
+                return self._send(200, {"ok": True})
+            if act == "open":
+                try:
+                    dlm.open_folder(str(body.get("path") or ""))
+                except OSError as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"ok": True})
+            return self._send(404, {"error": "not found"})
         if self.path.startswith("/api/ads/"):
             return self._ads_post(self.path[len("/api/ads/"):], body)
         if self.path.startswith("/api/agents/"):
@@ -1011,6 +1038,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <a data-nav="ads"><i>📊</i>Trình quản lý QC</a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
+  <a data-nav="dltt"><i>⬇</i>Tải TikTok <span id="ndltt" class="cnt"></span></a><a data-nav="dldy"><i>⬇</i>Tải Douyin <span id="ndldy" class="cnt"></span></a>
   <div class="sec">Tự động</div>
   <a data-nav="ag"><i>🤖</i>Agent</a>
  </nav>
@@ -1050,7 +1078,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <div id="vgrid" class="vgrid"></div>
   <div id="vempty" class="muted" style="padding:30px 0;text-align:center">Chưa có kết quả. Nhập từ khóa và bấm Tìm.</div>
  </section>
- <div class="vbar"><span id="vsel">0 video đã chọn</span><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></div>
+ <div class="vbar"><span id="vsel">0 video đã chọn</span><span><button class="ghost" id="vdl" style="width:auto;margin:0 8px 0 0;padding:9px 16px">⬇ Tải video đã chọn (không logo)</button><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></span></div>
 </div>
 <div id="v_fb" class="hide">
  <section id="fb_acc" class="card fbsec">
@@ -1245,6 +1273,27 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <h3 style="margin-top:18px">Nhật ký quảng cáo</h3><div class="log" id="al_log"></div></div>
  </section>
 </div>
+<div id="v_dl" class="hide">
+ <div class="card">
+  <h2 id="dl_title">Tải video TikTok không logo</h2>
+  <div class="muted" id="dl_sub"></div>
+  <label>Dán link (mỗi dòng một link, dán được nhiều link hoặc cả câu "chia sẻ" từ app)</label>
+  <textarea id="dl_links" style="min-height:110px" placeholder="https://www.tiktok.com/@shop/video/123…"></textarea>
+  <div class="frow"><span class="flab">Lưu vào</span><input id="dl_folder" style="max-width:420px">
+   <button class="ghost sm" id="dl_pick" style="width:auto;margin:0;padding:6px 12px">Chọn…</button>
+   <span class="flab">hoặc thư mục của Page</span><select id="dl_page" class="sm" style="max-width:260px"><option value="">—</option></select></div>
+  <label class="chk"><input type="checkbox" id="dl_txt" checked> Lưu kèm file .txt chứa mô tả gốc (đăng với "Giữ tiêu đề + hashtag gốc" sẽ dùng mô tả này)</label>
+  <label class="chk"><input type="checkbox" id="dl_again"> Tải lại cả video đã tải trước đó</label>
+  <label class="chk"><input type="checkbox" id="dl_vis"> Hiện cửa sổ Chrome khi tải (để xem nếu bị lỗi)</label>
+  <button id="dl_go" style="width:auto;padding:10px 26px">⬇ Tải xuống</button>
+ </div>
+ <div class="card" style="margin-top:14px">
+  <div class="frow" style="margin-top:0"><h2 style="margin:0">Danh sách tải</h2><span class="muted" id="dl_sum"></span>
+   <button class="ghost sm" id="dl_open" style="width:auto;margin:0 0 0 auto;padding:6px 12px">📂 Mở thư mục</button>
+   <button class="ghost sm" id="dl_clear" style="width:auto;margin:0;padding:6px 12px">Xóa danh sách đã xong</button></div>
+  <div class="tbl"><table><thead><tr><th>Lúc</th><th>Link</th><th>Mô tả</th><th>Trạng thái</th><th class="num">Dung lượng</th><th>File</th></tr></thead><tbody id="dl_rows"></tbody></table></div>
+ </div>
+</div>
 <div id="v_ag" class="hide">
  <div class="note" style="margin:0 0 14px" id="agnote"></div>
  <div class="ag" id="aglist"></div>
@@ -1311,12 +1360,14 @@ const NAV={
  review:{t:"Duyệt nội dung",v:"fb",subs:[["Hàng chờ duyệt",["fb_queue"]]]},
  groups:{t:"Nhóm trang",v:"fb",subs:[["Nhóm trang",["fb_groups"]]]},
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
+ dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
  vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
 function nav(key,sub){const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
-  for(const v of ["vid","run","set","fb","ag","ads"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  for(const v of ["vid","run","set","fb","ag","ads","dl"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  if(n.v==="dl"){DL.site=n.site;dlOpen()}
   $("ptitle").textContent=n.t;
   $("psubs").innerHTML=(n.subs&&n.subs.length>1)?n.subs.map((s,i)=>`<b class="${i===CURSUB?"on":""}" onclick="nav('${key}',${i})">${s[0]}</b>`).join(""):"";
   if(n.v==="fb"){const sec=n.subs[CURSUB];document.querySelectorAll(".fbsec").forEach(x=>x.classList.toggle("hide",!sec[1].includes(x.id)));
@@ -1823,6 +1874,41 @@ $("al_save").onclick=async()=>{const accs=[...document.querySelectorAll(".al_acc
    max_daily_spend:$("al_day").value,auto_pause:$("al_auto").checked,accounts:accs});A.cfg=await (await fetch("/api/ads")).json();renderAlerts();alert("Đã lưu")}catch(e){alert(e.message)}};
 $("al_now").onclick=async()=>{$("al_last").textContent="Đang kiểm tra…";try{const j=await adpost("check");A.cfg=await (await fetch("/api/ads")).json();renderAlerts();
   alert(j.found.length?j.found.join("\n"):"Không có quảng cáo nào vượt ngưỡng")}catch(e){alert(e.message)}};
+
+// ---------------- Tải video TikTok / Douyin không logo
+const DL={site:"tiktok",data:null,timer:null,folders:{}};
+const DLINFO={tiktok:["Tải video TikTok không logo","App tự mở snaptik.vn bằng Google Chrome (chạy ẩn), dán link, bấm Tải xuống và lưu video MP4 không logo."],
+ douyin:["Tải video Douyin không logo","App tự mở fdown.vn bằng Google Chrome (chạy ẩn), dán link, bấm Tải xuống và lưu video MP4 không logo."]};
+const kb=n=>n>1048576?(n/1048576).toFixed(1)+" MB":n?Math.round(n/1024)+" KB":"";
+async function dlLoad(){const d=await (await fetch("/api/dl")).json();DL.data=d;dlRender();
+  clearTimeout(DL.timer);if(d.running||!$("v_dl").classList.contains("hide"))DL.timer=setTimeout(dlLoad,d.running?1500:6000)}
+function dlOpen(){$("dl_title").textContent=DLINFO[DL.site][0];$("dl_sub").textContent=DLINFO[DL.site][1];
+  $("dl_links").placeholder=DL.site==="tiktok"?"https://www.tiktok.com/@shop/video/123…\nhttps://vt.tiktok.com/…":"https://www.douyin.com/video/123…\nhttps://v.douyin.com/…";
+  try{DL.folders=JSON.parse(localStorage.getItem("dl_folders")||"{}")}catch(e){}
+  const pages=(F.data&&F.data.pages)||[];$("dl_page").innerHTML='<option value="">—</option>'+pages.filter(p=>p.folder).map(p=>`<option value="${esc(p.folder)}">${esc(p.name)}</option>`).join("");
+  if(!F.data)fetch("/api/fb").then(r=>r.json()).then(r=>{F.data=r;dlOpen()});
+  dlLoad().then(()=>{$("dl_folder").value=DL.folders[DL.site]||DL.data.defaults[DL.site]})}
+function dlRender(){const d=DL.data;if(!d)return;const jobs=d.jobs.filter(j=>j.site===DL.site);
+  for(const s of ["tiktok","douyin"]){const n=d.jobs.filter(j=>j.site===s&&(j.status==="Chờ"||j.status==="Đang tải")).length;$(s==="tiktok"?"ndltt":"ndldy").textContent=n||""}
+  const c=k=>jobs.filter(j=>j.status===k).length;$("dl_sum").textContent=jobs.length?`${c("Xong")} xong · ${c("Đang tải")+c("Chờ")} đang chờ · ${c("Lỗi")} lỗi · ${c("Đã tải trước đó")} đã tải trước đó`:"";
+  $("dl_rows").innerHTML=jobs.map(j=>`<tr><td class="muted" style="white-space:nowrap">${esc(j.created.slice(11))}</td><td style="max-width:240px;word-break:break-all"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.url.replace(/^https?:\/\//,"").slice(0,60))}</a></td>
+   <td style="max-width:300px"><div class="clip">${esc(j.title||"")}</div></td>
+   <td><span class="st2 ${j.status==="Xong"||j.status==="Đã tải trước đó"?"done":j.status==="Lỗi"?"err":j.status==="Đang tải"?"appr":""}">${esc(j.status)}</span>${j.error?`<br><small class="LỖI">${esc(j.error)}</small>`:""}</td>
+   <td class="num">${kb(j.size)}</td><td class="muted" style="max-width:260px;word-break:break-all">${esc(j.file?j.file.split(/[\\/]/).pop():"")}</td></tr>`).join("")
+   ||'<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">Chưa có video nào. Dán link ở trên rồi bấm Tải xuống.</td></tr>'}
+$("dl_page").onchange=()=>{if($("dl_page").value)$("dl_folder").value=$("dl_page").value};
+$("dl_pick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("dl_folder").value});if(j.folder)$("dl_folder").value=j.folder};
+$("dl_go").onclick=async()=>{const t=$("dl_links").value.trim();if(!t){alert("Dán link trước");return}
+  DL.folders[DL.site]=$("dl_folder").value;try{localStorage.setItem("dl_folders",JSON.stringify(DL.folders))}catch(e){}
+  const r=await post("/api/dl/start",{site:DL.site,text:t,folder:$("dl_folder").value,sidecar:$("dl_txt").checked,redownload:$("dl_again").checked,visible:$("dl_vis").checked});
+  const j=await r.json();if(!r.ok){alert(j.error);return}$("dl_links").value="";dlLoad()};
+$("dl_clear").onclick=async()=>{await post("/api/dl/clear",{});dlLoad()};
+$("dl_open").onclick=()=>post("/api/dl/open",{path:$("dl_folder").value});
+$("vdl").onclick=async()=>{const sel=V.cards.filter(x=>V.sel.has(x.id));if(!sel.length){alert("Tick chọn video trước");return}
+  let n=0;for(const site of ["tiktok","douyin"]){const links=sel.filter(x=>(x.platform||"").startsWith(site==="tiktok"?"tiktok":"douyin")).map(x=>x.url).filter(Boolean);
+   if(!links.length)continue;let fd={};try{fd=JSON.parse(localStorage.getItem("dl_folders")||"{}")}catch(e){}
+   const r=await post("/api/dl/start",{site,text:links.join("\n"),folder:fd[site]||"",sidecar:true});if(r.ok)n+=links.length}
+  alert(`Đã đưa ${n} video vào danh sách tải. Xem tiến độ ở mục Tải TikTok / Tải Douyin.`)};
 // ---------------- Agent
 const AG={data:null,timer:null,draft:{}};
 async function agpost(id,a,b){const r=await post(`/api/agents/${id}/${a}`,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}
