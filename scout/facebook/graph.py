@@ -123,6 +123,26 @@ class Graph:
             raise GraphError(f"Facebook không trả về ID video: {res}")
         return res["id"]
 
+    def publish_reel(self, page_id: str, page_token: str, path: str | Path, description: str) -> str:
+        """Đăng Reels qua API (3 bước: start → tải file lên rupload → finish). Giới hạn ~30 Reels/Page/24h."""
+        p = Path(path)
+        start = self.t("POST", f"{BASE}/{page_id}/video_reels", data={"upload_phase": "start", "access_token": page_token})
+        vid = start.get("video_id")
+        if not vid:
+            raise GraphError(f"Facebook không cấp mã tải Reels: {start}")
+        with open(p, "rb") as f:
+            up = self.t("POST", start.get("upload_url") or f"https://rupload.facebook.com/video-upload/{VERSION}/{vid}",
+                        data=f, timeout=1800, headers={"Authorization": f"OAuth {page_token}", "offset": "0",
+                                                       "file_size": str(p.stat().st_size)})
+        if up and up.get("success") is False:
+            raise GraphError(f"Tải Reels lên Facebook thất bại: {up}")
+        fin = self.t("POST", f"{BASE}/{page_id}/video_reels", data={
+            "upload_phase": "finish", "video_id": vid, "video_state": "PUBLISHED", "description": description,
+            "access_token": page_token}, timeout=600)
+        if fin.get("success") is False:
+            raise GraphError(f"Facebook không nhận Reels: {fin}")
+        return vid
+
     def permalink(self, video_id: str, page_token: str) -> str:
         try:
             d = self.t("GET", f"{BASE}/{video_id}", params={"fields": "permalink_url", "access_token": page_token})

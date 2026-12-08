@@ -25,15 +25,20 @@ from ..util import now_vn
 
 COMPOSER_URL = os.environ.get("SCOUT_FB_COMPOSER",
                               "https://business.facebook.com/latest/reels_composer/?asset_id={page_id}")
+POST_COMPOSER_URL = os.environ.get("SCOUT_FB_POST_COMPOSER",
+                                   "https://business.facebook.com/latest/composer/?asset_id={page_id}")
+ADD_MEDIA_RE = re.compile(r"(Thêm ảnh\/video|Ảnh\/video|Thêm video|Add photo\/video|Photo\/video|Add video)", re.I)
 PAGES_URL = os.environ.get("SCOUT_FB_PAGES_URL", "https://business.facebook.com/content_management")
+TOKEN_URLS = [PAGES_URL, "https://business.facebook.com/latest/home", "https://business.facebook.com/business_locations",
+              "https://adsmanager.facebook.com/adsmanager/manage/campaigns"]
 HOME_URL = os.environ.get("SCOUT_FB_HOME", "https://www.facebook.com/")
 GRAPH = "https://graph.facebook.com/v21.0"
 PROFILE_URL = "https://www.facebook.com/profile.php?id={uid}"
 COOKIE_DOMAIN = "facebook.com"
 
 NEXT_RE = re.compile(r"^\s*(Tiếp|Tiếp tục|Next|Continue)\s*$", re.I)
-SHARE_RE = re.compile(r"^\s*(Chia sẻ|Chia sẻ ngay|Đăng|Đăng ngay|Share|Share now|Publish|Post)\s*$", re.I)
-DONE_RE = re.compile(r"(đã chia sẻ|đã đăng|thước phim của bạn đã|reel của bạn đã|reel đã được|your reel (is|has been|was)|"
+SHARE_RE = re.compile(r"^\s*(Chia sẻ|Chia sẻ ngay|Đăng|Đăng ngay|Đăng bài|Share|Share now|Publish|Post)\s*$", re.I)
+DONE_RE = re.compile(r"(đã chia sẻ|đã đăng|bài viết của bạn đã|your post (is|has been|was)|post (shared|published)|thước phim của bạn đã|reel của bạn đã|reel đã được|your reel (is|has been|was)|"
                      r"reel (shared|published|posted)|has been shared|đang xử lý thước phim|processing your reel)", re.I)
 BLOCK_RE = re.compile(r"(checkpoint|two_step_verification|/login)", re.I)
 
@@ -76,6 +81,7 @@ class BrowserWorker:
         self._pw = None
         self._thread: threading.Thread | None = None
         self.stop_login = threading.Event()
+        self.last_scan: dict = {}
 
     # ------------------------------------------------------------------ hạ tầng
     def _ensure(self):
@@ -170,7 +176,8 @@ class BrowserWorker:
             page.goto(PROFILE_URL.format(uid=uid), wait_until="domcontentloaded")
             page.wait_for_timeout(2000)
             t = page.title() or ""
-            return re.sub(r"\s*[|–-]\s*Facebook\s*$", "", re.sub(r"^\(\d+\)\s*", "", t)).strip() or uid
+            name = re.sub(r"\s*[|–-]\s*Facebook\s*$", "", re.sub(r"^\(\d+\)\s*", "", t)).strip()
+            return uid if not name or name.lower() == "facebook" else name
         except Exception:  # noqa: BLE001
             return uid
 
@@ -188,47 +195,104 @@ class BrowserWorker:
 
     # ------------------------------------------------------------------ quét Page
     def scan_pages(self, key: str, headless: bool = True) -> list[dict]:
-        """Danh sách Page tài khoản quản lý: [{id, name, username, access_token, tasks, picture}]"""
+        """Mọi Page tài khoản quản lý: Page cá nhân + Page trong các doanh nghiệp (Business portfolio).
+
+        Lấy mã truy cập từ phiên đăng nhập Business Suite/Ads Manager rồi đọc qua Graph API:
+          /me/accounts, /me/businesses → owned_pages + client_pages (đủ trang, mỗi trang 100).
+        Không lấy được mã → đọc danh sách trên facebook.com (cuộn đến hết). Kết quả ghi vào self.last_scan để báo.
+        """
         def run():
             ctx = self._open(key, headless=headless)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             try:
                 if not self._uid(ctx):
                     raise BrowserError("Tài khoản chưa đăng nhập – bấm 'Đăng nhập lại'")
-                page.goto(PAGES_URL, wait_until="domcontentloaded")
-                page.wait_for_timeout(4000)
-                if BLOCK_RE.search(page.url):
-                    raise BrowserError("Facebook yêu cầu đăng nhập lại/xác minh – bấm 'Hiện trình duyệt' để xử lý",
-                                       self._shot(page, "checkpoint"))
-                html = page.content()
-                tok = next(iter(re.findall(r'"(EAAG[A-Za-z0-9]{40,})"', html) + re.findall(r"(EAAG[A-Za-z0-9]{40,})", html)), "")
-                pages: list[dict] = []
+                tok = self._find_token(page)
+                info = {"method": "", "personal": 0, "business": 0, "businesses": [], "errors": [], "name": ""}
+                pages: dict[str, dict] = {}
                 if tok:
-                    url = (f"{GRAPH}/me/accounts?fields=id,name,username,access_token,tasks,category,link,"
-                           f"picture{{url}}&limit=100&access_token={tok}")
-                    for _ in range(30):
-                        r = page.request.get(url)
-                        data = r.json() if r.ok else {}
-                        pages += data.get("data", [])
-                        url = (data.get("paging") or {}).get("next")
-                        if not url:
-                            break
+                    info["method"] = "token"
+                    me = self._gget(page, f"{GRAPH}/me?fields=id,name&access_token={tok}")
+                    info["name"] = me.get("name", "")
+                    fields = "id,name,username,access_token,tasks,category,link,picture{url}"
+                    for pg in self._gall(page, f"{GRAPH}/me/accounts?fields={fields}&limit=100&access_token={tok}", info):
+                        pages[pg["id"]] = pg
+                    info["personal"] = len(pages)
+                    for biz in self._gall(page, f"{GRAPH}/me/businesses?fields=id,name&limit=100&access_token={tok}", info):
+                        n0 = len(pages)
+                        for edge in ("owned_pages", "client_pages"):
+                            for pg in self._gall(page, f"{GRAPH}/{biz['id']}/{edge}?fields={fields}&limit=100&access_token={tok}", info):
+                                pg.setdefault("tasks", ["CREATE_CONTENT"])
+                                pg["business"] = biz.get("name", "")
+                                pages.setdefault(pg["id"], pg)
+                        info["businesses"].append(f"{biz.get('name')}: {len(pages) - n0}")
+                    info["business"] = len(pages) - info["personal"]
                 if not pages:
-                    pages = self._pages_from_dom(page)
+                    info["method"] = "dom"
+                    for pg in self._pages_from_dom(page):
+                        pages[pg["id"]] = pg
+                self.last_scan = info
                 if not pages:
                     raise BrowserError("Không đọc được danh sách Page", self._shot(page, "scan"))
-                return pages
+                return list(pages.values())
             finally:
                 ctx.close()
         return self.call("Quét Page bằng trình duyệt", run)
+
+    def _find_token(self, page) -> str:
+        """Mã truy cập trong trang Business Suite/Ads Manager của phiên đăng nhập (thử lần lượt nhiều trang)."""
+        for url in TOKEN_URLS:
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(3500)
+            except Exception:  # noqa: BLE001
+                continue
+            if "checkpoint" in page.url:
+                raise BrowserError("Facebook yêu cầu xác minh tài khoản (checkpoint) – bấm 'Hiện trình duyệt' để xử lý",
+                                   self._shot(page, "checkpoint"))
+            if BLOCK_RE.search(page.url):
+                continue                             # trang này đòi đăng nhập riêng → thử trang khác
+            html = page.content()
+            for tok in dict.fromkeys(re.findall(r"(EAA[A-Za-z0-9]{30,})", html)):
+                if self._gget(page, f"{GRAPH}/me?fields=id&access_token={tok}").get("id"):
+                    return tok
+        return ""
+
+    @staticmethod
+    def _gget(page, url: str) -> dict:
+        try:
+            r = page.request.get(url, timeout=30000)
+            return r.json() if r.ok else {"error": (r.json() if "json" in (r.headers.get("content-type") or "") else {})}
+        except Exception as e:  # noqa: BLE001
+            return {"error": str(e)}
+
+    def _gall(self, page, url: str, info: dict) -> list[dict]:
+        out = []
+        for _ in range(60):                          # tối đa 6.000 mục
+            data = self._gget(page, url)
+            if "data" not in data:
+                err = data.get("error") or {}
+                info["errors"].append(str(err.get("error", err))[:200] if isinstance(err, dict) else str(err)[:200])
+                break
+            out += data["data"]
+            url = (data.get("paging") or {}).get("next")
+            if not url:
+                break
+        return out
 
     @staticmethod
     def _pages_from_dom(page) -> list[dict]:
         page.goto("https://www.facebook.com/pages/?category=your_pages", wait_until="domcontentloaded")
         page.wait_for_timeout(4000)
-        for _ in range(8):
-            page.mouse.wheel(0, 3000)
-            page.wait_for_timeout(700)
+        last, same = -1, 0
+        for _ in range(150):                         # cuộn đến khi không còn Page mới (tối đa ~150 lần)
+            page.mouse.wheel(0, 4000)
+            page.wait_for_timeout(900)
+            n = page.eval_on_selector_all("a[href*='facebook.com/']", "els=>els.length")
+            same = same + 1 if n == last else 0
+            if same >= 4:
+                break
+            last = n
         links = page.eval_on_selector_all(
             "a[href*='facebook.com/']", "els=>els.map(e=>[e.href,(e.innerText||'').trim()]).filter(x=>x[1])")
         out, seen = [], set()
@@ -242,21 +306,41 @@ class BrowserWorker:
     # ------------------------------------------------------------------ đăng Reel
     def post_reel(self, key: str, page_id: str, video: str, caption: str, headless: bool | None = None,
                   upload_timeout: int = 900) -> dict:
+        return self._post("reel", key, page_id, video, caption, headless, upload_timeout)
+
+    def post_video(self, key: str, page_id: str, video: str, caption: str, headless: bool | None = None,
+                   upload_timeout: int = 900) -> dict:
+        """Đăng video dạng BÀI VIẾT (không phải Reels) bằng trình soạn bài viết của Business Suite."""
+        return self._post("video", key, page_id, video, caption, headless, upload_timeout)
+
+    def _post(self, kind: str, key: str, page_id: str, video: str, caption: str, headless: bool | None,
+              upload_timeout: int) -> dict:
         headless = self.headless_default if headless is None else headless
+        label = "Reels" if kind == "reel" else "bài viết"
 
         def run():
             ctx = self._open(key, headless=headless)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            step = "mở trình soạn Reels"
+            step = f"mở trình soạn {label}"
             try:
-                page.goto(COMPOSER_URL.format(page_id=page_id), wait_until="domcontentloaded")
+                page.goto((COMPOSER_URL if kind == "reel" else POST_COMPOSER_URL).format(page_id=page_id),
+                          wait_until="domcontentloaded")
                 page.wait_for_timeout(3000)
                 if BLOCK_RE.search(page.url):
                     raise BrowserError("Facebook yêu cầu đăng nhập lại/xác minh (checkpoint) – bấm 'Hiện trình duyệt'",
                                        self._shot(page, "checkpoint"))
                 step = "tải video lên"
                 inp = page.locator("input[type=file]").first
-                inp.wait_for(state="attached", timeout=45000)
+                try:
+                    inp.wait_for(state="attached", timeout=15000 if kind == "video" else 45000)
+                except Exception:  # noqa: BLE001
+                    if kind != "video":
+                        raise
+                    btn = page.get_by_role("button", name=ADD_MEDIA_RE)       # bài viết: phải bấm "Thêm ảnh/video"
+                    if not btn.count():
+                        btn = page.get_by_text(ADD_MEDIA_RE)
+                    btn.first.click()
+                    inp.wait_for(state="attached", timeout=30000)
                 inp.set_input_files(video)
                 step = "điền mô tả"
                 box = page.locator("[contenteditable=true][role=textbox], div[contenteditable=true], textarea").first
@@ -289,7 +373,8 @@ class BrowserWorker:
                     txt = page.locator("body").inner_text(timeout=10000)
                     if DONE_RE.search(txt) or page.url != start_url:
                         page.wait_for_timeout(2000)
-                        return {"url": f"https://www.facebook.com/{page_id}/reels/", "video_id": ""}
+                        return {"url": f"https://www.facebook.com/{page_id}/{'reels' if kind == 'reel' else 'videos'}/",
+                                "video_id": ""}
                     page.wait_for_timeout(2000)
                 raise BrowserError("Đã bấm Chia sẻ nhưng chưa thấy Facebook xác nhận – kiểm tra Page trước khi đăng lại",
                                    self._shot(page, "confirm"))
@@ -299,7 +384,7 @@ class BrowserWorker:
                 raise BrowserError(f"Lỗi ở bước {step}: {type(e).__name__}: {str(e)[:200]}", self._shot(page, step))
             finally:
                 ctx.close()
-        return self.call(f"Đăng Reel · {Path(video).name}", run)
+        return self.call(f"Đăng {label} · {Path(video).name}", run)
 
 
 _worker: BrowserWorker | None = None

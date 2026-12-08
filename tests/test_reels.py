@@ -126,6 +126,45 @@ class TestReelsFlow(Base):
         poster.batch(["502"], 1, caption_mode="original", publish=False)
         self.assertEqual(self.st.data["queue"][0]["status"], ST_REVIEW)
 
+    def test_post_type_video_and_api_reels(self):
+        d = self.root / "z"
+        d.mkdir(parents=True)
+        make_video(d, "v1.mp4", b"1" * 5000)
+        make_video(d, "v2.mp4", b"2" * 6000)
+        self.st.update_page("501", folder=str(d), rights_ok=True, caption_mode="original")
+        calls = []
+
+        class FB2(FakeBrowser):
+            def post_video(self, key, page_id, video, caption, headless=True):
+                calls.append(("video", Path(video).name))
+                return {"url": f"https://www.facebook.com/{page_id}/videos/"}
+
+            def post_reel(self, key, page_id, video, caption, headless=True):
+                calls.append(("reel", Path(video).name))
+                return {"url": ""}
+        poster = Poster(self.st, user="Lan", sleep=lambda s: None, browser=FB2())
+        poster.batch(["501"], 1, post_type="video")                         # đợt này đăng video bài viết
+        poster.batch(["501"], 1)                                            # theo cài đặt Page (Reels)
+        self.assertEqual(calls, [("video", "v1.mp4"), ("reel", "v2.mp4")])
+        self.assertEqual([q["post_type"] for q in self.st.data["queue"]], ["video", "reel"])
+
+        from scout.facebook.graph import Graph
+        seen = []
+
+        def transport(method, url, params=None, data=None, headers=None, timeout=120, opener=None):
+            seen.append((url, (data or {}).get("upload_phase") if isinstance(data, dict) else "<file>", headers))
+            if url.endswith("/777/video_reels") and data["upload_phase"] == "start":
+                return {"video_id": "R1", "upload_url": "https://rupload.facebook.com/video-upload/v21.0/R1"}
+            if "rupload" in url:
+                assert headers["Authorization"] == "OAuth PT" and headers["offset"] == "0"
+                return {"success": True}
+            if url.endswith("/777/video_reels"):
+                assert data["video_state"] == "PUBLISHED" and data["description"] == "Mô tả"
+                return {"success": True}
+            raise AssertionError(url)
+        self.assertEqual(Graph(transport).publish_reel("777", "PT", d / "v1.mp4", "Mô tả"), "R1")
+        self.assertEqual([x[1] for x in seen], ["start", "<file>", "finish"])
+
     def test_original_caption_parsing(self):
         g = content.original(Path("Balo đi học chống nước #balo #xuhuong 7301234567890123.mp4"), {})
         self.assertEqual((g["caption"], g["hashtags"]), ("Balo đi học chống nước", ["#balo", "#xuhuong"]))
@@ -135,6 +174,17 @@ class TestReelsFlow(Base):
 FAKE_HOME = """<html><head><title>Anh Lê | Facebook</title></head><body>Trang chủ
 <script>setTimeout(()=>{document.cookie='c_user=%s; path=/; max-age=2592000'},800)</script></body></html>""" % UID
 FAKE_CONTENT = "<html><body><script>var cfg={\"accessToken\":\"EAAG" + "x" * 60 + "\"}</script>Business Suite</body></html>"
+FAKE_POST_COMPOSER = """<html><body><h3>Tạo bài viết</h3><div contenteditable="true" role="textbox" id="cap" style="min-height:40px"></div>
+<button id="add">Thêm ảnh/video</button><input type="file" id="f" style="display:none" disabled>
+<button id="pub" disabled>Đăng</button><div id="done"></div>
+<script>
+const f=document.getElementById('f');
+document.getElementById('add').onclick=()=>{f.disabled=false;f.remove();document.body.appendChild(f)};
+// input chỉ "có" sau khi bấm Thêm ảnh/video
+f.onchange=()=>setTimeout(()=>{document.getElementById('pub').disabled=false},800);
+document.getElementById('pub').onclick=()=>{fetch('/posted',{method:'POST',body:JSON.stringify({kind:'video',file:f.files[0].name,caption:document.getElementById('cap').innerText})})
+  .then(()=>{document.getElementById('done').innerText='Bài viết của bạn đã được đăng'})};
+</script></body></html>"""
 FAKE_COMPOSER = """<html><body><h3>Tạo thước phim</h3>
 <input type="file" accept="video/*" id="f" style="display:none">
 <div id="step1" style="display:none"><div contenteditable="true" role="textbox" id="cap" style="min-height:40px;border:1px solid #ccc"></div>
@@ -174,10 +224,29 @@ class FakeFB(http.server.BaseHTTPRequestHandler):
             return self._send(FAKE_CONTENT)
         if self.path.startswith("/composer"):
             return self._send(FAKE_COMPOSER)
-        if self.path.startswith("/graph/me/accounts"):
+        if self.path.startswith("/postcomposer"):
+            return self._send(FAKE_POST_COMPOSER.replace('id="f" style="display:none" disabled', 'id="f" style="display:none" disabled').replace(
+                '<input type="file" id="f" style="display:none" disabled>', '<template id="t"></template>').replace(
+                "const f=document.getElementById('f');", "const f=document.createElement('input');f.type='file';f.style.display='none';").replace(
+                "f.disabled=false;f.remove();document.body.appendChild(f)", "document.body.appendChild(f)"))
+        J = "application/json"
+        if self.path.startswith("/graph/"):
             assert "access_token=EAAG" in self.path
+        if self.path.startswith("/graph/me?"):
+            return self._send(json.dumps({"id": UID, "name": "Anh Lê"}), J)
+        if self.path.startswith("/graph/me/accounts"):
             return self._send(json.dumps({"data": [{"id": "501", "name": "AUDI SHOP", "tasks": ["CREATE_CONTENT"],
-                                                    "access_token": "PAGETOK"}]}), "application/json")
+                                                    "access_token": "PAGETOK"}]}), J)
+        if self.path.startswith("/graph/me/businesses"):
+            return self._send(json.dumps({"data": [{"id": "B1", "name": "Trúc Anh"}]}), J)
+        if self.path.startswith("/graph/B1/owned_pages"):
+            if "after=2" in self.path:
+                return self._send(json.dumps({"data": [{"id": "602", "name": "BEST TÚI"}]}), J)
+            nxt = f"http://127.0.0.1:{self.server.server_port}/graph/B1/owned_pages?after=2&access_token=EAAG" + "x" * 60
+            return self._send(json.dumps({"data": [{"id": "601", "name": "BA BAR TÚI"}, {"id": "501", "name": "AUDI SHOP"}],
+                                          "paging": {"next": nxt}}), J)
+        if self.path.startswith("/graph/B1/client_pages"):
+            return self._send(json.dumps({"data": []}), J)
         self.send_error(404)
 
     def do_POST(self):
@@ -205,8 +274,10 @@ class TestRealBrowser(Base):
         cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeFB)
         threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{cls.srv.server_port}"
-        cls.saved = {k: getattr(fbb, k) for k in ("HOME_URL", "PAGES_URL", "COMPOSER_URL", "GRAPH", "PROFILE_URL", "COOKIE_DOMAIN")}
+        cls.saved = {k: getattr(fbb, k) for k in ("HOME_URL", "PAGES_URL", "COMPOSER_URL", "GRAPH", "PROFILE_URL",
+                                                  "COOKIE_DOMAIN", "TOKEN_URLS", "POST_COMPOSER_URL")}
         fbb.HOME_URL, fbb.PAGES_URL, fbb.COMPOSER_URL = f"{base}/home", f"{base}/content", f"{base}/composer?asset_id={{page_id}}"
+        fbb.TOKEN_URLS, fbb.POST_COMPOSER_URL = [f"{base}/home", f"{base}/content"], f"{base}/postcomposer?asset_id={{page_id}}"
         fbb.GRAPH, fbb.PROFILE_URL, fbb.COOKIE_DOMAIN = f"{base}/graph", f"{base}/profile?id={{uid}}", "127.0.0.1"
 
     @classmethod
@@ -221,7 +292,10 @@ class TestRealBrowser(Base):
         w._open = lambda key, headless: orig_open(key, True)          # máy kiểm thử không có màn hình
         res = service.browser_add_account(worker=w)
         self.assertEqual(res["account"], "Anh Lê")
-        self.assertEqual(res["pages"], 1)
+        self.assertEqual(res["pages"], 3)                           # 1 Page cá nhân + 2 Page của doanh nghiệp (2 trang kết quả)
+        self.assertIn("cá nhân 1 + doanh nghiệp 2", res["detail"])
+        self.assertIn("Trúc Anh: 2", res["detail"])
+        self.assertIn("3 Page", self.st.data["accounts"][UID]["last_scan"])
         self.assertTrue((fbb.profiles_dir() / f"fb_{UID}").is_dir())
         page = self.st.data["pages"]["501"]
         self.assertEqual((page["method"], page["browser_account"]), ("browser", UID))
@@ -230,6 +304,9 @@ class TestRealBrowser(Base):
         out = w.post_reel(f"fb_{UID}", "501", str(vid), "Túi xinh 😍 #tuixach", headless=True)
         self.assertIn("/501/reels", out["url"])
         self.assertEqual(FakeFB.posted[-1], {"file": "reel_test.mp4", "caption": "Túi xinh 😍 #tuixach"})
+        out = w.post_video(f"fb_{UID}", "602", str(vid), "Video bài viết", headless=True)
+        self.assertIn("/602/videos", out["url"])
+        self.assertEqual(FakeFB.posted[-1], {"kind": "video", "file": "reel_test.mp4", "caption": "Video bài viết"})
 
 
 if __name__ == "__main__":

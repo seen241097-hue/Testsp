@@ -28,6 +28,7 @@ DEFAULT_PAGE_SETTINGS = {
     "group": "", "note": "", "owner": "", "payout": "", "poster": "",
     "method": "api",            # "api" (Graph API, video thường) | "browser" (trình duyệt, Reels)
     "caption_mode": "ai",       # "ai" (Gemini xem video viết) | "original" (giữ tiêu đề + hashtag gốc của video)
+    "post_type": "reel",        # "reel" (Reels) | "video" (video dạng bài viết)
 }
 DEFAULT_SETTINGS = {"no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
                     "browser_visible": False, "msg_link": True}
@@ -61,6 +62,8 @@ class Store:
         for k, v in (("staff", []), ("groups", []), ("batch", {})):
             self.data.setdefault(k, v)
         for p in self.data["pages"].values():
+            if "post_type" not in p:                 # Page cũ đăng qua API trước đây là video thường
+                p["post_type"] = "video" if p.get("method", "api") == "api" else "reel"
             for k, v in DEFAULT_PAGE_SETTINGS.items():
                 p.setdefault(k, copy.deepcopy(v))
 
@@ -112,7 +115,7 @@ class Store:
             for pg in pages:
                 cur = self.data["pages"].get(pg["id"])
                 if cur is None:
-                    cur = {**copy.deepcopy(DEFAULT_PAGE_SETTINGS), "id": pg["id"]}
+                    cur = {**copy.deepcopy(DEFAULT_PAGE_SETTINGS), "id": pg["id"], "post_type": "video"}
                     self.data["pages"][pg["id"]] = cur
                     added += 1
                 cur.update(name=pg.get("name", ""), account_id=acc_id, token=protect(pg.get("access_token", "")),
@@ -139,7 +142,7 @@ class Store:
                 p = self.data["pages"][pg["id"]]
                 p["browser_account"] = acc_id
                 if pg["id"] not in before:
-                    p["method"] = "browser"
+                    p["method"], p["post_type"] = "browser", "reel"
                     added += 1
             self.save()
         return added, total
@@ -221,8 +224,9 @@ class Store:
         return out
 
     # ---- hàng chờ
-    def add_queue(self, page_id: str, path: Path, fp: str, by: str = "") -> dict:
+    def add_queue(self, page_id: str, path: Path, fp: str, by: str = "", post_type: str = "") -> dict:
         item = {"id": uuid.uuid4().hex[:12], "page_id": page_id, "path": str(path), "file": Path(path).name,
+                "post_type": post_type or self.data["pages"].get(page_id, {}).get("post_type") or "reel",
                 "fingerprint": fp, "status": ST_WRITING, "title": "", "caption": "", "error": "",
                 "created": fmt_vn(now_vn()), "created_by": by, "posted_at": "", "video_id": "", "url": ""}
         with self.lock:

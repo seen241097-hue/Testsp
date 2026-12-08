@@ -37,7 +37,7 @@ class Poster:
 
     # ---------------- chuẩn bị bài
     def prepare(self, page_id: str, count: int = 1, product_hint: str = "", approve: bool | None = None,
-                caption_mode: str | None = None) -> list[dict]:
+                caption_mode: str | None = None, post_type: str | None = None) -> list[dict]:
         page = self.store.data["pages"][page_id]
         if not page.get("rights_ok"):
             raise PermissionError("Chưa xác nhận quyền đăng video trong thư mục nguồn của Page này")
@@ -47,7 +47,7 @@ class Poster:
             return []
         items = []
         for path, fp in vids:
-            item = self.store.add_queue(page_id, path, fp, self.user)
+            item = self.store.add_queue(page_id, path, fp, self.user, post_type or "")
             items.append(self._write(item, page, product_hint, approve, caption_mode))
         return items
 
@@ -97,8 +97,13 @@ class Poster:
             return self.store.update_item(item_id, status=ST_ERROR, error="Không tìm thấy file video (đã bị xóa/di chuyển?)")
         self.store.update_item(item_id, status=ST_POSTING, error="")
         try:
+            kind = item.get("post_type") or page.get("post_type") or "reel"
             if page.get("method") == "browser":
-                vid, url = self._publish_browser(item, page)
+                vid, url = self._publish_browser(item, page, kind)
+            elif kind == "reel":
+                ptoken = self.store.page_token(page["id"])
+                vid = self.graph.publish_reel(page["id"], ptoken, item["path"], item.get("caption") or "")
+                url = self.graph.permalink(vid, ptoken) or f"https://www.facebook.com/reel/{vid}"
             else:
                 app_id, _secret, user_token = self.store.account_secrets(acc_id)
                 handle = self.graph.upload_video(app_id, user_token, item["path"])
@@ -106,7 +111,8 @@ class Poster:
                                                item.get("title") or "", item.get("caption") or "")
                 url = self.graph.permalink(vid, self.store.page_token(page["id"])) or f"https://www.facebook.com/{vid}"
             self.store.mark_posted(item, vid, url, self.user)
-            self._event(f"{page['name']}: đã đăng {item['file']}" + (" (Reels, trình duyệt)" if page.get("method") == "browser" else ""))
+            self._event(f"{page['name']}: đã đăng {item['file']} ({'Reels' if kind == 'reel' else 'video bài viết'}"
+                        f"{', trình duyệt' if page.get('method') == 'browser' else ', API'})")
             if self.store.data["settings"].get("trash_posted"):
                 self._trash(item["path"])
         except (GraphError, OSError, KeyError) as e:
@@ -119,13 +125,14 @@ class Poster:
         self._log_sheet(item, page)
         return item
 
-    def _publish_browser(self, item: dict, page: dict) -> tuple[str, str]:
+    def _publish_browser(self, item: dict, page: dict, kind: str = "reel") -> tuple[str, str]:
         from .browser import worker
         acc = self.store.data["accounts"][page["browser_account"]]
         br = self.browser or worker()
         caption = "\n\n".join(x for x in (item.get("caption") or "",) if x)
-        res = br.post_reel(acc.get("browser_key") or f"fb_{acc['id']}", page["id"], item["path"], caption,
-                           headless=not self.store.data["settings"].get("browser_visible"))
+        fn = br.post_reel if kind == "reel" else br.post_video
+        res = fn(acc.get("browser_key") or f"fb_{acc['id']}", page["id"], item["path"], caption,
+                 headless=not self.store.data["settings"].get("browser_visible"))
         return res.get("video_id", ""), res.get("url", "")
 
     @staticmethod
@@ -174,7 +181,8 @@ class Poster:
                 n += 1
         return n
 
-    def batch(self, page_ids: list[str], per_page: int, caption_mode: str | None = None, publish: bool = True) -> dict:
+    def batch(self, page_ids: list[str], per_page: int, caption_mode: str | None = None, publish: bool = True,
+              post_type: str | None = None) -> dict:
         """'Tạo Reels' hàng loạt như ReelHub: lấy N video mới mỗi Page → mô tả → duyệt sẵn → đăng lần lượt."""
         ids = []
         with self.store.lock:
@@ -185,7 +193,7 @@ class Poster:
             if not page:
                 continue
             try:
-                items = self.prepare(pid, per_page, approve=publish, caption_mode=caption_mode)
+                items = self.prepare(pid, per_page, approve=publish, caption_mode=caption_mode, post_type=post_type)
                 ids += [i["id"] for i in items]
             except Exception as e:  # noqa: BLE001
                 self._event(f"{page.get('name')}: {e}", "LỖI")

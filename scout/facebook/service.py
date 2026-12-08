@@ -136,7 +136,8 @@ def browser_add_account(worker=None) -> dict:
         src.rename(dst)
     store().upsert_browser_account(uid, info.get("name", ""), os.environ.get("SCOUT_USER", ""))
     res = browser_rescan(uid, w)
-    return {"account": info.get("name") or uid, **res}
+    name = store().data["accounts"].get(uid, {}).get("name") or info.get("name") or uid
+    return {"account": name, **res}
 
 
 def browser_relogin(acc_id: str, worker=None) -> dict:
@@ -153,8 +154,25 @@ def browser_rescan(acc_id: str, worker=None) -> dict:
     from .browser import worker as get_worker
     w = worker or get_worker()
     pages = w.scan_pages(f"fb_{acc_id}")
-    added, total = store().set_browser_pages(acc_id, pages)
-    return {"pages": total, "new_pages": added, "cannot_post": []}
+    info = getattr(w, "last_scan", {}) or {}
+    st = store()
+    if info.get("name"):
+        st.upsert_browser_account(acc_id, info["name"])
+    added, total = st.set_browser_pages(acc_id, pages)
+    if info.get("method") == "token":
+        how = f"cá nhân {info['personal']} + doanh nghiệp {info['business']}"
+        if info.get("businesses"):
+            how += " (" + "; ".join(info["businesses"][:6]) + ")"
+    else:
+        how = ("không lấy được quyền đọc qua Business Suite – chỉ đọc được danh sách hiện trên facebook.com, "
+               "có thể thiếu Page thuộc doanh nghiệp. Bấm 'Hiện trình duyệt', mở business.facebook.com một lần rồi quét lại")
+    if info.get("errors"):
+        how += " · lỗi đọc: " + "; ".join(dict.fromkeys(info["errors"]))[:300]
+    with st.lock:
+        from ..util import fmt_vn, now_vn
+        st.data["accounts"][acc_id]["last_scan"] = f"{fmt_vn(now_vn())} · {total} Page · {how}"
+        st.save()
+    return {"pages": total, "new_pages": added, "cannot_post": [], "detail": how}
 
 
 def browser_show(acc_id: str, url: str = "", worker=None):
