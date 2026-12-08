@@ -121,7 +121,7 @@ def pick_folder(initial: str = "") -> str:
 
 # ---------------------------------------------------------------- tài khoản đăng bằng trình duyệt (như ReelHub)
 def browser_add_account(worker=None) -> dict:
-    """Mở cửa sổ Edge/Chrome riêng để bạn tự đăng nhập Facebook, rồi quét Page tài khoản đó quản lý."""
+    """Mở cửa sổ Google Chrome riêng để bạn tự đăng nhập Facebook, rồi quét Page tài khoản đó quản lý."""
     import shutil
     from .browser import profiles_dir
     from .browser import worker as get_worker

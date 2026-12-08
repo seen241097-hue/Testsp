@@ -1,8 +1,8 @@
 """Điểm khởi động của ứng dụng ProductScout.exe.
 
-Bấm đúp → mở ProductScout trong cửa sổ riêng (như ReelHub), có biểu tượng ở khay hệ thống.
+Bấm đúp → mở ProductScout trong cửa sổ ứng dụng của Google Chrome (chỉ dùng Chrome), có biểu tượng ở khay.
   --tray     khởi động ẩn ở khay (dùng khi bật "Khởi động cùng Windows")
-  --browser  mở giao diện trong trình duyệt như bản cũ
+  --browser  mở giao diện trong một tab Google Chrome thường
 Tham số khác → chạy dòng lệnh như run.py (vd: ProductScout.exe --mode auto --keywords "túi xách nữ" --sink google).
 """
 import sys

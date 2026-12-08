@@ -7,7 +7,6 @@ import subprocess
 import time
 import sys
 import threading
-import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -365,6 +364,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/":
+            SEEN["ua"] = self.headers.get("User-Agent", "")
             return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
         if self.path == "/api/config":
             cfg = load_config(CFG_PATH)
@@ -756,7 +756,8 @@ def find_running(port=8765, timeout=0.6) -> str:
     return ""
 
 
-SHOW_HOOK = {"fn": None}       # cửa sổ desktop đăng ký hàm "hiện cửa sổ" ở đây
+SHOW_HOOK = {"fn": None}
+SEEN: dict = {}                # trình duyệt vừa mở giao diện (để kiểm thử cửa sổ Chrome)       # cửa sổ desktop đăng ký hàm "hiện cửa sổ" ở đây
 
 
 def serve(cfg_path=None, port=8765, open_browser=True):
@@ -768,7 +769,11 @@ def serve(cfg_path=None, port=8765, open_browser=True):
     print("  Đóng cửa sổ này để thoát ứng dụng.")
     print("=" * 60)
     if open_browser:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+        def _open():
+            from .desktop import no_chrome, open_in_chrome
+            if open_in_chrome(url, app=False) is None:
+                no_chrome()
+        threading.Timer(0.8, _open).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -933,7 +938,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
  <section id="fb_acc" class="card fbsec">
   <div class="frow" style="margin-top:0"><h2 style="margin:0">Tài khoản Facebook</h2>
    <button id="br_add" style="width:auto;margin:0 0 0 auto;padding:8px 16px">＋ Thêm tài khoản Facebook</button></div>
-  <div class="muted" style="margin-top:6px">Giống ReelHub: app mở một cửa sổ Edge/Chrome riêng → <b>bạn tự đăng nhập Facebook</b> trong đó → app đọc các Page tài khoản quản lý và đăng Reels bằng chính trình duyệt đó. Mật khẩu không đi qua app; mỗi tài khoản có hồ sơ trình duyệt riêng trên máy này.</div>
+  <div class="muted" style="margin-top:6px">Giống ReelHub: app mở một cửa sổ Google Chrome riêng → <b>bạn tự đăng nhập Facebook</b> trong đó → app đọc các Page tài khoản quản lý và đăng Reels bằng chính trình duyệt đó. Mật khẩu không đi qua app; mỗi tài khoản có hồ sơ trình duyệt riêng trên máy này.</div>
   <div id="brmiss" class="note hide"></div>
   <div id="acclist" style="margin-top:12px" class="muted">Chưa có tài khoản nào.</div>
   <details style="margin-top:16px"><summary><b>Kết nối thêm bằng API chính thức (tùy chọn – đăng video thường, không cần mở trình duyệt)</b></summary>
@@ -1400,7 +1405,7 @@ function renderAcc(d){
     <td>${p.can_post?'<span class="tag t-ok">Được</span>':'<span class="tag t-no">Thiếu quyền</span>'}</td><td>${methodLbl(p.method)}</td><td class="muted">${esc(p.scanned||"")}</td></tr>`).join("")}</tbody></table></div></div>`}).join("");}
 window.brShow=async id=>{await fbpost("browser/show",{account_id:id});alert("Đã mở cửa sổ trình duyệt của tài khoản này. Đóng cửa sổ khi xong – trong lúc mở, việc đăng bằng trình duyệt sẽ chờ.")};
 window.brRelogin=async id=>{await fbpost("browser/relogin",{account_id:id});alert("Đã mở cửa sổ đăng nhập. Đăng nhập đúng tài khoản này, app tự nhận khi xong.");loadFb()};
-$("br_add").onclick=async()=>{await fbpost("browser/add",{});alert("Đã mở cửa sổ Edge/Chrome. Hãy đăng nhập Facebook trong cửa sổ đó (có thể cần mã 2FA). App tự nhận và quét Page khi bạn đăng nhập xong – không cần đóng cửa sổ.");loadFb()};
+$("br_add").onclick=async()=>{await fbpost("browser/add",{});alert("Đã mở cửa sổ Google Chrome. Hãy đăng nhập Facebook trong cửa sổ đó (có thể cần mã 2FA). App tự nhận và quét Page khi bạn đăng nhập xong – không cần đóng cửa sổ.");loadFb()};
 // Quản lý Page
 F.sel=new Set();
 function renderMgr(d){const rows=pageFilter(d,$("mg_q").value,$("mg_g").value,$("mg_who").value);
@@ -1503,9 +1508,15 @@ function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=to
   const done=d.queue.filter(x=>x.status==="Đã đăng"||x.status==="Lỗi").sort((a,b)=>(b.posted_at||b.created).localeCompare(a.posted_at||a.created));
   $("pg_done").innerHTML=done.slice(0,20).map(x=>`<div class="li"><span class="st2 ${stc(x.status)}">${esc(x.status)}</span> <b>${esc(x.page_name)}</b> · ${esc(x.file)} ${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">↗</a>`:""}${x.error?`<br><small class="LỖI">${esc(x.error.slice(0,180))}</small>`:""}</div>`).join("")||'<div style="text-align:center;padding:20px">Chưa có bài nào xong</div>';}
 
+// ---------------- Chỉ dùng trên Google Chrome
+(function(){const ua=navigator.userAgent;const chrome=/Chrome\//.test(ua)&&!/Edg\/|OPR\/|coc_coc|CocCoc|YaBrowser|SamsungBrowser|Vivaldi/i.test(ua)&&(!navigator.brave);
+  if(!chrome){const d=document.createElement("div");d.id="onlychrome";
+   d.innerHTML='<div class="card" style="max-width:520px;text-align:center"><h2>ProductScout chỉ dùng trên Google Chrome</h2><p class="muted">Trình duyệt này không được hỗ trợ. Hãy mở ProductScout bằng cách bấm đúp <b>ProductScout.exe</b> (app tự mở bằng Chrome), hoặc copy địa chỉ <b>'+location.href+'</b> sang Google Chrome.</p><p><a href="https://www.google.com/chrome/" target="_blank" rel="noopener">Tải Google Chrome</a></p></div>';
+   d.style.cssText="position:fixed;inset:0;z-index:999;background:rgba(10,11,13,.96);display:flex;align-items:center;justify-content:center;padding:20px";
+   document.body.appendChild(d)}})();
 // ---------------- Ứng dụng (cửa sổ riêng, khay hệ thống)
 async function loadDesk(){try{const d=await (await fetch("/api/desktop")).json();$("ds_tray").checked=d.tray_on_close;$("ds_auto").checked=d.autostart;
-  $("ds_auto").disabled=!d.windows;$("ds_note").textContent=d.desktop?"Đang chạy dạng ứng dụng (cửa sổ riêng). Thoát hẳn: chuột phải biểu tượng ProductScout ở khay → Thoát hẳn.":"Đang mở trong trình duyệt. Bấm đúp ProductScout.exe để mở dạng cửa sổ riêng."}catch(e){}}
+  $("ds_auto").disabled=!d.windows;$("ds_note").textContent=d.desktop?"ProductScout chạy trong cửa sổ ứng dụng của Google Chrome. Thoát hẳn: chuột phải biểu tượng ProductScout ở khay → Thoát hẳn.":"Đang mở trong tab Google Chrome. Bấm đúp ProductScout.exe để mở dạng cửa sổ ứng dụng."}catch(e){}}
 for(const id of ["ds_tray","ds_auto"])$(id).onchange=async()=>{const r=await post("/api/desktop",{tray_on_close:$("ds_tray").checked,autostart:$("ds_auto").checked});
   if(!r.ok)alert((await r.json()).error||"Lỗi");loadDesk()};
 loadDesk();

@@ -6,9 +6,8 @@ tzdata
 openpyxl>=3.1
 # Kiểm thử (tùy chọn)
 pytest>=8
-# Đăng Reels bằng trình duyệt (dùng Edge/Chrome có sẵn trên máy)
+# Đăng Reels bằng trình duyệt (dùng Google Chrome có sẵn trên máy)
 playwright>=1.45
-# Cửa sổ ứng dụng riêng (WebView2) + biểu tượng khay hệ thống – chỉ cần trên Windows
-pywebview>=5.0; sys_platform == "win32"
+# Biểu tượng khay hệ thống – chỉ cần trên Windows (giao diện mở bằng Google Chrome)
 pystray>=0.19; sys_platform == "win32"
 Pillow>=10; sys_platform == "win32"

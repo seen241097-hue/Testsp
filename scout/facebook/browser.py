@@ -1,7 +1,7 @@
 """Đăng Reels bằng trình duyệt đã đăng nhập Facebook (giống ReelHub).
 
-* Mỗi tài khoản Facebook có một hồ sơ trình duyệt riêng trong thư mục dữ liệu (browser/<mã>), dùng Edge hoặc
-  Chrome có sẵn trên máy. Bạn TỰ đăng nhập trong cửa sổ đó – app không bao giờ thấy hay lưu mật khẩu.
+* Mỗi tài khoản Facebook có một hồ sơ Google Chrome riêng trong thư mục dữ liệu (browser/<mã>).
+  App CHỈ dùng Google Chrome có sẵn trên máy. Bạn TỰ đăng nhập trong cửa sổ đó – app không bao giờ thấy hay lưu mật khẩu.
 * Quét Page: đọc danh sách Page tài khoản quản lý từ Meta Business Suite bằng phiên đăng nhập đó.
 * Đăng Reel: mở trình soạn Reels của Business Suite cho đúng Page → tải video → điền mô tả → Tiếp → Chia sẻ.
 * Mọi thao tác chạy tuần tự trên MỘT luồng riêng (Playwright yêu cầu vậy và 1 hồ sơ chỉ mở được 1 lần).
@@ -69,7 +69,7 @@ class BrowserWorker:
     """Một luồng duy nhất giữ Playwright; các yêu cầu xếp hàng và chạy lần lượt."""
 
     def __init__(self, channel: str | None = None, headless_default: bool = False):
-        self.channel = channel if channel is not None else os.environ.get("SCOUT_BROWSER_CHANNEL", "auto")
+        self.channel = channel if channel is not None else os.environ.get("SCOUT_BROWSER_CHANNEL", "chrome")
         self.headless_default = headless_default
         self.q: queue.Queue = queue.Queue()
         self.current = ""
@@ -115,14 +115,16 @@ class BrowserWorker:
         prof.mkdir(parents=True, exist_ok=True)
         kw = dict(user_data_dir=str(prof), headless=headless, viewport=None if not headless else {"width": 1366, "height": 900},
                   args=["--start-maximized", "--disable-blink-features=AutomationControlled"], locale="vi-VN")
-        chans = [self.channel] if self.channel not in ("auto", "") else ["msedge", "chrome", None]
+        chans = [self.channel] if self.channel not in ("auto", "") else ["chrome", None]   # "auto" chỉ dùng khi kiểm thử
         last = None
         for ch in chans:
             try:
                 return self._pw.chromium.launch_persistent_context(**({**kw, "channel": ch} if ch else kw))
             except Exception as e:  # noqa: BLE001
                 last = e
-        raise BrowserError(f"Không mở được Edge/Chrome trên máy: {last}")
+        if "chrome" in chans and ("not found" in str(last).lower() or "executable" in str(last).lower()):
+            raise BrowserError("Máy chưa cài Google Chrome – tải tại https://www.google.com/chrome/ rồi thử lại")
+        raise BrowserError(f"Không mở được Google Chrome: {last}")
 
     @staticmethod
     def _shot(page, tag: str) -> str:

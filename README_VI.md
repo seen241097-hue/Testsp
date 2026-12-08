@@ -111,11 +111,17 @@ Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mụ
 - **Nút "Gửi tin nhắn":** API chính thức không gắn được nút này lên bài đăng thường, nên app dùng link m.me trong nội dung. Muốn có nút "Gửi tin nhắn" thật thì phải chạy video đó thành quảng cáo Click-to-Messenger (tốn tiền quảng cáo).
 - **Bản quyền:** đăng lại video của người khác khi chưa được phép có thể bị Facebook gỡ bài, hạn chế kiếm tiền hoặc hạn chế Page.
 
+### Chỉ dùng Google Chrome
+
+* Bấm đúp **ProductScout.exe** → giao diện mở trong **cửa sổ ứng dụng của Google Chrome** (không thanh địa chỉ, không tab), dùng hồ sơ Chrome riêng của ProductScout nên không lẫn với Chrome bạn đang dùng. Biểu tượng ở khay: đóng cửa sổ thì app vẫn chạy nền; bấm biểu tượng để mở lại; chuột phải → Thoát hẳn.
+* Đăng nhập Facebook và đăng Reels cũng chỉ dùng **Google Chrome** (mỗi tài khoản một hồ sơ Chrome riêng).
+* Mở giao diện bằng trình duyệt khác (Edge, Cốc Cốc, Firefox…) sẽ hiện thông báo yêu cầu dùng Chrome. Máy chưa cài Chrome → app báo và mở trang tải Chrome.
+
 ### Giao diện giống ReelHub: Acc FB, Quản lý Page, Nhân sự, Post bài (Tạo Reels), Tiến trình
 
 Menu tối bên trái, chia nhóm Quản lý / Đăng bài / Video & sản phẩm / Tự động.
 
-* **Acc FB → ＋ Thêm tài khoản Facebook:** app mở cửa sổ Edge (hoặc Chrome) riêng, **bạn tự đăng nhập** (kể cả mã 2FA). App nhận ra khi đăng nhập xong, đọc danh sách Page tài khoản quản lý (qua Meta Business Suite) và đặt các Page đó đăng **Reels bằng trình duyệt**. Mỗi tài khoản có hồ sơ trình duyệt riêng trong thư mục dữ liệu; mật khẩu không đi qua app. Nút **Hiện trình duyệt** để tự xử lý checkpoint, **Đăng nhập lại** khi bị đăng xuất. Kết nối API chính thức vẫn còn (mục tùy chọn) cho Page muốn đăng video thường.
+* **Acc FB → ＋ Thêm tài khoản Facebook:** app mở cửa sổ Google Chrome riêng, **bạn tự đăng nhập** (kể cả mã 2FA). App nhận ra khi đăng nhập xong, đọc danh sách Page tài khoản quản lý (qua Meta Business Suite) và đặt các Page đó đăng **Reels bằng trình duyệt**. Mỗi tài khoản có hồ sơ trình duyệt riêng trong thư mục dữ liệu; mật khẩu không đi qua app. Nút **Hiện trình duyệt** để tự xử lý checkpoint, **Đăng nhập lại** khi bị đăng xuất. Kết nối API chính thức vẫn còn (mục tùy chọn) cho Page muốn đăng video thường.
 * **Quản lý Page:** bảng mọi Page (lọc theo tên, nhóm, người quản lý); tick nhiều Page rồi **thao tác hàng loạt**: gán nhóm, người post, chủ sở hữu, cầm payout, cách đăng, nguồn mô tả, bật/tắt, xác nhận quyền; **📁 Tạo thư mục theo tên Page** (mỗi Page một thư mục `<thư mục gốc>\<Tên Page>`). Tab **Thư mục & lịch** giữ cài đặt chi tiết từng Page, tab **Nhóm trang** để tạo nhóm.
 * **Nhân sự:** mỗi Page có 3 vai – chủ sở hữu, cầm payout, người post. Tab **KPI** đếm số bài đăng thành công hôm nay / tháng này theo người post.
 * **Post bài → Tạo Reels:** chọn nhiều Page (lọc nhóm/người, "Chỉ Page có video mới"), số video mỗi Page, mô tả = **giữ tiêu đề + hashtag gốc** (lấy từ file `.txt` cùng tên nếu có, không thì từ tên file) hoặc AI Gemini viết → **Đăng ngay** hoặc **Chỉ tạo hàng chờ** để duyệt trước. **Lịch đăng**: lọc theo trạng thái/nhóm/cách đăng/ngày, **Xuất CSV**. **Giới hạn đăng bài**: tối đa bài/Page/ngày (mặc định 5, bài vượt mức để sang ngày sau), giãn cách giây giữa 2 lần đăng, chuyển video đã đăng vào Thùng rác, hiện/ẩn cửa sổ trình duyệt khi đăng, bật/tắt dòng link nhắn tin.

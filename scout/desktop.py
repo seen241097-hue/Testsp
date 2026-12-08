@@ -1,11 +1,13 @@
-"""ProductScout dạng ứng dụng máy tính (giống ReelHub): cửa sổ riêng, không cần mở trình duyệt.
+"""ProductScout dạng ứng dụng máy tính, CHỈ dùng Google Chrome.
 
-* Cửa sổ dùng WebView2 (Microsoft Edge) có sẵn trên Windows 10/11, qua thư viện pywebview.
+* Giao diện mở trong cửa sổ ứng dụng của Chrome (chế độ --app: không thanh địa chỉ, không tab, trông như app riêng),
+  dùng hồ sơ Chrome riêng của ProductScout nên không lẫn với Chrome bạn đang dùng.
+* Đăng nhập/đăng Reels Facebook cũng chạy bằng Google Chrome (xem facebook/browser.py).
 * Biểu tượng ở khay hệ thống (góc phải thanh tác vụ): đóng cửa sổ thì app vẫn chạy nền để lịch đăng và agent
   tiếp tục làm việc; bấm biểu tượng để mở lại, chuột phải → Thoát để tắt hẳn.
 * Khởi động cùng Windows (tùy chọn): chạy ẩn ở khay khi bật máy.
 * Chỉ chạy 1 bản: mở app lần nữa thì cửa sổ cũ hiện lên.
-* Máy thiếu WebView2 → tự quay về mở giao diện trong trình duyệt như trước.
+* Máy chưa cài Google Chrome → báo cách cài (google.com/chrome).
 """
 from __future__ import annotations
 
@@ -15,7 +17,8 @@ import sys
 import threading
 import time
 import traceback
-import webbrowser
+import shutil
+import subprocess
 from pathlib import Path
 
 from .paths import data_dir
@@ -106,16 +109,71 @@ def message(text: str, title: str = APP_NAME):
     print(text)
 
 
+# ------------------------------------------------------------------ Google Chrome
+CHROME_URL = "https://www.google.com/chrome/"
+
+
+def find_chrome() -> str:
+    """Đường dẫn chrome.exe (hoặc google-chrome trên máy khác), '' nếu chưa cài."""
+    env = os.environ.get("SCOUT_CHROME", "")
+    if env and Path(env).exists():
+        return env
+    if os.name == "nt":
+        try:
+            import winreg
+            for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                try:
+                    with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as k:
+                        v = winreg.QueryValue(k, None)
+                        if v and Path(v).exists():
+                            return v
+                except OSError:
+                    continue
+        except ImportError:
+            pass
+        for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")):
+            if base:
+                c = Path(base) / "Google" / "Chrome" / "Application" / "chrome.exe"
+                if c.exists():
+                    return str(c)
+        return ""
+    for name in ("google-chrome", "google-chrome-stable", "chrome"):
+        c = shutil.which(name)
+        if c:
+            return c
+    mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    return mac if Path(mac).exists() else ""
+
+
+def chrome_args(chrome: str, url: str, app: bool = True) -> list[str]:
+    prof = data_dir() / "chrome_app"
+    prof.mkdir(parents=True, exist_ok=True)
+    args = [chrome, f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--window-size=1440,900"]
+    args += [f"--app={url}"] if app else [url]
+    if os.environ.get("SCOUT_CHROME_EXTRA"):
+        args += os.environ["SCOUT_CHROME_EXTRA"].split()
+    return args
+
+
+def open_in_chrome(url: str, app: bool = True):
+    """Mở URL bằng Google Chrome; trả về tiến trình hoặc None nếu máy chưa có Chrome."""
+    chrome = find_chrome()
+    if not chrome:
+        return None
+    flags = 0x08000000 if os.name == "nt" else 0          # CREATE_NO_WINDOW
+    return subprocess.Popen(chrome_args(chrome, url, app), creationflags=flags,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 # ------------------------------------------------------------------ cửa sổ + khay hệ thống
-STATE: dict = {"window": None, "tray": None, "quitting": False}
+STATE: dict = {"window": None, "tray": None, "quitting": False, "url": "", "proc": None}
 
 
 def _icon_image():
     from PIL import Image, ImageDraw
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-    ico = base / "assets" / "icon.ico"
     try:
-        return Image.open(ico)
+        return Image.open(base / "assets" / "icon.ico")
     except Exception:  # noqa: BLE001
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
@@ -125,15 +183,24 @@ def _icon_image():
 
 
 def show_window():
-    w = STATE.get("window")
-    if not w:
+    """Mở (lại) cửa sổ ProductScout trong Chrome."""
+    proc = STATE.get("proc")
+    p = open_in_chrome(STATE["url"])
+    if p is None:
+        no_chrome()
         return
+    if proc is None or proc.poll() is not None:      # cửa sổ cũ đã đóng → theo dõi cửa sổ mới
+        STATE["proc"] = p
+        STATE["window"] = True
+        threading.Thread(target=_watch, args=(p,), daemon=True).start()
+
+
+def no_chrome():
+    message("ProductScout chỉ chạy trên Google Chrome nhưng máy này chưa cài Chrome.\n\n"
+            f"Tải và cài tại {CHROME_URL} rồi mở lại ProductScout.")
     try:
-        w.show()
-        w.restore()
-        w.on_top = True
-        w.on_top = False
-    except Exception:  # noqa: BLE001
+        os.startfile(CHROME_URL) if os.name == "nt" else None  # noqa: S606
+    except OSError:
         pass
 
 
@@ -145,34 +212,16 @@ def quit_app():
             tray.stop()
         except Exception:  # noqa: BLE001
             pass
-    w = STATE.get("window")
-    if w:
-        try:
-            w.destroy()
-        except Exception:  # noqa: BLE001
-            pass
     os._exit(0)
 
 
-def _start_tray() -> bool:
-    try:
-        import pystray
-    except Exception:  # noqa: BLE001
-        return False
-    menu = pystray.Menu(pystray.MenuItem("Mở ProductScout", lambda *_: show_window(), default=True),
-                        pystray.MenuItem("Thoát hẳn", lambda *_: quit_app()))
-    tray = pystray.Icon(APP_NAME, _icon_image(), "ProductScout – đang chạy", menu)
-    STATE["tray"] = tray
-    tray.run_detached()
-    return True
-
-
-def _on_closing():
-    """Bấm X: nếu bật 'chạy nền ở khay' thì chỉ ẩn cửa sổ."""
-    if STATE["quitting"]:
-        return True
+def _watch(proc):
+    """Cửa sổ Chrome của app đóng → chạy nền ở khay (nếu bật) hoặc thoát."""
+    proc.wait()
+    if STATE["quitting"] or STATE.get("proc") is not proc:
+        return
+    STATE["window"] = None
     if load_settings().get("tray_on_close") and STATE.get("tray"):
-        threading.Thread(target=lambda: STATE["window"].hide(), daemon=True).start()
         if not STATE.get("hint_shown"):
             STATE["hint_shown"] = True
             try:
@@ -180,82 +229,66 @@ def _on_closing():
                                      "ProductScout")
             except Exception:  # noqa: BLE001
                 pass
-        return False
+        return
     quit_app()
-    return True
+
+
+def _make_tray():
+    try:
+        import pystray
+    except Exception:  # noqa: BLE001
+        return None
+    menu = pystray.Menu(pystray.MenuItem("Mở ProductScout", lambda *_: show_window(), default=True),
+                        pystray.MenuItem("Thoát hẳn", lambda *_: quit_app()))
+    tray = pystray.Icon(APP_NAME, _icon_image(), "ProductScout – đang chạy", menu)
+    STATE["tray"] = tray
+    return tray
 
 
 def run(hidden: bool = False, port: int = 8765) -> int:
     from . import web
     _log_to_file()
     running = web.find_running(port)
-    if running:                                  # đã có 1 bản đang chạy → bảo nó hiện cửa sổ rồi thoát
+    if running:                                  # đã có 1 bản đang chạy → bảo nó mở cửa sổ rồi thoát
         try:
             import urllib.request
             req = urllib.request.Request(running + "/api/show", data=b"{}", method="POST",
                                          headers={"X-Scout": "1", "Content-Type": "application/json"})
             ok = json.loads(urllib.request.urlopen(req, timeout=3).read().decode()).get("ok")
             if not ok and not hidden:
-                webbrowser.open(running)
+                open_in_chrome(running) or no_chrome()
         except Exception:  # noqa: BLE001
-            webbrowser.open(running)
+            open_in_chrome(running) or no_chrome()
         return 0
 
+    if not find_chrome():
+        no_chrome()
+        return 1
     web.start_services()
     srv, url = web.make_server(port)
+    STATE["url"] = url
     threading.Thread(target=srv.serve_forever, daemon=True, name="http").start()
-    print(f"ProductScout chạy tại {url} · dữ liệu: {data_dir()}")
-
-    try:
-        import webview
-    except Exception as e:  # noqa: BLE001
-        print("Không có pywebview → mở trong trình duyệt:", e)
-        return _browser_fallback(url, hidden)
+    web.SHOW_HOOK["fn"] = show_window
+    print(f"ProductScout chạy tại {url} · dữ liệu: {data_dir()} · Chrome: {find_chrome()}")
 
     smoke = float(os.environ.get("SCOUT_SMOKE_SECONDS") or 0)
-    try:
-        storage = data_dir() / "webview"
-        storage.mkdir(exist_ok=True)
+    if smoke:                                    # kiểm thử tự động: mở cửa sổ Chrome, xem trang có tải không
+        show_window()
+        time.sleep(smoke)
+        ua = web.SEEN.get("ua", "")
+        (data_dir() / "smoke_ok.txt").write_text(("chrome:" if "Chrome" in ua else "fail:") + ua, encoding="utf-8")
         try:
-            webview.settings["ALLOW_DOWNLOADS"] = True
-            webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
+            STATE["proc"].kill()
         except Exception:  # noqa: BLE001
             pass
-        has_tray = _start_tray() if not smoke else False
-        w = webview.create_window("ProductScout", url, width=1440, height=900, min_size=(1000, 640),
-                                  hidden=hidden and has_tray, background_color="#16181B", text_select=True)
-        STATE["window"] = w
-        web.SHOW_HOOK["fn"] = show_window
-        w.events.closing += _on_closing
+        os._exit(0)
 
-        def after_start():
-            if smoke:
-                time.sleep(smoke)
-                try:
-                    title = w.evaluate_js("document.getElementById('ptitle') && document.getElementById('ptitle').textContent")
-                except Exception as e:  # noqa: BLE001
-                    title = f"lỗi: {e}"
-                (data_dir() / "smoke_ok.txt").write_text(f"webview:{title}", encoding="utf-8")
-                quit_app()
-        webview.start(after_start, private_mode=False, storage_path=str(storage), gui="edgechromium" if os.name == "nt" else None)
-    except Exception:  # noqa: BLE001
-        print("Không mở được cửa sổ (WebView2):\n" + traceback.format_exc())
-        if smoke:
-            (data_dir() / "smoke_ok.txt").write_text("browser-fallback", encoding="utf-8")
-            return 1
-        return _browser_fallback(url, hidden)
-    return 0
-
-
-def _browser_fallback(url: str, hidden: bool) -> int:
     if not hidden:
-        webbrowser.open(url)
-    has_tray = _start_tray()
-    if not has_tray and not hidden:
-        message("ProductScout đang mở trong trình duyệt. Máy thiếu Microsoft Edge WebView2 nên chưa mở được cửa sổ riêng – "
-                "cài 'WebView2 Runtime' từ trang Microsoft để dùng dạng ứng dụng.")
-    try:
-        while True:
-            time.sleep(3600)
-    except KeyboardInterrupt:
+        show_window()
+    tray = _make_tray()
+    if tray is None:                             # không có khay → app sống theo cửa sổ Chrome
+        while STATE.get("proc") and STATE["proc"].poll() is None:
+            time.sleep(1)
         return 0
+    tray.run()                                   # vòng lặp khay ở luồng chính; Thoát hẳn → quit_app()
+    return 0

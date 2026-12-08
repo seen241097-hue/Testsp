@@ -27,7 +27,7 @@ jobs:
       - name: Đóng gói
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name ProductScout --icon assets/icon.ico
-          --add-data "assets/icon.ico;assets" --collect-all webview --collect-all pystray --hidden-import clr
+          --add-data "assets/icon.ico;assets"  --collect-all pystray
           --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input" --collect-data tzdata --collect-all playwright
           app.py
       - name: Thử khởi động .exe (chế độ dòng lệnh, dữ liệu minh họa)
@@ -36,7 +36,7 @@ jobs:
           $env:PRODUCT_SCOUT_DATA = "$env:RUNNER_TEMP\scout-data"
           Start-Process -FilePath .\dist\ProductScout.exe -ArgumentList "--mode","sample","--sink","xlsx" -Wait
           if (!(Test-Path "$env:RUNNER_TEMP\scout-data\output\ket_qua.xlsx")) { Get-Content "$env:RUNNER_TEMP\scout-data\cli.log" -ErrorAction SilentlyContinue; throw "Không tạo được file kết quả" }
-      - name: Thử mở cửa sổ ứng dụng (WebView2)
+      - name: Thử mở cửa sổ ứng dụng (Google Chrome)
         continue-on-error: true
         shell: pwsh
         run: |
@@ -47,7 +47,7 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\scout-gui\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 40
           $r = Get-Content "$env:RUNNER_TEMP\scout-gui\smoke_ok.txt" -ErrorAction SilentlyContinue
           Write-Host "Kết quả: $r"
-          if ("$r" -notlike "webview:*") { throw "Cửa sổ WebView2 không mở được" }
+          if ("$r" -notlike "chrome:*") { throw "Cửa sổ Google Chrome không mở được" }
       - uses: actions/upload-artifact@v4
         with:
           name: ProductScout-windows
