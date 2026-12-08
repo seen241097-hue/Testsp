@@ -570,6 +570,29 @@ class Handler(BaseHTTPRequestHandler):
                 if not root:
                     return self._send(400, {"error": "Chọn thư mục gốc trước"})
                 return self._send(200, {"ok": True, "created": fbs.make_page_folders(list(body.get("page_ids") or []), root)})
+            if action == "group/rename":
+                old, new = str(body.get("name", "")).strip(), str(body.get("new", "")).strip()[:60]
+                if not new or old not in st.data["groups"]:
+                    return self._send(400, {"error": "Tên nhóm không hợp lệ"})
+                if new in st.data["groups"]:
+                    return self._send(400, {"error": "Đã có nhóm tên này"})
+                with st.lock:
+                    st.data["groups"][st.data["groups"].index(old)] = new
+                    for p in st.data["pages"].values():
+                        if p.get("group") == old:
+                            p["group"] = new
+                    st.save()
+                return self._send(200, {"ok": True})
+            if action == "group/delete":
+                name = str(body.get("name", "")).strip()
+                with st.lock:
+                    if name in st.data["groups"]:
+                        st.data["groups"].remove(name)
+                    for p in st.data["pages"].values():
+                        if p.get("group") == name:
+                            p["group"] = ""          # Page vẫn giữ nguyên, chỉ bỏ khỏi nhóm
+                    st.save()
+                return self._send(200, {"ok": True})
             if action in ("staff/add", "staff/delete", "group/add", "group/delete"):
                 key = "staff" if action.startswith("staff") else "groups"
                 name = str(body.get("name", "")).strip()[:60]
@@ -885,6 +908,11 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .dot{width:9px;height:9px;border-radius:50%;background:var(--acc)}.bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:8px 10px;background:#202226;border:1px solid var(--line);border-radius:9px}
 .li{padding:6px 0;border-bottom:1px dashed var(--line)}.clip{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:13px}
 #namebox .card{background:var(--card)}.vcard,.vc{background:var(--card);border-color:var(--line)}
+.grp{display:grid;grid-template-columns:300px 1fr;gap:16px}@media(max-width:1000px){.grp{grid-template-columns:1fr}}
+.gitem{display:flex;justify-content:space-between;padding:9px 12px;border-radius:8px;cursor:pointer;border:1px solid var(--line);margin-top:6px}.gitem:hover{background:#25282d}.gitem.on{background:var(--acc2);border-color:#23573f}
+.glist{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:9px;margin-top:6px}.grow{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
+.grow>span:not(.pav){flex:1}.grow a{cursor:pointer;color:var(--bad)}.grow input{width:auto;margin:0}.gchip{display:inline-block;padding:4px 12px;border-radius:99px;background:#2a2d33;cursor:pointer;font-weight:500;font-size:13px}
+.gchip.on{background:var(--acc);color:#08160f}.gchip small{opacity:.7}a[onclick]{cursor:pointer}
 </style></head><body>
 <aside class="side">
  <div class="brand"><span class="logo">◎</span> Product<b>Scout</b></div>
@@ -972,10 +1000,13 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
    <button class="ghost sm" id="bk_dirs" style="width:auto;margin:0;padding:6px 14px">📁 Tạo thư mục theo tên Page</button></div>
   <div class="tbl"><table><thead><tr><th style="width:28px"><input type="checkbox" id="mg_all"></th><th>Page</th><th>Nhóm</th><th>Đăng bài</th><th>Cách đăng</th><th>Thư mục nguồn</th><th class="num">Hôm nay</th><th>Người post</th><th>Ghi chú</th></tr></thead><tbody id="mg_rows"></tbody></table></div>
  </section>
- <section id="fb_groups" class="card fbsec hide">
-  <h2>Nhóm trang</h2><div class="muted">Gom Page theo ngách/người phụ trách để lọc và đăng hàng loạt.</div>
-  <div class="ask" style="max-width:420px"><input id="gr_new" placeholder="Tên nhóm mới, vd: Túi nữ"><button id="gr_add">Thêm</button></div>
-  <div id="gr_list" style="margin-top:12px"></div>
+ <section id="fb_groups" class="fbsec hide">
+  <div class="grp">
+   <div class="card"><h2>Nhóm trang</h2><div class="muted">Gộp Page theo ngách, theo người phụ trách… để lọc và chọn đăng cả nhóm một lần.</div>
+    <div class="ask"><input id="gr_new" placeholder="Tên nhóm mới, vd: Túi nữ"><button id="gr_add">Tạo</button></div>
+    <div id="gr_list" style="margin-top:12px"></div></div>
+   <div class="card" id="gr_detail"><div class="muted">Chọn một nhóm bên trái để xem và thêm Page.</div></div>
+  </div>
  </section>
 <section id="fb_pages" class="card fbsec hide">
   <div class="frow" style="margin-top:0"><h2 style="margin:0">Page</h2>
@@ -1007,6 +1038,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
     <span class="flab" style="margin-left:auto">Số video mỗi Page</span><input id="rp_per" type="number" min="1" max="20" value="1" class="sm" style="width:64px">
     <span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select>
     <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">AI (Gemini) xem video và viết</option></select></div>
+   <div class="frow" id="rp_groups"></div>
    <div class="frow"><input id="rp_q" placeholder="Tìm theo tên hoặc ghi chú" style="max-width:240px"><select id="rp_g" class="sm" style="width:auto"></select><select id="rp_who" class="sm" style="width:auto"></select>
     <button class="ghost sm" id="rp_tickall" style="width:auto;margin:0;padding:6px 12px">Tick Page đang hiện</button>
     <button class="ghost sm" id="rp_ticknew" style="width:auto;margin:0;padding:6px 12px">Chỉ Page có video mới</button>
@@ -1323,7 +1355,7 @@ function renderFb(){const d=F.data;if(!d)return;
   if(vis("fb_sched"))renderSched(d);if(vis("fb_prog"))renderProg(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
 }
 function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">${p.picture?`<img src="${esc(p.picture)}" referrerpolicy="no-referrer">`:'<img>'}
- <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token?"":'<span class="badge no">Mất token</span>'}</h3>
+ <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token||p.method==="browser"?"":'<span class="badge no">Mất token</span>'}</h3>
   <div class="muted" style="font-size:12px">ID ${id} · nút nhắn tin: <a href="${esc(p.messenger)}" target="_blank" rel="noopener">${esc(p.messenger)}</a></div>
   <div class="row2">
    <div style="grid-column:1/-1"><label>Thư mục video nguồn (.mp4)</label><div class="two"><input id="pf_${id}" value="${esc(p.folder||"")}" placeholder="vd D:\\Video\\TuiXach">
@@ -1378,6 +1410,7 @@ $("fb_conn").onclick=async()=>{$("fb_connmsg").textContent="Đang kết nối…
 // ---------------- Giống ReelHub: Acc FB, Quản lý Page, Nhân sự, Post bài, Tiến trình
 const ini=n=>esc((n||"?").trim().slice(0,1).toUpperCase());
 const av=p=>p.picture?`<img class="pav" src="${esc(p.picture)}" referrerpolicy="no-referrer">`:`<span class="pav">${ini(p.name)}</span>`;
+const canLbl=p=>p.can_post?(p.access==="business"?`<span class="tag t-ok" title="Quyền đăng qua doanh nghiệp ${esc(p.business||"")}">Được</span><br><small class="muted">qua DN ${esc(p.business||"")}</small>`:'<span class="tag t-ok">Được</span>'):'<span class="tag t-no" title="Tài khoản không có quyền tạo nội dung trên Page này">Thiếu quyền</span>';
 const typeLbl=t=>t==="video"?"Video bài viết":"Reels";
 const methodLbl=(m,t)=>m==="browser"?`<span class="tag t-br">${typeLbl(t)} · trình duyệt</span>`:`<span class="tag">${typeLbl(t)} · API</span>`;
 const opt=(v,l,cur)=>`<option value="${esc(v)}" ${String(cur)===String(v)?"selected":""}>${esc(l)}</option>`;
@@ -1410,7 +1443,7 @@ function renderAcc(d){
    <button class="ghost sm" onclick="fbRescan('${esc(a.id)}')">Quét lại Page</button><button class="ghost sm" onclick="fbDelAcc('${esc(a.id)}')">Xóa</button></span></div>
    <div class="tbl"><table><thead><tr><th>Page</th><th>Nhóm</th><th>Đăng bài</th><th>Cách đăng</th><th>Lần quét</th></tr></thead><tbody>${pages.slice(0,300).map(p=>`<tr>
     <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted">ID ${esc(p.id)}</small></span></div></td><td>${esc(p.group||"—")}</td>
-    <td>${p.can_post?'<span class="tag t-ok">Được</span>':'<span class="tag t-no">Thiếu quyền</span>'}</td><td>${methodLbl(p.method,p.post_type)}</td><td class="muted">${esc(p.scanned||"")}</td></tr>`).join("")}</tbody></table></div></div>`}).join("");}
+    <td>${canLbl(p)}</td><td>${methodLbl(p.method,p.post_type)}</td><td class="muted">${esc(p.scanned||"")}</td></tr>`).join("")}</tbody></table></div></div>`}).join("");}
 window.brShow=async id=>{await fbpost("browser/show",{account_id:id});alert("Đã mở cửa sổ trình duyệt của tài khoản này. Đóng cửa sổ khi xong – trong lúc mở, việc đăng bằng trình duyệt sẽ chờ.")};
 window.brRelogin=async id=>{await fbpost("browser/relogin",{account_id:id});alert("Đã mở cửa sổ đăng nhập. Đăng nhập đúng tài khoản này, app tự nhận khi xong.");loadFb()};
 $("br_add").onclick=async()=>{await fbpost("browser/add",{});alert("Đã mở cửa sổ Google Chrome. Hãy đăng nhập Facebook trong cửa sổ đó (có thể cần mã 2FA). App tự nhận và quét Page khi bạn đăng nhập xong – không cần đóng cửa sổ.");loadFb()};
@@ -1421,7 +1454,7 @@ function renderMgr(d){const rows=pageFilter(d,$("mg_q").value,$("mg_g").value,$(
   if(document.activeElement&&document.activeElement.closest("#mg_rows"))return;
   $("mg_rows").innerHTML=rows.map(p=>`<tr><td><input type="checkbox" data-pid="${esc(p.id)}" ${F.sel.has(p.id)?"checked":""}></td>
    <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted">ID ${esc(p.id)}${p.account_name?" · "+esc(p.account_name):""}</small></span></div></td>
-   <td>${esc(p.group||"—")}</td><td>${p.can_post?'<span class="tag t-ok">Được</span>':'<span class="tag t-no">Thiếu quyền</span>'}${p.enabled?"":'<span class="tag">Tắt</span>'}</td>
+   <td>${esc(p.group||"—")}</td><td>${canLbl(p)}${p.enabled?"":'<span class="tag">Tắt</span>'}</td>
    <td>${methodLbl(p.method,p.post_type)}<br><small class="muted">${p.caption_mode==="original"?"Mô tả gốc":"AI viết"}</small></td>
    <td class="muted" style="max-width:260px;word-break:break-all">${p.folder?esc(p.folder)+`<br><small>${p.exists?p.new+" mới / "+p.videos+" video":"⚠ không tìm thấy"}</small>`:"(chưa có)"}${p.rights_ok?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
    <td class="num">${p.posted_today}</td><td>${esc(p.poster||"—")}</td>
@@ -1437,9 +1470,35 @@ $("bk_go").onclick=async()=>{if(!F.sel.size){alert("Tick chọn Page trước");
 $("bk_dirs").onclick=async()=>{if(!F.sel.size){alert("Tick chọn Page trước");return}
   let root=$("rp_root").value||F.data.settings.root_folder||"";if(!root){const j=await fbpost("pick-folder",{});root=j.folder}
   if(!root)return;const j=await fbpost("folders",{page_ids:[...F.sel],root});alert(`Đã tạo/gán ${j.created} thư mục trong ${root}`);loadFb()};
-function renderGroups(d){$("gr_list").innerHTML=d.groups.map(g=>`<div class="frow" style="margin-top:6px"><b>${esc(g)}</b><span class="muted">${d.pages.filter(p=>p.group===g).length} Page</span>
-  <a href="#" onclick="fbpost('group/delete',{name:'${esc(g)}'}).then(loadFb);return false">xóa</a></div>`).join("")||'<div class="muted">Chưa có nhóm.</div>'}
-$("gr_add").onclick=async()=>{const n=$("gr_new").value.trim();if(!n)return;await fbpost("group/add",{name:n});$("gr_new").value="";loadFb()};
+F.grp="";F.gsel=new Set();
+function renderGroups(d,force){
+  if(F.grp&&!d.groups.includes(F.grp))F.grp="";
+  const none=d.pages.filter(p=>!p.group).length;
+  $("gr_list").innerHTML=d.groups.map(g=>`<div class="gitem ${g===F.grp?"on":""}" onclick="F.grp='${esc(g)}';F.gsel.clear();renderGroups(F.data,1)"><b>${esc(g)}</b><span class="muted">${d.pages.filter(p=>p.group===g).length} Page</span></div>`).join("")
+   +`<div class="muted" style="margin-top:10px">${none} Page chưa thuộc nhóm nào</div>`;
+  if(!F.grp){$("gr_detail").innerHTML='<div class="muted">'+(d.groups.length?"Chọn một nhóm bên trái để xem và thêm Page.":"Tạo nhóm đầu tiên ở bên trái.")+'</div>';return}
+  if(!force&&document.activeElement&&document.activeElement.closest("#gr_detail"))return;   // đang thao tác → không vẽ lại khi tự làm mới
+  const inG=d.pages.filter(p=>p.group===F.grp),q=($("gr_q")||{}).value||"",onlyFree=($("gr_free")||{}).checked;
+  const cand=d.pages.filter(p=>p.group!==F.grp&&(!onlyFree||!p.group)&&(!q||(p.name+" "+p.id).toLowerCase().includes(q.toLowerCase())));
+  F.gcand=cand.map(p=>p.id);
+  $("gr_detail").innerHTML=`<div class="frow" style="margin-top:0"><h2 style="margin:0">${esc(F.grp)}</h2><span class="muted">${inG.length} Page</span>
+    <button class="ghost sm" style="width:auto;margin:0 0 0 auto;padding:5px 12px" onclick="grRename()">Đổi tên</button>
+    <button class="ghost sm" style="width:auto;margin:0;padding:5px 12px" onclick="grDel()">Xóa nhóm</button></div>
+   <div class="ag" style="margin-top:12px">
+    <div><b>Page trong nhóm</b><div class="glist">${inG.map(p=>`<div class="grow">${av(p)}<span>${esc(p.name)}</span><a onclick="grSet(['${esc(p.id)}'],'')" title="Bỏ khỏi nhóm">✕</a></div>`).join("")||'<div class="muted" style="padding:10px">Chưa có Page nào.</div>'}</div></div>
+    <div><b>Thêm Page vào nhóm</b>
+     <div class="frow" style="margin-top:6px"><input id="gr_q" placeholder="Tìm Page…" value="${esc(q)}" oninput="renderGroups(F.data,1)" style="max-width:220px">
+      <label class="chk" style="margin:0"><input type="checkbox" id="gr_free" ${onlyFree?"checked":""} onchange="renderGroups(F.data,1)"> Chỉ Page chưa có nhóm</label></div>
+     <div class="frow" style="margin-top:6px"><a onclick="F.gcand.forEach(i=>F.gsel.add(i));renderGroups(F.data,1)">Chọn tất cả (${cand.length})</a>
+      <a onclick="F.gsel.clear();renderGroups(F.data,1)">Bỏ chọn</a>
+      <button class="sm" style="width:auto;margin:0 0 0 auto;padding:6px 14px" onclick="grSet(F.gcand.filter(i=>F.gsel.has(i)),F.grp)">Thêm ${cand.filter(p=>F.gsel.has(p.id)).length} Page vào nhóm</button></div>
+     <div class="glist">${cand.slice(0,400).map(p=>`<label class="grow">${`<input type="checkbox" ${F.gsel.has(p.id)?"checked":""} onchange="this.checked?F.gsel.add('${esc(p.id)}'):F.gsel.delete('${esc(p.id)}');renderGroups(F.data,1)">`}${av(p)}<span>${esc(p.name)}${p.group?`<br><small class="muted">đang ở nhóm ${esc(p.group)}</small>`:""}</span></label>`).join("")||'<div class="muted" style="padding:10px">Không còn Page phù hợp.</div>'}</div></div>
+   </div>`;
+  const gq=$("gr_q");if((document.activeElement===document.body||!document.activeElement)&&q){gq.focus();gq.setSelectionRange(q.length,q.length)}}
+window.grSet=async(ids,g)=>{if(!ids.length){alert("Chọn Page trước");return}await fbpost("bulk",{page_ids:ids,fields:{group:g}});F.gsel.clear();await loadFb()};
+window.grRename=async()=>{const n=prompt("Tên mới cho nhóm",F.grp);if(!n||n===F.grp)return;await fbpost("group/rename",{name:F.grp,new:n});F.grp=n;loadFb()};
+window.grDel=async()=>{if(!confirm(`Xóa nhóm "${F.grp}"? Các Page trong nhóm vẫn giữ nguyên, chỉ không còn thuộc nhóm.`))return;await fbpost("group/delete",{name:F.grp});F.grp="";loadFb()};
+$("gr_add").onclick=async()=>{const n=$("gr_new").value.trim();if(!n)return;await fbpost("group/add",{name:n});$("gr_new").value="";F.grp=n;loadFb()};
 // Nhân sự
 function renderStaff(d){const m=F.staffMode||"assign";
   $("st_assign").classList.toggle("hide",m!=="assign");$("st_people").classList.toggle("hide",m!=="people");$("st_kpi").classList.toggle("hide",m!=="kpi");
@@ -1457,7 +1516,10 @@ $("st_add").onclick=async()=>{const n=$("st_new").value.trim();if(!n)return;awai
 // Post bài – Tạo Reels
 F.rp=new Set();
 function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_ok);return rows}
-function renderPost(d){if(!$("rp_root").value&&d.settings.root_folder)$("rp_root").value=d.settings.root_folder;
+function renderPost(d){
+  $("rp_groups").innerHTML=d.groups.length?'<span class="flab">Chọn nhanh cả nhóm:</span>'+d.groups.map(g=>{const ids=d.pages.filter(p=>p.group===g).map(p=>p.id);const all=ids.length&&ids.every(i=>F.rp.has(i));
+    return `<b class="gchip ${all?"on":""}" onclick="rpGroup('${esc(g)}')">${esc(g)} <small>${ids.length}</small></b>`}).join(""):'<span class="muted">Mẹo: tạo nhóm ở Quản lý Page → Nhóm trang để chọn đăng cả nhóm một lần.</span>';
+  if(!$("rp_root").value&&d.settings.root_folder)$("rp_root").value=d.settings.root_folder;
   const rows=rpRows(d),per=Math.max(1,+$("rp_per").value||1),cap=+d.settings.max_per_page_day||0;
   $("rp_tot").textContent=d.pages.length;$("rp_n").textContent=F.rp.size;
   const sel=d.pages.filter(p=>F.rp.has(p.id));const reels=sel.reduce((s,p)=>s+Math.min(per,p.new||0,cap?Math.max(0,cap-p.posted_today):99),0);
@@ -1475,6 +1537,7 @@ for(const id of ["rp_q","rp_g","rp_who","rp_hide","rp_per"])$(id).addEventListen
 $("rp_tickall").onclick=()=>{rpRows(F.data).forEach(p=>F.rp.add(p.id));renderPost(F.data)};
 $("rp_ticknew").onclick=()=>{F.rp=new Set(rpRows(F.data).filter(p=>p.new>0&&p.rights_ok).map(p=>p.id));renderPost(F.data)};
 $("rp_none").onclick=()=>{F.rp.clear();renderPost(F.data)};
+window.rpGroup=g=>{const ids=F.data.pages.filter(p=>p.group===g).map(p=>p.id);const all=ids.every(i=>F.rp.has(i));ids.forEach(i=>all?F.rp.delete(i):F.rp.add(i));renderPost(F.data)};
 $("rp_pick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("rp_root").value});if(j.folder){$("rp_root").value=j.folder;fbpost("settings",{root_folder:j.folder})}};
 window.rpPick=async id=>{const p=F.data.pages.find(x=>x.id===id);const j=await fbpost("pick-folder",{initial:p.folder||$("rp_root").value});if(j.folder){await fbpost("page",{page_id:id,folder:j.folder});loadFb()}};
 async function rpRun(publish){if(!F.rp.size){alert("Chọn ít nhất 1 Page");return}

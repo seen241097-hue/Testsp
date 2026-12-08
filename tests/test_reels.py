@@ -296,6 +296,9 @@ class TestRealBrowser(Base):
         self.assertIn("cá nhân 1 + doanh nghiệp 2", res["detail"])
         self.assertIn("Trúc Anh: 2", res["detail"])
         self.assertIn("3 Page", self.st.data["accounts"][UID]["last_scan"])
+        biz = self.st.data["pages"]["601"]                           # Page doanh nghiệp: không có "tasks" cá nhân
+        self.assertEqual((biz["can_post"], biz["access"], biz["business"]), (True, "business", "Trúc Anh"))
+        self.assertEqual(self.st.data["pages"]["501"]["access"], "direct")
         self.assertTrue((fbb.profiles_dir() / f"fb_{UID}").is_dir())
         page = self.st.data["pages"]["501"]
         self.assertEqual((page["method"], page["browser_account"]), ("browser", UID))

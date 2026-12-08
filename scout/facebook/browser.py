@@ -222,8 +222,7 @@ class BrowserWorker:
                         n0 = len(pages)
                         for edge in ("owned_pages", "client_pages"):
                             for pg in self._gall(page, f"{GRAPH}/{biz['id']}/{edge}?fields={fields}&limit=100&access_token={tok}", info):
-                                pg.setdefault("tasks", ["CREATE_CONTENT"])
-                                pg["business"] = biz.get("name", "")
+                                pg["business"] = biz.get("name", "") or biz["id"]
                                 pages.setdefault(pg["id"], pg)
                         info["businesses"].append(f"{biz.get('name')}: {len(pages) - n0}")
                     info["business"] = len(pages) - info["personal"]

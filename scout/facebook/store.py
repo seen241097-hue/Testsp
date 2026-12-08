@@ -118,10 +118,16 @@ class Store:
                     cur = {**copy.deepcopy(DEFAULT_PAGE_SETTINGS), "id": pg["id"], "post_type": "video"}
                     self.data["pages"][pg["id"]] = cur
                     added += 1
+                tasks = set(pg.get("tasks") or [])
+                direct = bool(tasks & {"CREATE_CONTENT", "MANAGE"})
+                via_biz = pg.get("business", "")
                 cur.update(name=pg.get("name", ""), account_id=acc_id, token=protect(pg.get("access_token", "")),
                            username=pg.get("username", ""), link=pg.get("link", ""), category=pg.get("category", ""),
                            picture=((pg.get("picture") or {}).get("data") or {}).get("url", ""),
-                           can_post="CREATE_CONTENT" in (pg.get("tasks") or []), scanned=fmt_vn(now_vn()))
+                           # Page thuộc doanh nghiệp: quyền đăng đến từ vai trò trong doanh nghiệp, Facebook không trả
+                           # "tasks" cá nhân → coi là đăng được; nếu thật sự thiếu quyền, lúc đăng Facebook sẽ báo lỗi rõ.
+                           can_post=direct or bool(via_biz), access="direct" if direct else ("business" if via_biz else "none"),
+                           business=via_biz or cur.get("business", ""), scanned=fmt_vn(now_vn()))
             self.save()
         return added, len(pages)
 
@@ -130,7 +136,8 @@ class Store:
         before = set(self.data["pages"])
         with self.lock:
             for pg in pages:
-                pg.setdefault("tasks", ["CREATE_CONTENT"])
+                if not pg.get("business"):
+                    pg.setdefault("tasks", ["CREATE_CONTENT"])
             added, total = 0, 0
             for pg in pages:
                 cur = self.data["pages"].get(pg["id"])
