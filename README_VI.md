@@ -131,6 +131,13 @@ Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mụ
 * Mặc định (Post bài → Giới hạn đăng bài → "Bỏ Page đang bật kiếm tiền khỏi đăng bài"): Page 💰 không hiện ở Tạo bài đăng, lịch giờ cố định và Agent bỏ qua.
 * **Nhóm trang** có mục riêng ở menu trái; ở Danh sách trang có nút **＋ Tạo nhóm** (tạo và thêm luôn các Page đang tick).
 
+### Lấy video theo thư mục ngày
+
+* Post bài → Tạo bài đăng → tick **📅 Lấy video theo thư mục ngày**, chọn **thư mục tổng** (vd `D:\ADS\MY DATA\OUTPUT\video chăm page\Video`) → Lưu.
+* Mỗi ngày app tự tìm thư mục con có tên là **ngày hôm nay** (`09-12-2026`, `9-12-2026`, `09.12.2026`, `09_12_26` đều nhận) và lấy video trong đó; ngày chưa có thư mục thì báo đỏ, không đăng nhầm video ngày khác.
+* Trong thư mục ngày: có thư mục con **trùng tên Page** thì Page đó lấy video trong thư mục con; còn lại các Page **dùng chung** video nằm ngay trong thư mục ngày, mỗi video chỉ lên 1 Page (khi bật "không đăng trùng"), cũ nhất trước.
+* Tick "Tôi xác nhận có quyền đăng…" một lần cho thư mục ngày thay vì xác nhận từng Page. Áp dụng cho Đăng ngay, lịch giờ cố định và Agent.
+
 ### Mô tả bài: ChatGPT xem video và viết kịch bản mô tả
 
 * Chọn **Mô tả → ChatGPT xem video và viết kịch bản mô tả** (ở Tạo bài đăng hoặc cài đặt từng Page). Cần khóa OpenAI trong Cài đặt.

@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import threading
 import uuid
 from pathlib import Path
@@ -30,7 +31,8 @@ DEFAULT_PAGE_SETTINGS = {
     "caption_mode": "ai",       # "ai" (Gemini xem video viết) | "original" (giữ tiêu đề + hashtag gốc của video)
     "post_type": "reel",        # "reel" (Reels) | "video" (video dạng bài viết)
 }
-DEFAULT_SETTINGS = {"hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
+DATE_DIR_RE = re.compile(r"(?<!\d)(\d{1,2})[-._ ](\d{1,2})[-._ ](\d{4}|\d{2})(?!\d)")
+DEFAULT_SETTINGS = {"daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
                     "browser_visible": False, "msg_link": True}
 
 
@@ -246,13 +248,57 @@ class Store:
         return out
 
     # ---- video trong thư mục nguồn
+    # ------------------------------------------------------------ thư mục theo ngày (ngày-tháng-năm)
+    def daily_dir(self, day=None) -> Path | None:
+        """Thư mục con của thư mục tổng có tên là ngày hôm nay, vd 09-12-2026 / 9-12-2026 / 09.12.2026 / 09_12_26."""
+        root = Path(self.data["settings"].get("daily_root") or "")
+        if not self.data["settings"].get("daily_root") or not root.is_dir():
+            return None
+        day = day or now_vn()
+        found = []
+        try:
+            for d in root.iterdir():
+                m = DATE_DIR_RE.search(d.name) if d.is_dir() else None
+                if not m:
+                    continue
+                dd, mm, yy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                yy = yy + 2000 if yy < 100 else yy
+                if (dd, mm, yy) == (day.day, day.month, day.year):
+                    found.append(d)
+        except OSError:
+            return None
+        return sorted(found, key=lambda d: len(d.name))[0] if found else None
+
+    def source_folder(self, page: dict, day=None) -> tuple[Path | None, bool, str]:
+        """(thư mục lấy video, quét thư mục con?, ghi chú). Bật thư mục ngày: ưu tiên thư mục con trùng tên Page
+        trong thư mục ngày, không có thì dùng chung các video nằm ngay trong thư mục ngày."""
+        S = self.data["settings"]
+        if S.get("daily_on"):
+            d = self.daily_dir(day)
+            if d is None:
+                day = day or now_vn()
+                return None, False, (f"Chưa có thư mục ngày {day:%d-%m-%Y} trong {S.get('daily_root') or '(chưa chọn thư mục tổng)'}")
+            key = re.sub(r"\s+", " ", (page.get("name") or "")).strip().casefold()
+            for sub in d.iterdir():
+                if sub.is_dir() and re.sub(r"\s+", " ", sub.name).strip().casefold() == key:
+                    return sub, True, f"thư mục ngày {d.name}\\{sub.name}"
+            return d, False, f"thư mục ngày {d.name} (dùng chung)"
+        f = Path(page.get("folder") or "")
+        if not page.get("folder") or not f.is_dir():
+            return None, False, f"Thư mục nguồn của Page '{page.get('name')}' không tồn tại: {page.get('folder') or '(chưa chọn)'}"
+        return f, bool(page.get("recursive")), ""
+
+    def rights_ok(self, page: dict) -> bool:
+        S = self.data["settings"]
+        return bool(page.get("rights_ok") or (S.get("daily_on") and S.get("daily_rights_ok")))
+
     def candidate_videos(self, page_id: str, limit: int) -> list[tuple[Path, str]]:
         """Video chưa đăng lên Page này (và chưa đăng ở Page khác nếu bật 'không trùng giữa các Page')."""
         p = self.data["pages"][page_id]
-        folder = Path(p.get("folder") or "")
-        if not p.get("folder") or not folder.is_dir():
-            raise FileNotFoundError(f"Thư mục nguồn của Page '{p.get('name')}' không tồn tại: {p.get('folder') or '(chưa chọn)'}")
-        files = folder.rglob("*") if p.get("recursive") else folder.iterdir()
+        folder, recursive, why = self.source_folder(p)
+        if folder is None:
+            raise FileNotFoundError(why)
+        files = folder.rglob("*") if recursive else folder.iterdir()
         vids = sorted((f for f in files if f.is_file() and f.suffix.lower() in VIDEO_EXT), key=lambda f: f.stat().st_mtime)
         cross = self.data["settings"].get("no_cross_page_dupes", True)
         pending = {(q["page_id"], q["fingerprint"]) for q in self.data["queue"] if q["status"] != ST_ERROR}

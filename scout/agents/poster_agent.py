@@ -76,11 +76,11 @@ class PosterAgent(Agent):
                  if p.get("enabled") and p.get("can_post") and not self.store.excluded(p["id"])]
         if not pages:
             return "chưa có Page nào bật đăng"
-        if not any(p.get("rights_ok") and p.get("folder") for p in pages):
+        if not any(self.store.rights_ok(p) and self.store.source_folder(p)[0] for p in pages):
             return "chưa Page nào có thư mục nguồn đã xác nhận quyền đăng"
         today = now_vn().strftime("%Y-%m-%d")
         cap = int(self.state["settings"].get("max_posts_per_page_day") or 0)
-        if all(len(_today_posts(self.store, p["id"], today)) >= cap for p in pages if p.get("rights_ok")):
+        if all(len(_today_posts(self.store, p["id"], today)) >= cap for p in pages if self.store.rights_ok(p)):
             return "mọi Page đã đủ chỉ tiêu hôm nay"
         return None
 
@@ -105,7 +105,7 @@ class PosterAgent(Agent):
             return "Page đang tắt đăng bài"
         if self.store.excluded(page_id):
             return self.store.excluded(page_id)
-        if not page.get("rights_ok"):
+        if not self.store.rights_ok(page):
             return "Người dùng chưa xác nhận quyền đăng video của thư mục nguồn Page này"
         now = now_vn()
         if not self._in_hours(now):
@@ -132,11 +132,12 @@ class PosterAgent(Agent):
                              "token_con_ngay": round((exp - time.time()) / 86400, 1) if exp else "không rõ/không hết hạn"})
             pages = []
             for p in st.public_pages():
-                stats = self.folder_stats(p.get("folder"), p.get("recursive")) if self.folder_stats else {}
+                src, rec, _why = self.store.source_folder(p)
+                stats = self.folder_stats(str(src or ""), rec) if self.folder_stats else {}
                 pages.append({
                     "page_id": p["id"], "ten": p.get("name"), "dang_duoc": bool(p.get("can_post")),
                     "bat": bool(p.get("enabled")), "thu_muc": p.get("folder") or "", "thu_muc_ton_tai": stats.get("exists"),
-                    "so_video_trong_thu_muc": stats.get("videos"), "da_xac_nhan_quyen": bool(p.get("rights_ok")),
+                    "so_video_trong_thu_muc": stats.get("videos"), "da_xac_nhan_quyen": self.store.rights_ok(p),
                     "gio_dang_co_dinh": p.get("times"), "giong_van": p.get("style"),
                     "da_dang_hom_nay": len(_today_posts(st, p["id"], today)),
                 })

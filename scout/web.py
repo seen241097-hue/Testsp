@@ -93,9 +93,12 @@ def _fb_payload():
             names_by_page.setdefault(q["page_id"], set()).add(q["file"])
             names_any.add(q["file"])
     cross = st.data["settings"].get("no_cross_page_dupes", True)
+    daily = st.daily_dir() if st.data["settings"].get("daily_on") else None
     for p in pages:
-        p.update(fbs.folder_stats(p.get("folder"), p.get("recursive"),
+        src, rec, why = st.source_folder(st.data["pages"][p["id"]])
+        p.update(fbs.folder_stats(str(src) if src else "", rec,
                                   skip=names_any if cross else names_by_page.get(p["id"], set())))
+        p["src_folder"], p["src_note"], p["rights_eff"] = str(src or ""), why, st.rights_ok(p)
         p["messenger"] = f"https://m.me/{p.get('username') or p['id']}"
     from .util import now_vn
     today, month = now_vn().strftime("%Y-%m-%d"), now_vn().strftime("%Y-%m")
@@ -125,6 +128,8 @@ def _fb_payload():
             "queue": [{**it, "page_name": names.get(it["page_id"], it["page_id"])} for it in q],
             "events": list(reversed(fbs.poster().events[-80:])), "busy": busy, "settings": st.data["settings"],
             "staff": st.data["staff"], "groups": st.data["groups"], "kpi": kpi_rows,
+            "daily": {"dir": str(daily or ""), "today": now_vn().strftime("%d-%m-%Y"),
+                      "videos": fbs.folder_stats(str(daily), False)["videos"] if daily else 0},
             "batch": {"started": b.get("started", ""), "by": b.get("by", ""), "total": len(bitems),
                       "done": sum(1 for i in bitems if i["status"] == ST_DONE),
                       "error": sum(1 for i in bitems if i["status"] == ST_ERROR),
@@ -708,7 +713,7 @@ class Handler(BaseHTTPRequestHandler):
                 ids = [i for i in (body.get("page_ids") or []) if i in st.data["pages"]]
                 if not ids:
                     return self._send(400, {"error": "Chọn ít nhất 1 Page"})
-                no_rights = [st.data["pages"][i]["name"] for i in ids if not st.data["pages"][i].get("rights_ok")]
+                no_rights = [st.data["pages"][i]["name"] for i in ids if not st.rights_ok(st.data["pages"][i])]
                 if no_rights:
                     return self._send(400, {"error": "Các Page chưa tick xác nhận quyền đăng video trong thư mục: " + ", ".join(no_rights[:8])})
                 per = max(1, min(int(body.get("per_page") or 1), 20))
@@ -735,7 +740,8 @@ class Handler(BaseHTTPRequestHandler):
             if action == "settings":
                 with st.lock:
                     S = st.data["settings"]
-                    for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link", "hide_monetized"):
+                    for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link", "hide_monetized",
+                              "daily_on", "daily_rights_ok"):
                         if k in body:
                             S[k] = bool(body[k])
                     for k in ("max_per_page_day", "gap_sec"):
@@ -744,13 +750,15 @@ class Handler(BaseHTTPRequestHandler):
                                 S[k] = max(0, int(body[k]))
                             except (TypeError, ValueError):
                                 pass
+                    if "daily_root" in body:
+                        S["daily_root"] = str(body["daily_root"]).strip()
                     if "root_folder" in body:
                         S["root_folder"] = str(body["root_folder"])
                     st.save()
                 return self._send(200, {"ok": True})
             if action == "prepare":
                 pid, n = body["page_id"], int(body.get("count") or 1)
-                if not st.data["pages"][pid].get("rights_ok"):
+                if not st.rights_ok(st.data["pages"][pid]):
                     return self._send(400, {"error": "Tick xác nhận quyền đăng video trong thư mục này trước"})
                 ok = _fb_bg(f"Tạo bài · {st.data['pages'][pid]['name']}", fbs.poster().prepare, pid, n,
                             body.get("hint", ""))
@@ -1026,6 +1034,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 .vgrid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin-top:12px;max-height:420px;overflow:auto}
 .vpick{display:flex;gap:10px;border:1px solid var(--line);border-radius:10px;padding:8px;cursor:pointer;font-size:13px}.vpick img{width:70px;height:90px;object-fit:cover;border-radius:6px;flex:none}
 .vpick.on{border-color:var(--acc);background:var(--acc2)}
+.daily{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0;background:#1b1f1c}
 </style></head><body>
 <aside class="side">
  <div class="brand"><span class="logo">◎</span> MKT-<b>TALLC</b></div>
@@ -1148,7 +1157,14 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
  <section id="fb_post" class="fbsec hide">
   <div class="card"><div class="frow" style="margin-top:0"><h2 style="margin:0">Tạo bài đăng (Reels hoặc video bài viết)</h2>
     <span class="muted">Mỗi Page lấy video mới trong thư mục của Page (cũ nhất trước), mô tả theo lựa chọn, đăng lần lượt với giãn cách.</span></div>
-   <div class="frow"><span class="flab">Thư mục gốc</span><input id="rp_root" placeholder="vd D:\Video\Page" style="max-width:340px">
+   <div class="daily"><label class="chk" style="margin:0"><input type="checkbox" id="dy_on"> <b>📅 Lấy video theo thư mục ngày</b> – mỗi ngày tự vào thư mục con tên <b>ngày-tháng-năm</b> (vd 09-12-2026) trong thư mục tổng</label>
+    <div class="frow"><span class="flab">Thư mục tổng</span><input id="dy_root" placeholder="D:\ADS\MY DATA\OUTPUT\video chăm page\Video" style="max-width:460px">
+     <button class="ghost sm" id="dy_pick" style="width:auto;margin:0;padding:6px 12px">Chọn…</button>
+     <button class="sm" id="dy_save" style="width:auto;margin:0;padding:6px 14px">Lưu</button></div>
+    <label class="chk"><input type="checkbox" id="dy_rights"> Tôi xác nhận có quyền đăng các video trong thư mục này (áp dụng cho mọi Page khi lấy theo thư mục ngày)</label>
+    <div id="dy_status" class="muted" style="margin-top:4px"></div>
+    <div class="muted" style="font-size:12px">Trong thư mục ngày: có thư mục con trùng tên Page thì Page đó lấy video trong thư mục con; không có thì các Page dùng chung video nằm ngay trong thư mục ngày (mỗi video chỉ đăng 1 Page nếu bật "không đăng trùng").</div></div>
+   <div class="frow" id="rp_rootrow"><span class="flab">Thư mục gốc</span><input id="rp_root" placeholder="vd D:\Video\Page" style="max-width:340px">
     <button class="ghost sm" id="rp_pick" style="width:auto;margin:0;padding:6px 12px">Chọn…</button>
     <span class="muted">Bấm "📁 Tạo thư mục" để mỗi Page đã chọn có thư mục &lt;thư mục gốc&gt;\&lt;Tên Page&gt;, rồi bỏ video vào.</span></div></div>
   <div class="card" style="margin-top:14px">
@@ -1654,7 +1670,7 @@ function renderMgr(d){const rows=pageFilter(d,$("mg_q").value,$("mg_g").value,$(
    <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted">ID ${esc(p.id)}${p.account_name?" · "+esc(p.account_name):""}</small></span></div></td>
    <td>${esc(p.group||"—")}</td><td>${canLbl(p)}${p.enabled?"":'<span class="tag">Tắt</span>'}${monTag(p)?"<br>"+monTag(p):""}</td>
    <td>${methodLbl(p.method,p.post_type)}<br><small class="muted">${p.caption_mode==="original"?"Mô tả gốc":"ChatGPT viết kịch bản"}</small></td>
-   <td class="muted" style="max-width:260px;word-break:break-all">${p.folder?esc(p.folder)+`<br><small>${p.exists?p.new+" mới / "+p.videos+" video":"⚠ không tìm thấy"}</small>`:"(chưa có)"}${p.rights_ok?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
+   <td class="muted" style="max-width:260px;word-break:break-all">${p.src_folder?esc(p.src_note?"📅 "+p.src_note:p.src_folder)+`<br><small>${p.new} mới / ${p.videos} video</small>`:esc(p.src_note||"(chưa có)")}${p.rights_eff?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
    <td class="num">${p.posted_today}</td><td>${esc(p.poster||"—")}</td>
    <td><input class="sm" style="width:150px" value="${esc(p.note||"")}" onchange="fbpost('bulk',{page_ids:['${esc(p.id)}'],fields:{note:this.value}})" placeholder="ghi chú"></td></tr>`).join("")||'<tr><td colspan="9" class="muted">Không có Page phù hợp.</td></tr>';}
 $("mg_rows").addEventListener("change",e=>{const id=e.target.dataset.pid;if(!id)return;e.target.checked?F.sel.add(id):F.sel.delete(id);$("mg_sel").textContent=`${F.sel.size} Page đã chọn`});
@@ -1714,9 +1730,20 @@ for(const id of ["st_q","st_g"])$(id).addEventListener("input",()=>renderStaff(F
 $("st_add").onclick=async()=>{const n=$("st_new").value.trim();if(!n)return;await fbpost("staff/add",{name:n});$("st_new").value="";loadFb()};
 // Post bài – Tạo Reels
 F.rp=new Set();
-function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_ok);
+function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_eff);
   if(d.settings.hide_monetized!==false)rows=rows.filter(p=>!isMon(p));return rows}
-function renderPost(d){
+function renderDaily(d){const S=d.settings;if(document.activeElement&&document.activeElement.closest(".daily"))return;
+  $("dy_on").checked=!!S.daily_on;$("dy_root").value=S.daily_root||"";$("dy_rights").checked=!!S.daily_rights_ok;
+  $("rp_rootrow").style.opacity=S.daily_on?.45:1;
+  $("dy_status").innerHTML=!S.daily_on?"Đang tắt – mỗi Page lấy video trong thư mục riêng của Page.":
+   d.daily.dir?`✅ Hôm nay <b>${esc(d.daily.today)}</b> → <b>${esc(d.daily.dir)}</b> (${d.daily.videos} video nằm ngay trong thư mục ngày)`:
+   `<span class="LỖI">⚠ Chưa có thư mục ${esc(d.daily.today)} trong thư mục tổng – tạo thư mục tên ${esc(d.daily.today)} rồi bỏ video vào.</span>`}
+async function dySave(){await fbpost("settings",{daily_on:$("dy_on").checked,daily_root:$("dy_root").value.trim(),daily_rights_ok:$("dy_rights").checked});
+  document.activeElement.blur();await loadFb()}
+$("dy_on").onchange=dySave;$("dy_rights").onchange=()=>{if($("dy_rights").checked&&!confirm("Xác nhận bạn có quyền đăng các video trong thư mục ngày (video tự quay hoặc được chủ sở hữu cho phép)?")){$("dy_rights").checked=false;return}dySave()};
+$("dy_save").onclick=dySave;
+$("dy_pick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("dy_root").value});if(j.folder){$("dy_root").value=j.folder;dySave()}};
+function renderPost(d){renderDaily(d);
   $("rp_groups").innerHTML=d.groups.length?'<span class="flab">Chọn nhanh cả nhóm:</span>'+d.groups.map(g=>{const ids=d.pages.filter(p=>p.group===g).map(p=>p.id);const all=ids.length&&ids.every(i=>F.rp.has(i));
     return `<b class="gchip ${all?"on":""}" onclick="rpGroup('${esc(g)}')">${esc(g)} <small>${ids.length}</small></b>`}).join(""):'<span class="muted">Mẹo: tạo nhóm ở Quản lý Page → Nhóm trang để chọn đăng cả nhóm một lần.</span>';
   if(!$("rp_root").value&&d.settings.root_folder)$("rp_root").value=d.settings.root_folder;
@@ -1729,15 +1756,15 @@ function renderPost(d){
   if(document.activeElement&&document.activeElement.closest("#rp_rows"))return;
   $("rp_rows").innerHTML=rows.map(p=>{const acc=p.method==="browser"?(F.data.accounts.find(a=>a.id===p.browser_account)||{}).name:(F.data.accounts.find(a=>a.id===p.account_id)||{}).name;
    return `<tr class="${F.rp.has(p.id)?"selrow":""}"><td><input type="checkbox" data-rp="${esc(p.id)}" ${F.rp.has(p.id)?"checked":""}></td>
-   <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted" style="word-break:break-all">${esc(p.folder||"(chưa có thư mục)")}</small></span></div></td>
-   <td class="muted">${esc(p.note||"—")}</td><td class="num">${p.exists?`<b>${p.new}</b>`:"—"}<br><small class="muted">${p.exists?(p.new?"":"Hết video"):"chưa có thư mục"}</small></td>
-   <td class="num">${p.posted_today}${cap?" / "+cap:""}</td><td>${methodLbl(p.method,p.post_type)}${p.rights_ok?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
+   <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted" style="word-break:break-all">${esc(p.src_note&&!p.src_folder?p.src_note:(d.settings.daily_on?"📅 "+p.src_note:(p.folder||"(chưa có thư mục)")))}</small></span></div></td>
+   <td class="muted">${esc(p.note||"—")}</td><td class="num">${p.exists?`<b>${p.new}</b>`:"—"}<br><small class="muted">${p.exists?(p.new?"":"Hết video"):(d.settings.daily_on?"chưa có thư mục ngày":"chưa có thư mục")}</small></td>
+   <td class="num">${p.posted_today}${cap?" / "+cap:""}</td><td>${methodLbl(p.method,p.post_type)}${p.rights_eff?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
    <td>${esc(acc||"—")}<br><small class="muted">${p.method==="browser"?(p.browser_account?"chỉ acc này quản lý":"⚠ chưa có acc trình duyệt"):""}</small></td>
    <td><button class="ghost sm icon" title="Chọn thư mục" onclick="rpPick('${esc(p.id)}')">📂</button></td></tr>`}).join("")||'<tr><td colspan="8" class="muted">Chưa có Page. Vào Acc FB để thêm tài khoản.</td></tr>';}
 $("rp_rows").addEventListener("change",e=>{const id=e.target.dataset.rp;if(!id)return;e.target.checked?F.rp.add(id):F.rp.delete(id);renderPost(F.data)});
 for(const id of ["rp_q","rp_g","rp_who","rp_hide","rp_per"])$(id).addEventListener("input",()=>renderPost(F.data));
 $("rp_tickall").onclick=()=>{rpRows(F.data).forEach(p=>F.rp.add(p.id));renderPost(F.data)};
-$("rp_ticknew").onclick=()=>{F.rp=new Set(rpRows(F.data).filter(p=>p.new>0&&p.rights_ok).map(p=>p.id));renderPost(F.data)};
+$("rp_ticknew").onclick=()=>{F.rp=new Set(rpRows(F.data).filter(p=>p.new>0&&p.rights_eff).map(p=>p.id));renderPost(F.data)};
 $("rp_none").onclick=()=>{F.rp.clear();renderPost(F.data)};
 window.rpGroup=g=>{const ids=F.data.pages.filter(p=>p.group===g).map(p=>p.id);const all=ids.every(i=>F.rp.has(i));ids.forEach(i=>all?F.rp.delete(i):F.rp.add(i));renderPost(F.data)};
 $("rp_pick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("rp_root").value});if(j.folder){$("rp_root").value=j.folder;fbpost("settings",{root_folder:j.folder})}};

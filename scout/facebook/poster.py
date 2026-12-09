@@ -39,7 +39,7 @@ class Poster:
     def prepare(self, page_id: str, count: int = 1, product_hint: str = "", approve: bool | None = None,
                 caption_mode: str | None = None, post_type: str | None = None) -> list[dict]:
         page = self.store.data["pages"][page_id]
-        if not page.get("rights_ok"):
+        if not self.store.rights_ok(page):
             raise PermissionError("Chưa xác nhận quyền đăng video trong thư mục nguồn của Page này")
         vids = self.store.candidate_videos(page_id, count)
         if not vids:
@@ -232,7 +232,7 @@ class Poster:
         today, hm = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
         out = []
         for pid, p in self.store.data["pages"].items():
-            if not p.get("enabled") or not p.get("folder") or not p.get("rights_ok"):
+            if not p.get("enabled") or not self.store.source_folder(p)[0] or not self.store.rights_ok(p):
                 continue
             for t in p.get("times") or []:
                 key = f"{pid}|{today}|{t}"
