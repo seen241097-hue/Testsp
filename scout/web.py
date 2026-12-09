@@ -57,6 +57,17 @@ def _fb_bg(label: str, fn, *args):
     return True
 
 
+def _busy_msg() -> str:
+    with FB_LOCK:
+        jobs = sorted(FB_BUSY.items(), key=lambda kv: kv[1])
+    if not jobs:
+        return "Việc này vừa chạy xong, bấm lại lần nữa."
+    now = time.time()
+    names = ", ".join(f"“{k}” ({int((now - t) // 60)} phút)" for k, t in jobs[:3])
+    return ("App đang chạy " + names + ". Chờ việc đó xong (xem mục Tiến trình) rồi bấm lại "
+            "– để tránh đăng trùng, mỗi lúc chỉ chạy 1 đợt.")
+
+
 def _fb_note(res, label):
     from .facebook import service as fbs
     extra = (f": {res.get('account', '')} · {res.get('pages', '')} Page ({res.get('new_pages', 0)} mới)"
@@ -365,6 +376,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _bg_reply(self, ok, **extra):
+        if ok:
+            return self._send(202, {"ok": True, **extra})
+        return self._send(409, {"ok": False, "error": _busy_msg(), **extra})
+
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
         self.send_response(code)
@@ -654,11 +670,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, fbs.rescan(aid))
                 ok = _fb_bg(f"Quét Page · {st.data['accounts'][aid].get('name')}",
                             lambda: _fb_note(fbs.browser_rescan(aid), "Quét Page xong"))
-                return self._send(202 if ok else 409, {"ok": ok, "background": True})
+                return self._bg_reply(ok, background=True)
             if action == "monetize/check":
                 ok = _fb_bg("Kiểm tra Page bật kiếm tiền",
                             lambda: _fb_note_text("Kiểm tra kiếm tiền xong", fbs.check_monetization()))
-                return self._send(202 if ok else 409, {"ok": ok})
+                return self._bg_reply(ok)
             if action == "plan/save":
                 return self._send(200, {"ok": True, "plan": (fbs.poster().plan.update(**body), fbs.poster().plan.summary())[1]})
             if action == "plan/caption":
@@ -666,7 +682,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if action == "plan/write":
                 ok = _fb_bg("ChatGPT viết mô tả AIDA", fbs.poster().plan.write_all, bool(body.get("force")))
-                return self._send(202 if ok else 409, {"ok": ok})
+                return self._bg_reply(ok)
             if action == "plan/run":
                 from .util import now_vn as _now
                 pl = fbs.poster().plan
@@ -677,11 +693,11 @@ class Handler(BaseHTTPRequestHandler):
                     threading.Thread(target=fbs.poster().publish_approved, daemon=True).start()
                 return self._send(200, {"ok": True, "items": n})
                 ok = _fb_bg("Đăng nhập Facebook bằng trình duyệt", lambda: _fb_note(fbs.browser_add_account(), "Đã thêm tài khoản"))
-                return self._send(202 if ok else 409, {"ok": ok})
+                return self._bg_reply(ok)
             if action == "browser/relogin":
                 aid = body["account_id"]
                 ok = _fb_bg(f"Đăng nhập lại · {aid}", lambda: _fb_note(fbs.browser_relogin(aid), "Đã đăng nhập lại"))
-                return self._send(202 if ok else 409, {"ok": ok})
+                return self._bg_reply(ok)
             if action == "browser/show":
                 aid = body["account_id"]
                 threading.Thread(target=lambda: _safe(fbs.browser_show, aid, body.get("url", "")), daemon=True).start()
@@ -741,7 +757,7 @@ class Handler(BaseHTTPRequestHandler):
                 ptype = body.get("post_type") if body.get("post_type") in ("reel", "video") else None
                 ok = _fb_bg("Đợt đăng bài", fbs.poster().batch, ids, per, body.get("caption_mode") or None,
                             bool(body.get("publish", True)), ptype)
-                return self._send(202 if ok else 409, {"ok": ok})
+                return self._bg_reply(ok)
             if action == "account/delete":
                 st.remove_account(body["account_id"])
                 return self._send(200, {"ok": True})
@@ -785,7 +801,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "Tick xác nhận quyền đăng video trong thư mục này trước"})
                 ok = _fb_bg(f"Tạo bài · {st.data['pages'][pid]['name']}", fbs.poster().prepare, pid, n,
                             body.get("hint", ""))
-                return self._send(202 if ok else 409, {"ok": ok})
+                return self._bg_reply(ok)
             if action == "item":
                 fields = {k: body[k] for k in ("title", "caption") if k in body}
                 if body.get("approve"):
@@ -798,13 +814,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if action == "item/rewrite":
                 ok = _fb_bg(f"Viết lại · {body['id']}", fbs.poster().rewrite, body["id"], body.get("hint", ""))
-                return self._send(202 if ok else 409, {"ok": ok})
+                return self._bg_reply(ok)
             if action == "publish":
                 if body.get("id"):
                     ok = _fb_bg(f"Đăng · {body['id']}", fbs.poster().publish, body["id"])
                 else:
                     ok = _fb_bg("Đăng các bài đã duyệt", fbs.poster().publish_approved)
-                return self._send(202 if ok else 409, {"ok": ok})
+                return self._bg_reply(ok)
         except fbs.GraphError as e:
             return self._send(400, {"error": str(e)})
         except (ValueError, KeyError, PermissionError, FileNotFoundError) as e:
@@ -1585,7 +1601,7 @@ $("vana").onclick=async()=>{if(!S.user){$("namebox").classList.remove("hide");re
 // ---------------- Tab Facebook ----------------
 const F={data:null,sub:"pages",qf:"",timer:null,dirty:new Set()};
 document.querySelector('.chips[data-g="qf"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;F.qf=b.dataset.v;renderFb()});
-async function fbpost(a,b){const r=await post("/api/fb/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}
+async function fbpost(a,b){const r=await post("/api/fb/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||`Lỗi máy chủ (mã ${r.status}). Xem tab Tiến trình hoặc gửi ảnh này cho người hỗ trợ.`);throw new Error(j.error)}return j}
 async function loadFb(){const r=await (await fetch("/api/fb")).json();F.data=r;renderFb();
   clearTimeout(F.timer);if(!$("v_fb").classList.contains("hide"))F.timer=setTimeout(loadFb,r.busy.length?2500:8000)}
 const stc=s=>s==="Đã đăng"?"done":s==="Lỗi"?"err":s.startsWith("Đã duyệt")?"appr":s==="Chờ duyệt"?"rev":"";
@@ -1820,7 +1836,11 @@ window.rpPick=async id=>{const p=F.data.pages.find(x=>x.id===id);const j=await f
 async function rpRun(publish){if(!F.rp.size){alert("Chọn ít nhất 1 Page");return}
   const per=Math.max(1,+$("rp_per").value||1);
   if(publish&&!confirm(`Đăng ngay ${per} video mới cho mỗi Page trong ${F.rp.size} Page đã chọn?`))return;
-  await fbpost("batch",{page_ids:[...F.rp],per_page:per,caption_mode:$("rp_cap").value,post_type:$("rp_type").value,publish});nav(publish?"prog":"review")}
+  const run=(F.data.busy||[]).find(x=>x.startsWith("Đợt đăng")||x.startsWith("ChatGPT viết"));
+  if(run){alert(`App đang chạy “${run}”. Chờ xong (xem Tiến trình) rồi bấm lại để không bị đăng trùng.`);nav("prog");return}
+  const bs=[$("rp_go"),$("rp_queue")];bs.forEach(b=>b.disabled=true);
+  try{await fbpost("batch",{page_ids:[...F.rp],per_page:per,caption_mode:$("rp_cap").value,post_type:$("rp_type").value,publish});nav(publish?"prog":"review")}
+  finally{bs.forEach(b=>b.disabled=false)}}
 $("rp_go").onclick=()=>rpRun(true);$("rp_queue").onclick=()=>rpRun(false);
 // Lịch đăng
 F.scd="";
