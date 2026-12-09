@@ -211,6 +211,9 @@ class Poster:
             S = self.store.data["settings"]
             gap = int(S.get("gap_sec") or GAP_BETWEEN_POSTS_SEC)
             for q in [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED]:
+                cur = self.store.get_item(q["id"])
+                if not cur or cur["status"] != ST_APPROVED:      # đã bị bỏ duyệt / xoá trong lúc đang chạy đợt
+                    continue
                 why = self.limit_reason(q["page_id"])
                 if why:
                     self._event(f"{self.store.data['pages'].get(q['page_id'], {}).get('name')}: {why} – để {q['file']} sang ngày sau", "BỎ QUA")
@@ -218,6 +221,9 @@ class Poster:
                 if n:
                     # chờ ngẫu nhiên quanh mức đã đặt (60%–160%) để nhịp đăng không đều như máy
                     self.sleep(round(random.uniform(gap * 0.6, gap * 1.6)) if S.get("gap_jitter", True) else gap)
+                    cur = self.store.get_item(q["id"])
+                    if not cur or cur["status"] != ST_APPROVED:
+                        continue
                 self.publish(q["id"])
                 n += 1
         return n

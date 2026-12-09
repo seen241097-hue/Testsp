@@ -385,6 +385,33 @@ class Store:
             self.data["queue"] = [q for q in self.data["queue"] if q["id"] != item_id or q["status"] == ST_POSTING]
             self.save()
 
+    def bulk_items(self, ids, op: str) -> dict:
+        """Xử lý hàng loạt bài trong hàng chờ: approve / unapprove / delete. Bỏ qua bài đang đăng hoặc đã đăng."""
+        ids, n, skipped = set(ids or []), 0, 0
+        with self.lock:
+            keep = []
+            for q in self.data["queue"]:
+                if q["id"] not in ids:
+                    keep.append(q)
+                    continue
+                if q["status"] in (ST_POSTING, ST_DONE, ST_WRITING):
+                    skipped += 1
+                    keep.append(q)
+                    continue
+                n += 1
+                if op == "delete":
+                    continue
+                if op == "approve":
+                    q["status"] = ST_APPROVED
+                elif op == "unapprove":
+                    q["status"] = ST_REVIEW
+                keep.append(q)
+            if op not in ("approve", "unapprove", "delete"):
+                raise ValueError("Thao tác không hợp lệ")
+            self.data["queue"] = keep
+            self.save()
+        return {"ok": True, "done": n, "skipped": skipped}
+
     def mark_posted(self, item: dict, video_id: str, url: str, by: str = ""):
         with self.lock:
             page = self.data["pages"].get(item["page_id"], {})

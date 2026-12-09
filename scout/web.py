@@ -817,6 +817,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif body.get("unapprove"):
                     fields["status"] = ST_REVIEW
                 return self._send(200, st.update_item(body["id"], **fields))
+            if action == "items/bulk":
+                return self._send(200, st.bulk_items(body.get("ids") or [], body.get("op", "")))
             if action == "item/delete":
                 st.remove_item(body["id"])
                 return self._send(200, {"ok": True})
@@ -1191,6 +1193,12 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <div class="frow" style="margin-top:0"><h2 style="margin:0">Hàng chờ đăng</h2>
    <span class="chips" data-g="qf"><b data-v="" class="on">Tất cả</b><b data-v="Chờ duyệt">Chờ duyệt</b><b data-v="Đã duyệt – chờ đăng">Đã duyệt</b><b data-v="Đã đăng">Đã đăng</b><b data-v="Lỗi">Lỗi</b></span>
    <button id="fb_pubAll" style="width:auto;margin:0 0 0 auto;padding:8px 16px">Đăng tất cả bài đã duyệt</button></div>
+   <div id="qbulk" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0">
+    <label class="chk" style="margin:0"><input type="checkbox" id="qb_all"> <span id="qb_lbl">Chọn tất cả</span></label>
+    <button class="ghost sm" id="qb_unap" style="width:auto;margin:0">↩ Không duyệt (huỷ đăng) đã chọn</button>
+    <button class="ghost sm" id="qb_ap" style="width:auto;margin:0">✓ Duyệt đã chọn</button>
+    <button class="ghost sm" id="qb_del" style="width:auto;margin:0">🗑 Xoá khỏi hàng chờ đã chọn</button>
+    <button class="ghost sm" id="qb_cancel" style="width:auto;margin:0 0 0 auto">⛔ Huỷ đăng TẤT CẢ bài đã duyệt</button></div>
   <div id="qlist" style="margin-top:12px"></div>
  </section>
  <section id="fb_staff" class="card fbsec hide">
@@ -1607,7 +1615,7 @@ $("vana").onclick=async()=>{if(!S.user){$("namebox").classList.remove("hide");re
   tab("run");$("go").disabled=true;$("fillbtn").disabled=true;$("res").innerHTML="";$("seen").innerHTML="";$("loc").textContent=`Đang phân tích ${j.count} video đã chọn…`;
   clearInterval(timer);timer=setInterval(poll,800)};
 // ---------------- Tab Facebook ----------------
-const F={data:null,sub:"pages",qf:"",timer:null,dirty:new Set()};
+const F={data:null,sub:"pages",qf:"",timer:null,dirty:new Set(),qsel:new Set()};
 document.querySelector('.chips[data-g="qf"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;F.qf=b.dataset.v;renderFb()});
 async function fbpost(a,b){const r=await post("/api/fb/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||`Lỗi máy chủ (mã ${r.status}). Xem tab Tiến trình hoặc gửi ảnh này cho người hỗ trợ.`);throw new Error(j.error)}return j}
 async function loadFb(){const r=await (await fetch("/api/fb")).json();F.data=r;renderFb();
@@ -1623,7 +1631,10 @@ function renderFb(){const d=F.data;if(!d)return;
   renderAcc(d);
   if(vis("fb_pages")){const focused=document.activeElement&&document.activeElement.closest(".pg");if(!focused)$("pagelist").innerHTML=d.pages.length?d.pages.map(pageCard).join(""):"Chưa có Page. Vào \"Tài khoản Facebook\" để kết nối."}
   if(vis("fb_queue")){const focused=document.activeElement&&document.activeElement.closest(".qi");if(!focused){
-    const q=d.queue.filter(x=>!F.qf||x.status===F.qf);$("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
+    const q=d.queue.filter(x=>!F.qf||x.status===F.qf);const live=new Set(d.queue.map(x=>x.id));[...F.qsel].forEach(i=>live.has(i)||F.qsel.delete(i));
+    const sel=q.filter(x=>F.qsel.has(x.id)).length,can=q.filter(x=>!["Đã đăng","Đang đăng","Đang viết nội dung"].includes(x.status)).length;
+    $("qb_lbl").textContent=sel?`Đã chọn ${sel}/${can} bài`:`Chọn tất cả (${can} bài)`;$("qb_all").checked=!!can&&sel===can;
+    $("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
   $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
   fillSelects(d);if(vis("fb_mgr"))renderMgr(d);if(vis("fb_groups"))renderGroups(d);if(vis("fb_staff"))renderStaff(d);if(vis("fb_post"))renderPost(d);
   if(vis("fb_sched"))renderSched(d);if(vis("fb_plan")){if(!F.planAt||Date.now()-F.planAt>5000){F.planAt=Date.now();loadPlan()}else renderPlan()}if(vis("fb_prog"))renderProg(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
@@ -1651,7 +1662,7 @@ function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">
    <button class="ghost" onclick="fbPrep('${id}')">Tạo bài ngay</button><input id="pc_${id}" type="number" min="1" max="10" value="1" class="sm" style="width:60px"><span class="muted" style="font-size:12px">video · AI ${F.data.gemini?"Gemini xem video và viết nội dung":"chưa có khóa Gemini → nội dung mẫu"}</span></div>
  </div></div>`}
 function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==="Đang đăng"||q.status==="Đang viết nội dung";
- return `<div class="qi" data-id="${id}"><div><input id="qt_${id}" value="${esc(q.title)}" placeholder="Tiêu đề video" ${locked?"disabled":""}>
+ return `<div class="qi" data-id="${id}"><div>${locked?"":`<label class="chk" style="margin:0 0 6px;font-size:13px"><input type="checkbox" data-qs="${id}" ${F.qsel.has(q.id)?"checked":""}> Chọn bài này</label>`}<input id="qt_${id}" value="${esc(q.title)}" placeholder="Tiêu đề video" ${locked?"disabled":""}>
   <textarea id="qc_${id}" style="margin-top:6px" ${locked?"disabled":""}>${esc(q.caption)}</textarea>
   ${q.script?`<details style="margin-top:6px"><summary>🎬 Kịch bản theo cảnh (ChatGPT)</summary><div class="muted" style="white-space:pre-wrap;font-size:13px;margin-top:4px">${esc(q.script)}</div></details>`:""}</div>
   <div class="qside">${q.writer?`<div class="muted" style="font-size:12px">✍ ${esc(q.writer)}</div>`:""}<span class="st2 ${stc(q.status)}">${esc(q.status)}</span><div style="margin-top:6px"><b>${esc(q.page_name)}</b></div>
@@ -1674,6 +1685,16 @@ window.fbDel=async id=>{if(!confirm("Xóa bài này khỏi hàng chờ? (video t
 window.fbRescan=async id=>{const j=await fbpost("rescan",{account_id:id});
   alert(j.background?"Đang quét Page bằng Google Chrome (1–3 phút với nhiều Page). Kết quả hiện ngay dưới tên tài khoản và ở Tiến trình → Hoạt động.":`Đã quét: ${j.pages} Page (${j.new_pages} Page mới)`);loadFb()};
 window.fbDelAcc=async id=>{if(!confirm("Xóa tài khoản này khỏi app? (cài đặt thư mục của các Page được giữ lại)"))return;await fbpost("account/delete",{account_id:id});loadFb()};
+$("qlist").addEventListener("change",e=>{const id=e.target.dataset.qs;if(!id)return;e.target.checked?F.qsel.add(id):F.qsel.delete(id);renderFb()});
+const qVisible=()=>F.data.queue.filter(x=>(!F.qf||x.status===F.qf)&&!["Đã đăng","Đang đăng","Đang viết nội dung"].includes(x.status));
+$("qb_all").onchange=e=>{qVisible().forEach(x=>e.target.checked?F.qsel.add(x.id):F.qsel.delete(x.id));renderFb()};
+async function qBulk(op,ids,msg){if(!ids.length){alert("Chưa chọn bài nào – tick ô 'Chọn bài này' hoặc 'Chọn tất cả'");return}
+  if(!confirm(msg.replace("{n}",ids.length)))return;const j=await fbpost("items/bulk",{ids,op});ids.forEach(i=>F.qsel.delete(i));
+  alert(`Xong ${j.done} bài`+(j.skipped?` · bỏ qua ${j.skipped} bài đang đăng/đã đăng`:""));loadFb()}
+$("qb_unap").onclick=()=>qBulk("unapprove",[...F.qsel],"Không duyệt {n} bài đã chọn? Bài chuyển về 'Chờ duyệt' và sẽ KHÔNG được đăng.");
+$("qb_ap").onclick=()=>qBulk("approve",[...F.qsel],"Duyệt {n} bài đã chọn?");
+$("qb_del").onclick=()=>qBulk("delete",[...F.qsel],"Xoá {n} bài đã chọn khỏi hàng chờ? (video trong thư mục vẫn giữ nguyên)");
+$("qb_cancel").onclick=()=>qBulk("unapprove",F.data.queue.filter(x=>x.status.startsWith("Đã duyệt")).map(x=>x.id),"Huỷ đăng tất cả {n} bài đã duyệt? Các bài chuyển về 'Chờ duyệt'. Bài đang đăng dở (nếu có) vẫn đăng xong.");
 $("fb_pubAll").onclick=async()=>{const n=F.data.queue.filter(q=>q.status.startsWith("Đã duyệt")).length;if(!n){alert("Chưa có bài nào đã duyệt");return}
   if(!confirm(`Đăng ${n} bài đã duyệt lên Page? (mỗi bài cách nhau khoảng 20 giây)`))return;await fbpost("publish",{});loadFb()};
 $("fb_nodup").onchange=()=>fbpost("settings",{no_cross_page_dupes:$("fb_nodup").checked});
