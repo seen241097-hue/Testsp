@@ -691,6 +691,18 @@ class Handler(BaseHTTPRequestHandler):
             if action == "plan/write":
                 ok = _fb_bg("ChatGPT viết mô tả AIDA", fbs.poster().plan.write_all, bool(body.get("force")))
                 return self._bg_reply(ok)
+            if action == "plan/post_one":
+                fp = str(body.get("fp") or "")
+                pids = [str(x) for x in body.get("page_ids") or []] or None
+                publish = bool(body.get("publish", True))
+                pl = fbs.poster().plan
+
+                def job():
+                    n = pl.queue_video(fp, pids, approve=publish)
+                    if publish and n:
+                        fbs.poster().publish_approved()
+                ok = _fb_bg("Đợt đăng bài", job)
+                return self._bg_reply(ok)
             if action == "plan/run":
                 from .util import now_vn as _now
                 pl = fbs.poster().plan
@@ -2063,8 +2075,13 @@ function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.setting
     ${(v.variants||[]).length?`<details><summary>✍ ${v.variants.length} phiên bản mô tả khác – mỗi Page nhận 1 bản (kể cả bản chính)</summary>${v.variants.map((t,k)=>`<textarea id="plv_${i}_${k}" style="margin-top:6px;min-height:120px">${esc(t)}</textarea><button class="ghost sm" style="width:auto;padding:5px 12px" onclick="plSaveV(${i},'${v.fp}',${k})">Lưu phiên bản ${k+2}</button>`).join("")}</details>`:""}
     ${v.script?`<details><summary>🎬 Kịch bản theo cảnh</summary><div class="muted" style="white-space:pre-wrap;font-size:13px">${esc(v.script)}</div></details>`:""}</div>
     <div class="qside"><div>Đã đăng <b>${v.posted}</b>/${P.pages} Page</div><div class="muted">${v.waiting} đang chờ · ${v.errors} lỗi</div>
-     <button onclick="plSave(${i},'${v.fp}')">Lưu mô tả</button></div></div>`).join("")||'<div class="muted">Chưa có video trong thư mục hôm nay.</div>';}
+     <button onclick="plSave(${i},'${v.fp}')">Lưu mô tả</button>
+     <button class="ghost" onclick="plOne('${v.fp}','${esc(v.file)}',1)">▶ Đăng video này ngay</button>
+     <button class="ghost" onclick="plOne('${v.fp}','${esc(v.file)}',0)">Chỉ tạo hàng chờ (duyệt trước)</button></div></div>`).join("")||'<div class="muted">Chưa có video trong thư mục hôm nay.</div>';}
 window.plSaveV=async(i,fp,k)=>{await fbpost("plan/caption",{fp,caption:$(`plv_${i}_${k}`).value,idx:k+1});document.activeElement.blur();loadPlan()};
+window.plOne=async(fp,file,pub)=>{await plSaveCfg();const P=F.plan;
+  if(!confirm(pub?`Đăng ngay ${file} lên ${P.pages} Page đã chọn trong lịch? (bỏ qua Page đã đăng video này; ChatGPT viết mô tả nếu chưa có)`:`Tạo ${P.pages} bài ${file} vào Duyệt nội dung để anh duyệt trước?`))return;
+  await fbpost("plan/post_one",{fp,publish:!!pub});alert(pub?"Đang đăng – theo dõi ở Tiến trình.":"Đang tạo bài – xem ở Duyệt nội dung.");nav(pub?"prog":"review")};
 window.plSave=async(i,fp)=>{await fbpost("plan/caption",{fp,caption:$("plc_"+i).value});document.activeElement.blur();loadPlan()};
 async function plSaveCfg(){const groups=[...document.querySelectorAll(".pl_g:checked")].map(x=>x.value);
   const r=await fbpost("plan/save",{enabled:$("pl_on").checked,times:$("pl_times").value,post_type:$("pl_type").value,targets:{all:$("pl_all").checked,groups,page_ids:[]}});

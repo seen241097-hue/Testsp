@@ -96,6 +96,18 @@ class TestPlan(unittest.TestCase):
         self.st.data["settings"]["daily_all_pages"] = False
         self.assertEqual(self.st.candidate_videos("P2", 5), [])         # bỏ đăng trùng → video đã dùng không lấy nữa
 
+    def test_post_one_video_to_selected_pages(self):
+        pl = self.poster.plan
+        pl.update(targets={"all": False, "groups": ["chạy ads"]})
+        pl.refresh()
+        fp = pl.data["videos"][1]["fp"]
+        self.assertEqual(pl.queue_video(fp, ["P0"]), 1)                 # thử 1 Page trước
+        self.poster.publish_approved()
+        self.assertEqual(self.fb.posts[-1][1], "P0")
+        self.assertEqual(pl.queue_video(fp), 2)                          # rồi cả nhóm: bỏ P0 đã đăng
+        self.assertTrue(all(q["file"] == "video_1.mp4" for q in self.st.data["queue"]))
+        self.assertEqual(self.writer.calls, ["video_1.mp4"])            # ChatGPT 1 lần
+
 
 if __name__ == "__main__":
     unittest.main()

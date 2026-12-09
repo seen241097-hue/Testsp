@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 
 from ..util import fmt_vn, now_vn
-from .store import ST_APPROVED, ST_DONE, ST_ERROR, VIDEO_EXT, fingerprint
+from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_REVIEW, VIDEO_EXT, fingerprint
 
 DEFAULT_PLAN = {"enabled": False, "times": ["08:00", "11:00", "14:00", "17:00", "20:00"],
                 "targets": {"all": True, "groups": [], "page_ids": []}, "post_type": "", "date": "", "videos": [],
@@ -157,8 +157,6 @@ class DailyPlan:
 
     def queue_slot(self, slot: str, now=None) -> int:
         """Đưa các video của khung giờ vào hàng chờ cho mọi Page (đã duyệt sẵn). Trả về số bài."""
-        from . import content as content_mod
-        from .graph import messenger_link
         now = now or now_vn()
         self.refresh(now)
         d = self.data
@@ -176,8 +174,17 @@ class DailyPlan:
                     self.write_one(v)
                 except Exception as e:  # noqa: BLE001
                     self.p._event(f"ChatGPT chưa viết được {v['file']}: {e} – dùng mô tả gốc", "LỖI")
-        from .poster import pick_variant
         pages = self.target_pages()
+        n = self._queue(vids, pages)
+        self.p._event(f"Lịch theo ngày {slot}: {len(vids)} video × {len(pages)} Page → {n} bài vào hàng chờ")
+        return n
+
+    def _queue(self, vids: list[dict], pages: list[dict], approve: bool = True) -> int:
+        """Đưa từng video vào hàng chờ cho từng Page (bỏ Page đã đăng/đang chờ video đó)."""
+        from . import content as content_mod
+        from .graph import messenger_link
+        from .poster import pick_variant
+        d = self.data
         if self.st.data["settings"].get("shuffle_pages", True):
             random.shuffle(pages)                    # mỗi khung giờ đăng các Page theo thứ tự khác nhau
         n = 0
@@ -194,10 +201,29 @@ class DailyPlan:
                 title, caption = content_mod.compose(gen, page, link)
                 item = self.st.add_queue(page["id"], Path(v["path"]), v["fp"], self.p.user or "Lịch theo ngày",
                                          d.get("post_type") or "")
-                self.st.update_item(item["id"], title=title, caption=caption, status=ST_APPROVED, product=title,
+                self.st.update_item(item["id"], title=title, caption=caption, status=ST_APPROVED if approve else ST_REVIEW, product=title,
                                     script=v.get("script", ""), writer="Lịch theo ngày · " + (v.get("writer") or "mô tả gốc"))
                 n += 1
-        self.p._event(f"Lịch theo ngày {slot}: {len(vids)} video × {len(pages)} Page → {n} bài vào hàng chờ")
+        return n
+
+    def queue_video(self, fp: str, page_ids: list[str] | None = None, approve: bool = True) -> int:
+        """Đăng ngay MỘT video của hôm nay lên các Page đã chọn trong lịch (hoặc danh sách page_ids)."""
+        self.refresh()
+        v = next((x for x in self.data["videos"] if x["fp"] == fp), None)
+        if v is None:
+            raise KeyError("Không còn video này trong thư mục hôm nay")
+        if not v.get("caption") and self.p.writer:
+            try:
+                self.write_one(v)
+            except Exception as e:  # noqa: BLE001
+                self.p._event(f"ChatGPT chưa viết được {v['file']}: {e} – dùng mô tả gốc", "LỖI")
+        if page_ids:
+            want = set(page_ids)
+            pages = [p for p in self.st.data["pages"].values() if p["id"] in want and not self.st.excluded(p["id"])]
+        else:
+            pages = self.target_pages()
+        n = self._queue([v], pages, approve)
+        self.p._event(f"Đăng ngay {v['file']}: {len(pages)} Page → {n} bài vào hàng chờ")
         return n
 
     def write_one(self, v: dict):
