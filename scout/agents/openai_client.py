@@ -20,7 +20,7 @@ class OpenAIError(RuntimeError):
     pass
 
 
-def _http(url: str, headers: dict, body: dict, timeout: int = 120) -> tuple[int, dict]:
+def _http(url: str, headers: dict, body: dict, timeout: int = 300) -> tuple[int, dict]:
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 – URL cố định của OpenAI
@@ -30,6 +30,8 @@ def _http(url: str, headers: dict, body: dict, timeout: int = 120) -> tuple[int,
             return e.code, json.loads(e.read().decode() or "{}")
         except json.JSONDecodeError:
             return e.code, {"error": {"message": str(e)}}
+    except (TimeoutError, OSError) as e:        # mạng chậm / OpenAI trả lời lâu → thử lại
+        return 599, {"error": {"message": f"OpenAI trả lời quá lâu hoặc mất mạng ({e})"}}
 
 
 def _hint(status: int, msg: str) -> str:
@@ -81,7 +83,7 @@ class OpenAIChat:
                     return data["choices"][0]["message"]
                 msg = (data.get("error") or {}).get("message", "") or f"HTTP {status}"
                 last = _hint(status, msg)
-                if status in (429, 500, 502, 503) and "quota" not in msg.lower() and attempt < 2:
+                if status in (429, 500, 502, 503, 599) and "quota" not in msg.lower() and attempt < 2:
                     self.sleep(3 * (attempt + 1))
                     continue
                 break

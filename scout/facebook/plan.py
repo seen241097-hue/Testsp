@@ -216,7 +216,11 @@ class DailyPlan:
             try:
                 self.write_one(v)
             except Exception as e:  # noqa: BLE001
-                self.p._event(f"ChatGPT chưa viết được {v['file']}: {e} – dùng mô tả gốc", "LỖI")
+                with self.st.lock:
+                    v["error"] = f"{type(e).__name__}: {e}"[:300]
+                    self.st.save()
+                raise RuntimeError(f"ChatGPT chưa viết được mô tả cho {v['file']} ({e}) – CHƯA đăng. "
+                                   "Bấm '✍ ChatGPT viết mô tả' hoặc tự gõ mô tả rồi Lưu, sau đó đăng lại.") from e
         if page_ids:
             want = set(page_ids)
             pages = [p for p in self.st.data["pages"].values() if p["id"] in want and not self.st.excluded(p["id"])]

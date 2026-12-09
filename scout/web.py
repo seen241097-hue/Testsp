@@ -2056,8 +2056,8 @@ F.plan=null;
 async function loadPlan(){const r=await (await fetch("/api/fb/plan")).json();F.plan=r;renderPlan()}
 function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.settings;
   const busy=document.activeElement&&document.activeElement.closest("#fb_plan");
-  if(!busy){$("pl_on").checked=P.enabled;$("pl_times").value=P.times.join(", ");$("pl_type").value=P.post_type||"";$("pl_all").checked=P.targets.all}
-  $("pl_groups").innerHTML=d.groups.map(g=>`<label class="chk" style="display:inline-flex;margin:0 12px 0 0"><input type="checkbox" class="pl_g" value="${esc(g)}" ${P.targets.groups.includes(g)?"checked":""}> ${esc(g)} (${d.pages.filter(p=>p.group===g).length})</label>`).join("")||'<span class="muted">chưa có nhóm</span>';
+  if(!busy&&!F.plDirty){$("pl_on").checked=P.enabled;$("pl_times").value=P.times.join(", ");$("pl_type").value=P.post_type||"";$("pl_all").checked=P.targets.all}
+  if(!F.plDirty)$("pl_groups").innerHTML=d.groups.map(g=>`<label class="chk" style="display:inline-flex;margin:0 12px 0 0"><input type="checkbox" class="pl_g" value="${esc(g)}" ${P.targets.groups.includes(g)?"checked":""}> ${esc(g)} (${d.pages.filter(p=>p.group===g).length})</label>`).join("")||'<span class="muted">chưa có nhóm</span>';
   $("pl_folder").innerHTML=!S.daily_on||!(S.daily_root||S.root_folder)?`<span class="LỖI">⚠ Chưa bật "Lấy video theo thư mục ngày" – vào tab Tạo bài đăng, chọn thư mục tổng và tick xác nhận quyền.</span>`:
    P.folder?`✅ Thư mục hôm nay: <b>${esc(P.folder)}</b>`:`<span class="LỖI">⚠ Chưa có thư mục ${esc(P.date||d.daily.today)} trong thư mục tổng.</span>`;
   const mins=Math.round(P.posts_per_day*1.5),hrs=(mins/60).toFixed(1);
@@ -2085,7 +2085,8 @@ window.plOne=async(fp,file,pub)=>{await plSaveCfg();const P=F.plan;
 window.plSave=async(i,fp)=>{await fbpost("plan/caption",{fp,caption:$("plc_"+i).value});document.activeElement.blur();loadPlan()};
 async function plSaveCfg(){const groups=[...document.querySelectorAll(".pl_g:checked")].map(x=>x.value);
   const r=await fbpost("plan/save",{enabled:$("pl_on").checked,times:$("pl_times").value,post_type:$("pl_type").value,targets:{all:$("pl_all").checked,groups,page_ids:[]}});
-  document.activeElement.blur();F.plan=r.plan;renderPlan()}
+  F.plDirty=false;document.activeElement.blur();F.plan=r.plan;renderPlan()}
+$("fb_plan").addEventListener("change",e=>{if(e.target.matches(".pl_g,#pl_all,#pl_times,#pl_type"))F.plDirty=true});
 $("pl_save").onclick=async()=>{await plSaveCfg();alert("Đã lưu lịch đăng theo ngày")};
 $("pl_on").onchange=async()=>{if($("pl_on").checked&&!confirm("Bật tự đăng mỗi ngày: đến mỗi khung giờ app sẽ đăng video tương ứng lên TẤT CẢ Page đã chọn. Tiếp tục?")){$("pl_on").checked=false;return}plSaveCfg()};
 $("pl_write").onclick=async()=>{await plSaveCfg();await fbpost("plan/write",{});alert("ChatGPT đang xem và viết mô tả AIDA cho từng video – kết quả hiện dần bên dưới.");setTimeout(loadPlan,3000)};
