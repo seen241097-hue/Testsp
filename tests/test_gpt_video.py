@@ -53,9 +53,25 @@ class TestChatGPTVideo(unittest.TestCase):
         self.assertIn("giá 159k", text)
         self.assertIn("KHÔNG bịa giá", text)
         self.assertIn("AIDA", text)
+        self.assertNotIn('"variants"', text)                           # mặc định không xin thêm phiên bản
         imgs = [p for p in parts if p["type"] == "image_url"]
         self.assertEqual([i["image_url"]["url"] for i in imgs], ["data:image/jpeg;base64,AAA", "data:image/jpeg;base64,BBB"])
         self.assertTrue(sent["transcribe"][0].endswith("/audio/transcriptions") and all(sent["transcribe"][2:]))
+
+    def test_variants_requested_and_returned(self):
+        tmp = Path(tempfile.mkdtemp())
+        v = make_video(tmp, "a.mp4", b"\x00" * 5000)
+        seen = {}
+
+        def t(url, headers, body):
+            seen["text"] = body["messages"][0]["content"][0]["text"]
+            return 200, {"choices": [{"message": {"content": json.dumps({"title": "T", "caption": "Chính",
+                         "variants": ["Bản 2", "Bản 3", "", 5, "Bản 4"], "hashtags": []})}}]}
+        w = gpt_video.ChatGPTVideo(OpenAIChat("sk-x", transport=t), frames_fn=lambda p, n: {"frames": [{"t": 1, "img": "data:x"}]},
+                                   transcribe_post=lambda *a, **k: (200, {"text": ""}))
+        out = w.write(v, {"_variants": 2})
+        self.assertIn('"variants": ["2 bài viết AIDA KHÁC', seen["text"])
+        self.assertEqual(out["variants"], ["Bản 2", "Bản 3"])
 
     def test_partial_inputs_and_poster_integration(self):
         tmp = Path(tempfile.mkdtemp())

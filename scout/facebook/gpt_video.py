@@ -107,7 +107,7 @@ def _post_raw(url: str, body: bytes, headers: dict, timeout: int = 600) -> tuple
             return e.code, {}
 
 
-def script_prompt(page: dict, product_hint: str, transcript: str, original: str, meta: dict) -> str:
+def script_prompt(page: dict, product_hint: str, transcript: str, original: str, meta: dict, variants: int = 0) -> str:
     style = page.get("style") or "thân thiện, gần gũi, đúng chất bán hàng online Việt Nam"
     shop = f' cho shop "{page["name"]}"' if page.get("name") else ""
     return f"""Bạn là copywriter quảng cáo Facebook{shop} bán hàng online tại Việt Nam.
@@ -132,13 +132,22 @@ Mô tả gốc của video: {original or '(không có)'}
 
 Chỉ trả JSON: {{"product_name": "...", "title": "tiêu đề ngắn ≤ 80 ký tự",
 "aida": {{"attention": "...", "interest": "...", "desire": ["..."], "action": "..."}},
-"scenes": ["Cảnh 1 (0–3s): …", "Cảnh 2: …"], "caption": "bài viết hoàn chỉnh theo AIDA để đăng", "hashtags": ["#..."]}}"""
+"scenes": ["Cảnh 1 (0–3s): …", "Cảnh 2: …"], "caption": "bài viết hoàn chỉnh theo AIDA để đăng", "hashtags": ["#..."]{variants_spec(variants)}}}"""
+
+
+def variants_spec(n: int) -> str:
+    if n <= 0:
+        return ""
+    return (f',\n"variants": ["{n} bài viết AIDA KHÁC cho cùng video – mỗi bài có câu mở đầu, góc nhìn và cách diễn đạt '
+            f'khác hẳn bài chính và khác nhau (vd: hỏi đáp, kể chuyện, liệt kê, so sánh), vẫn đúng quy tắc trên"]')
 
 
 class ChatGPTVideo:
     """Cùng giao diện với GeminiVideo: write(path, page, product_hint) → {title, caption, hashtags, ...}."""
 
-    def __init__(self, chat: OpenAIChat | None = None, frames_fn=None, transcribe_post=None, n_frames: int = 8):
+    def __init__(self, chat: OpenAIChat | None = None, frames_fn=None, transcribe_post=None, n_frames: int = 8,
+                 variants: int = 0):
+        self.variants = variants
         self.chat = chat or OpenAIChat()
         self.frames_fn = frames_fn or extract_frames
         self.post = transcribe_post or _post_raw
@@ -181,7 +190,8 @@ class ChatGPTVideo:
         frames = meta.get("frames") or []
         if not frames and not transcript and not original:
             raise RuntimeError("ChatGPT không có gì để xem: " + "; ".join(notes))
-        content = [{"type": "text", "text": script_prompt(page, product_hint, transcript, original, meta)}]
+        nvar = int(page.get("_variants", self.variants) or 0)
+        content = [{"type": "text", "text": script_prompt(page, product_hint, transcript, original, meta, nvar)}]
         for f in frames:
             content.append({"type": "text", "text": f"Khung hình lúc {f['t']}s:"})
             content.append({"type": "image_url", "image_url": {"url": f["img"], "detail": "low"}})
@@ -190,6 +200,7 @@ class ChatGPTVideo:
         if not isinstance(out, dict) or not out.get("caption"):
             raise RuntimeError("ChatGPT trả kết quả không đúng định dạng")
         out["script"] = "\n".join(out.get("scenes") or [])
+        out["variants"] = [v.strip() for v in (out.get("variants") or []) if isinstance(v, str) and v.strip()][:nvar]
         out["writer"] = "ChatGPT" + (f" ({'; '.join(notes)})" if notes else "")
         return out
 

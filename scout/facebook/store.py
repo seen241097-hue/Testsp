@@ -32,7 +32,7 @@ DEFAULT_PAGE_SETTINGS = {
     "post_type": "reel",        # "reel" (Reels) | "video" (video dạng bài viết)
 }
 DATE_DIR_RE = re.compile(r"(?<!\d)(\d{1,2})[-._ ](\d{1,2})[-._ ](\d{4}|\d{2})(?!\d)")
-DEFAULT_SETTINGS = {"daily_all_pages": True, "daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
+DEFAULT_SETTINGS = {"caption_variants": 4, "gap_jitter": True, "shuffle_pages": True, "daily_all_pages": True, "daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
                     "browser_visible": False, "msg_link": True}
 
 

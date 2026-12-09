@@ -662,7 +662,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "plan/save":
                 return self._send(200, {"ok": True, "plan": (fbs.poster().plan.update(**body), fbs.poster().plan.summary())[1]})
             if action == "plan/caption":
-                fbs.poster().plan.set_caption(str(body.get("fp")), str(body.get("caption", "")))
+                fbs.poster().plan.set_caption(str(body.get("fp")), str(body.get("caption", "")), idx=int(body.get("idx") or 0))
                 return self._send(200, {"ok": True})
             if action == "plan/write":
                 ok = _fb_bg("ChatGPT viết mô tả AIDA", fbs.poster().plan.write_all, bool(body.get("force")))
@@ -762,10 +762,10 @@ class Handler(BaseHTTPRequestHandler):
                 with st.lock:
                     S = st.data["settings"]
                     for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link", "hide_monetized",
-                              "daily_on", "daily_rights_ok", "daily_all_pages"):
+                              "daily_on", "daily_rights_ok", "daily_all_pages", "gap_jitter", "shuffle_pages"):
                         if k in body:
                             S[k] = bool(body[k])
-                    for k in ("max_per_page_day", "gap_sec"):
+                    for k in ("max_per_page_day", "gap_sec", "caption_variants"):
                         if k in body:
                             try:
                                 S[k] = max(0, int(body[k]))
@@ -1236,7 +1236,10 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <h2>Giới hạn đăng bài</h2>
   <div class="agset" style="max-width:720px">
    <div><label>Số bài tối đa mỗi Page mỗi ngày</label><input id="lm_max" type="number" min="0"><div class="muted">0 = không giới hạn. Bài vượt mức tự chuyển sang ngày sau.</div></div>
-   <div><label>Giãn cách giữa hai lần đăng (giây)</label><input id="lm_gap" type="number" min="0"></div></div>
+   <div><label>Giãn cách giữa hai lần đăng (giây) – nên 120–180</label><input id="lm_gap" type="number" min="0"></div>
+   <div><label>Số phiên bản mô tả ChatGPT viết cho mỗi video (1–6)</label><input id="lm_var" type="number" min="1" max="6"><div class="muted">Mỗi Page nhận 1 phiên bản → cùng video nhưng chữ khác nhau giữa các Page.</div></div></div>
+  <label class="chk"><input type="checkbox" id="lm_jit"> Thời gian chờ ngẫu nhiên quanh mức giãn cách (60%–160%) cho nhịp đăng tự nhiên</label>
+  <label class="chk"><input type="checkbox" id="lm_shuf"> Đảo ngẫu nhiên thứ tự Page mỗi đợt / mỗi khung giờ</label>
   <label class="chk"><input type="checkbox" id="lm_trash"> Video đã đăng thành công thì chuyển vào Thùng rác</label>
   <label class="chk"><input type="checkbox" id="lm_vis"> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</label>
   <label class="chk"><input type="checkbox" id="lm_msg"> Thêm dòng "📩 Nhắn tin cho shop: m.me/…" cuối mô tả</label>
@@ -1835,9 +1838,9 @@ $("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Thời điể
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="lich_dang.csv";a.click()};
 // Giới hạn
 function renderLimits(d){F.limLoaded=true;const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
-  $("lm_trash").checked=!!s.trash_posted;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false}
+  $("lm_trash").checked=!!s.trash_posted;$("lm_var").value=s.caption_variants||4;$("lm_jit").checked=s.gap_jitter!==false;$("lm_shuf").checked=s.shuffle_pages!==false;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false}
 $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_max").value,gap_sec:$("lm_gap").value,trash_posted:$("lm_trash").checked,
-  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
+  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
 // Tiến trình
 function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=tot?Math.round((b.done+b.error)/tot*100)+"%":"0";
   $("pg_sum").innerHTML=tot?`<b>${b.done+b.error}/${tot} bài</b> · <span style="color:var(--acc)">${b.done} đã đăng</span> · <span class="LỖI">${b.error} lỗi</span> · ${b.waiting} đang chờ · bắt đầu ${esc(b.started)}${b.by?" bởi "+esc(b.by):""}`:"Chưa có đợt đăng nào. Vào Post bài → Tạo bài đăng.";
@@ -1990,6 +1993,7 @@ function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.setting
   const mins=Math.round(P.posts_per_day*1.5),hrs=(mins/60).toFixed(1);
   $("pl_est").innerHTML=`<b>${P.videos.length} video × ${P.pages} Page = ${P.posts_per_day} bài/ngày</b> · đăng lần lượt bằng trình duyệt mất khoảng <b>${hrs} giờ</b> (~1,5 phút/bài, máy phải mở app).`+
    (P.cap&&P.videos.length>P.cap?`<br><span class="LỖI">⚠ Giới hạn hiện là ${P.cap} bài/Page/ngày &lt; ${P.videos.length} video – tăng ở tab Giới hạn đăng bài.</span>`:"")+
+   (+S.gap_sec<60?`<br>💡 Giãn cách đang là ${S.gap_sec} giây – nên tăng lên 120–180 giây ở tab Giới hạn đăng bài để bớt giống spam.`:"")+
    (P.pages>40?`<br>⚠ Đăng cùng một video lên rất nhiều Page dễ bị Facebook coi là spam (giảm tiếp cận, hạn chế Page). Nên chia nhóm Page và giãn khung giờ.`:"");
   $("pl_vcount").textContent=P.videos.length?`(${P.videos.length} video · ${P.date})`:"";
   if(busy&&document.activeElement.closest("#pl_videos"))return;
@@ -1998,9 +2002,11 @@ function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.setting
     <textarea id="plc_${i}" style="margin-top:6px;min-height:170px" placeholder="${P.writing?"ChatGPT đang viết…":"Chưa có mô tả – bấm ✍ ChatGPT viết mô tả AIDA"}">${esc(v.caption||"")}</textarea>
     ${v.hashtags&&v.hashtags.length?`<div class="muted" style="font-size:13px">${esc(v.hashtags.join(" "))}</div>`:""}
     ${v.error?`<div class="LỖI" style="font-size:12px">${esc(v.error)}</div>`:""}
+    ${(v.variants||[]).length?`<details><summary>✍ ${v.variants.length} phiên bản mô tả khác – mỗi Page nhận 1 bản (kể cả bản chính)</summary>${v.variants.map((t,k)=>`<textarea id="plv_${i}_${k}" style="margin-top:6px;min-height:120px">${esc(t)}</textarea><button class="ghost sm" style="width:auto;padding:5px 12px" onclick="plSaveV(${i},'${v.fp}',${k})">Lưu phiên bản ${k+2}</button>`).join("")}</details>`:""}
     ${v.script?`<details><summary>🎬 Kịch bản theo cảnh</summary><div class="muted" style="white-space:pre-wrap;font-size:13px">${esc(v.script)}</div></details>`:""}</div>
     <div class="qside"><div>Đã đăng <b>${v.posted}</b>/${P.pages} Page</div><div class="muted">${v.waiting} đang chờ · ${v.errors} lỗi</div>
      <button onclick="plSave(${i},'${v.fp}')">Lưu mô tả</button></div></div>`).join("")||'<div class="muted">Chưa có video trong thư mục hôm nay.</div>';}
+window.plSaveV=async(i,fp,k)=>{await fbpost("plan/caption",{fp,caption:$(`plv_${i}_${k}`).value,idx:k+1});document.activeElement.blur();loadPlan()};
 window.plSave=async(i,fp)=>{await fbpost("plan/caption",{fp,caption:$("plc_"+i).value});document.activeElement.blur();loadPlan()};
 async function plSaveCfg(){const groups=[...document.querySelectorAll(".pl_g:checked")].map(x=>x.value);
   const r=await fbpost("plan/save",{enabled:$("pl_on").checked,times:$("pl_times").value,post_type:$("pl_type").value,targets:{all:$("pl_all").checked,groups,page_ids:[]}});

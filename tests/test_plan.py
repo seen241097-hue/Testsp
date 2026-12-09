@@ -23,8 +23,10 @@ class CountingWriter:
 
     def write(self, path, page, hint=""):
         self.calls.append(Path(path).name)
-        return {"title": f"T {Path(path).stem}", "caption": f"AIDA cho {Path(path).stem}", "hashtags": ["#tui"],
-                "script": "Cảnh 1", "writer": "ChatGPT"}
+        self.nvar = page.get("_variants")
+        st = Path(path).stem
+        return {"title": f"T {st}", "caption": f"AIDA cho {st}", "hashtags": ["#tui"], "script": "Cảnh 1", "writer": "ChatGPT",
+                "variants": [f"Bản 2 {st}", f"Bản 3 {st}", f"Bản 4 {st}"]}
 
 
 class TestPlan(unittest.TestCase):
@@ -64,9 +66,19 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(n, 3)                                          # 1 video × 3 Page của nhóm
         q = [x for x in self.st.data["queue"]]
         self.assertTrue(all(x["status"] == ST_APPROVED and x["file"] == "video_0.mp4" for x in q))
-        self.assertTrue(all(x["caption"].startswith("Mô tả sửa tay") for x in q))
+        self.assertEqual(self.writer.nvar, 3)                            # 4 phiên bản = bài chính + 3 bản khác
+        heads = {x["page_id"]: x["caption"].split("\n")[0] for x in q}
+        self.assertTrue(all(h in ("Mô tả sửa tay", "Bản 2 video_0", "Bản 3 video_0", "Bản 4 video_0") for h in heads.values()))
+        from scout.facebook.poster import pick_variant
+        g = {"title": "T", "caption": "A", "variants": ["B", "C", "D"]}
+        self.assertEqual(pick_variant(g, "P1")["caption"], pick_variant(g, "P1")["caption"])     # cố định theo Page
+        self.assertGreater(len({pick_variant(g, f"X{i}")["caption"] for i in range(40)}), 2)      # các Page nhận bản khác nhau
+        gaps = []
+        self.poster.sleep = gaps.append
+        self.st.data["settings"]["gap_sec"] = 100
         self.poster.publish_approved()
         self.assertEqual(sorted(p[1] for p in self.fb.posts), ["P0", "P1", "P2"])
+        self.assertTrue(len(gaps) == 2 and all(60 <= g <= 160 for g in gaps))      # chờ ngẫu nhiên quanh 100 giây
         self.assertEqual(pl.due(self.day), [])                          # khung giờ đã chạy
         later = datetime(2026, 12, 9, 20, 5, tzinfo=VN_TZ)
         self.assertEqual(pl.due(later), ["11:00", "14:00", "17:00", "20:00"])

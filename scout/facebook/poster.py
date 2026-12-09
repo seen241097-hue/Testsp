@@ -6,6 +6,7 @@ Kết quả đăng được ghi vào tab "ĐĂNG BÀI" của bảng tính chung 
 from __future__ import annotations
 
 import os
+import random
 import threading
 import time
 import traceback
@@ -17,6 +18,17 @@ from .graph import Graph, GraphError, messenger_link
 from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_POSTING, ST_REVIEW, ST_WRITING, Store
 
 GAP_BETWEEN_POSTS_SEC = int(os.environ.get("SCOUT_FB_GAP_SEC", "20"))   # giãn cách giữa 2 bài để tránh bị coi là spam
+
+
+def pick_variant(gen: dict, page_id: str) -> dict:
+    """Mỗi Page nhận một phiên bản mô tả (cố định theo Page) – cùng video nhưng chữ khác nhau giữa các Page."""
+    opts = [gen.get("caption")] + [v for v in (gen.get("variants") or []) if v]
+    opts = [o for o in opts if o]
+    if len(opts) <= 1:
+        return gen
+    import hashlib
+    i = int(hashlib.md5(f"{page_id}|{gen.get('title', '')}".encode()).hexdigest(), 16) % len(opts)
+    return {**gen, "caption": opts[i], "variant": i}
 
 
 class Poster:
@@ -56,10 +68,12 @@ class Poster:
         cache = self.store.data.setdefault("captions", {})
         if not force and not product_hint and fp in cache and cache[fp].get("caption"):
             return dict(cache[fp])
-        gen = self.writer.write(path, {"style": self.store.data["settings"].get("ai_style", "")}, product_hint)
+        nvar = max(0, int(self.store.data["settings"].get("caption_variants", 4) or 1) - 1)
+        gen = self.writer.write(path, {"style": self.store.data["settings"].get("ai_style", ""), "_variants": nvar}, product_hint)
         if gen.get("caption"):
             with self.store.lock:
-                cache[fp] = {k: gen.get(k) for k in ("product_name", "title", "caption", "hashtags", "script", "writer")}
+                cache[fp] = {k: gen.get(k) for k in ("product_name", "title", "caption", "hashtags", "script", "writer",
+                                                     "variants")}
                 for k in sorted(cache, key=lambda x: cache[x].get("_at", ""))[:-500]:
                     cache.pop(k, None)
                 self.store.save()
@@ -73,7 +87,7 @@ class Poster:
             gen, note = content_mod.original(path, page), ""
         elif self.writer and item.get("fingerprint"):
             try:
-                gen = self.ai_caption(path, item["fingerprint"], product_hint, force)
+                gen = pick_variant(self.ai_caption(path, item["fingerprint"], product_hint, force), page["id"])
                 if not gen.get("caption"):
                     gen = {**content_mod.fallback(path, page), **{k: v for k, v in gen.items() if v}}
                 note = gen["writer"] if str(gen.get("writer", "")).startswith("ChatGPT (") else ""
@@ -194,14 +208,16 @@ class Poster:
         """Đăng lần lượt mọi bài 'Đã duyệt', giãn cách giữa các bài, không vượt số bài/Page/ngày."""
         n = 0
         with self.busy:
-            gap = int(self.store.data["settings"].get("gap_sec") or GAP_BETWEEN_POSTS_SEC)
+            S = self.store.data["settings"]
+            gap = int(S.get("gap_sec") or GAP_BETWEEN_POSTS_SEC)
             for q in [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED]:
                 why = self.limit_reason(q["page_id"])
                 if why:
                     self._event(f"{self.store.data['pages'].get(q['page_id'], {}).get('name')}: {why} – để {q['file']} sang ngày sau", "BỎ QUA")
                     continue
                 if n:
-                    self.sleep(gap)
+                    # chờ ngẫu nhiên quanh mức đã đặt (60%–160%) để nhịp đăng không đều như máy
+                    self.sleep(round(random.uniform(gap * 0.6, gap * 1.6)) if S.get("gap_jitter", True) else gap)
                 self.publish(q["id"])
                 n += 1
         return n
@@ -210,6 +226,9 @@ class Poster:
               post_type: str | None = None) -> dict:
         """'Tạo Reels' hàng loạt như ReelHub: lấy N video mới mỗi Page → mô tả → duyệt sẵn → đăng lần lượt."""
         ids = []
+        page_ids = list(page_ids)
+        if self.store.data["settings"].get("shuffle_pages", True):
+            random.shuffle(page_ids)                 # thứ tự Page khác nhau mỗi đợt
         with self.store.lock:
             self.store.data["batch"] = {"started": fmt_vn(now_vn()), "by": self.user, "items": [], "pages": len(page_ids)}
             self.store.save()

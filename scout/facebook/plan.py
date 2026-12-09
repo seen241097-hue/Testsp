@@ -5,6 +5,7 @@ Video i được gán khung giờ thứ (i mod số khung giờ): 5 video + 5 kh
 """
 from __future__ import annotations
 
+import random
 import threading
 from pathlib import Path
 
@@ -111,7 +112,7 @@ class DailyPlan:
                     with self.st.lock:
                         v.update(title=gen.get("title") or "", caption=gen.get("caption") or "",
                                  hashtags=gen.get("hashtags") or [], script=gen.get("script") or "",
-                                 writer=gen.get("writer") or "ChatGPT", error="")
+                                 variants=gen.get("variants") or [], writer=gen.get("writer") or "ChatGPT", error="")
                         self.st.save()
                     n += 1
                     self.p._event(f"ChatGPT đã viết mô tả AIDA cho {v['file']}")
@@ -124,16 +125,25 @@ class DailyPlan:
             self.writing = False
         return n
 
-    def set_caption(self, fp: str, caption: str, title: str | None = None):
+    def set_caption(self, fp: str, caption: str, title: str | None = None, idx: int = 0):
+        """idx 0 = bài chính, 1.. = các phiên bản khác; để trống phiên bản = bỏ phiên bản đó."""
         with self.st.lock:
             for v in self.data["videos"]:
                 if v["fp"] == fp:
-                    v["caption"] = caption
+                    if idx <= 0:
+                        v["caption"] = caption
+                    else:
+                        vs = list(v.get("variants") or [])
+                        while len(vs) < idx:
+                            vs.append("")
+                        vs[idx - 1] = caption
+                        v["variants"] = [x for x in vs if x.strip()]
                     if title is not None:
                         v["title"] = title
                     v["writer"] = "Đã sửa tay"
                     cache = self.st.data.setdefault("captions", {})
-                    cache[fp] = {**cache.get(fp, {}), "caption": caption, "title": v["title"], "hashtags": v.get("hashtags", [])}
+                    cache[fp] = {**cache.get(fp, {}), "caption": v["caption"], "title": v["title"],
+                                 "hashtags": v.get("hashtags", []), "variants": v.get("variants", [])}
             self.st.save()
 
     # ---------------------------------------------------------------- đăng theo khung giờ
@@ -166,7 +176,10 @@ class DailyPlan:
                     self.write_one(v)
                 except Exception as e:  # noqa: BLE001
                     self.p._event(f"ChatGPT chưa viết được {v['file']}: {e} – dùng mô tả gốc", "LỖI")
+        from .poster import pick_variant
         pages = self.target_pages()
+        if self.st.data["settings"].get("shuffle_pages", True):
+            random.shuffle(pages)                    # mỗi khung giờ đăng các Page theo thứ tự khác nhau
         n = 0
         for v in vids:
             done_pages = {e["page_id"] for e in self.st.data["posted"].get(v["fp"], [])}
@@ -174,7 +187,8 @@ class DailyPlan:
             for page in pages:
                 if page["id"] in done_pages or page["id"] in pending or not self.st.rights_ok(page):
                     continue
-                gen = ({"title": v.get("title"), "caption": v.get("caption"), "hashtags": v.get("hashtags") or []}
+                gen = (pick_variant({"title": v.get("title"), "caption": v.get("caption"), "hashtags": v.get("hashtags") or [],
+                                     "variants": v.get("variants") or []}, page["id"])
                        if v.get("caption") else content_mod.original(Path(v["path"]), page))
                 link = messenger_link(page) if self.st.data["settings"].get("msg_link", True) else ""
                 title, caption = content_mod.compose(gen, page, link)
@@ -190,7 +204,8 @@ class DailyPlan:
         gen = self.p.ai_caption(Path(v["path"]), v["fp"])
         with self.st.lock:
             v.update(title=gen.get("title") or "", caption=gen.get("caption") or "", hashtags=gen.get("hashtags") or [],
-                     script=gen.get("script") or "", writer=gen.get("writer") or "ChatGPT", error="")
+                     script=gen.get("script") or "", variants=gen.get("variants") or [],
+                     writer=gen.get("writer") or "ChatGPT", error="")
             self.st.save()
 
     def tick(self, now=None) -> int:
