@@ -41,6 +41,7 @@ NEXT_RE = re.compile(r"^\s*(Tiếp|Tiếp tục|Next|Continue)\s*$", re.I)
 SHARE_RE = re.compile(r"^\s*(Chia sẻ|Chia sẻ ngay|Đăng|Đăng ngay|Đăng bài|Share|Share now|Publish|Post)\s*$", re.I)
 DONE_RE = re.compile(r"(đã chia sẻ|đã đăng|bài viết của bạn đã|your post (is|has been|was)|post (shared|published)|thước phim của bạn đã|reel của bạn đã|reel đã được|your reel (is|has been|was)|"
                      r"reel (shared|published|posted)|has been shared|đang xử lý thước phim|processing your reel)", re.I)
+UPLOAD_RE = re.compile(r"(Thêm video|Tải video lên|Tải lên|Chọn video|Chọn tệp|Upload video|Upload|Add video|Select video|Kéo và thả|Drag and drop)", re.I)
 BLOCK_RE = re.compile(r"(checkpoint|two_step_verification|/login)", re.I)
 
 
@@ -348,6 +349,45 @@ class BrowserWorker:
         """Đăng video dạng BÀI VIẾT (không phải Reels) bằng trình soạn bài viết của Business Suite."""
         return self._post("video", key, page_id, video, caption, headless, upload_timeout)
 
+    @staticmethod
+    def _where(page) -> str:
+        """Tóm tắt trang Facebook đang hiện (địa chỉ + vài dòng chữ) để biết vì sao lỗi."""
+        try:
+            url = re.sub(r"[?#].*", "", page.url)
+            txt = page.locator("body").inner_text(timeout=3000)
+            lines = [ln.strip() for ln in txt.splitlines() if 3 <= len(ln.strip()) <= 80][:12]
+            return f" | Trang: {url} | Chữ trên trang: " + " · ".join(lines)[:400]
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def _attach(self, page, video: str, kind: str):
+        """Đưa file video vào trình soạn: ô chọn file có sẵn, hoặc bấm 'Thêm video'/'Tải lên' để hiện ô chọn file."""
+        if re.search(r"/login|checkpoint", page.url) or page.locator("input[type=password]").count():
+            raise BrowserError("Facebook đang đòi đăng nhập lại – vào Acc FB bấm 'Đăng nhập lại'", self._shot(page, "dang_nhap"))
+        inp = page.locator("input[type=file]")
+        end = time.time() + 20
+        while time.time() < end:
+            if inp.count():
+                inp.first.set_input_files(video)
+                return
+            page.wait_for_timeout(1000)
+        for rx in (UPLOAD_RE, ADD_MEDIA_RE):
+            for btn in (page.get_by_role("button", name=rx), page.get_by_text(rx)):
+                if not btn.count():
+                    continue
+                try:
+                    with page.expect_file_chooser(timeout=8000) as fc:
+                        btn.first.click()
+                    fc.value.set_files(video)
+                    return
+                except Exception:  # noqa: BLE001
+                    page.wait_for_timeout(1500)
+                    if inp.count():
+                        inp.first.set_input_files(video)
+                        return
+        inp.first.wait_for(state="attached", timeout=25000)
+        inp.first.set_input_files(video)
+
     def _post(self, kind: str, key: str, page_id: str, video: str, caption: str, headless: bool | None,
               upload_timeout: int) -> dict:
         headless = self.headless_default if headless is None else headless
@@ -365,18 +405,7 @@ class BrowserWorker:
                     raise BrowserError("Facebook yêu cầu đăng nhập lại/xác minh (checkpoint) – bấm 'Hiện trình duyệt'",
                                        self._shot(page, "checkpoint"))
                 step = "tải video lên"
-                inp = page.locator("input[type=file]").first
-                try:
-                    inp.wait_for(state="attached", timeout=15000 if kind == "video" else 45000)
-                except Exception:  # noqa: BLE001
-                    if kind != "video":
-                        raise
-                    btn = page.get_by_role("button", name=ADD_MEDIA_RE)       # bài viết: phải bấm "Thêm ảnh/video"
-                    if not btn.count():
-                        btn = page.get_by_text(ADD_MEDIA_RE)
-                    btn.first.click()
-                    inp.wait_for(state="attached", timeout=30000)
-                inp.set_input_files(video)
+                self._attach(page, video, kind)
                 step = "điền mô tả"
                 box = page.locator("[contenteditable=true][role=textbox], div[contenteditable=true], textarea").first
                 box.wait_for(state="visible", timeout=90000)
@@ -416,7 +445,8 @@ class BrowserWorker:
             except BrowserError:
                 raise
             except Exception as e:  # noqa: BLE001
-                raise BrowserError(f"Lỗi ở bước {step}: {type(e).__name__}: {str(e)[:200]}", self._shot(page, step))
+                raise BrowserError(f"Lỗi ở bước {step}: {type(e).__name__}: {str(e)[:160]}{self._where(page)}",
+                                   self._shot(page, step))
             finally:
                 ctx.close()
         return self.call(f"Đăng {label} · {Path(video).name}", run)

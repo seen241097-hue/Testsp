@@ -391,6 +391,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/api/fb/shot/"):
+            from urllib.parse import unquote
+            from .facebook.browser import logs_dir
+            name = Path(unquote(self.path.split("/api/fb/shot/", 1)[1])).name
+            f = logs_dir() / name
+            if name.endswith(".png") and f.is_file():
+                return self._send(200, f.read_bytes(), "image/png")
+            return self._send(404, {"error": "không còn ảnh"})
         if self.path == "/":
             SEEN["ua"] = self.headers.get("User-Agent", "")
             return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
@@ -1604,6 +1612,7 @@ document.querySelector('.chips[data-g="qf"]').addEventListener("click",e=>{const
 async function fbpost(a,b){const r=await post("/api/fb/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||`Lỗi máy chủ (mã ${r.status}). Xem tab Tiến trình hoặc gửi ảnh này cho người hỗ trợ.`);throw new Error(j.error)}return j}
 async function loadFb(){const r=await (await fetch("/api/fb")).json();F.data=r;renderFb();
   clearTimeout(F.timer);if(!$("v_fb").classList.contains("hide"))F.timer=setTimeout(loadFb,r.busy.length?2500:8000)}
+window.errHtml=e=>esc(e).replace(/\(ảnh chụp: ([^)]*?([^\\/)]+\.png))\)/g,(m,full,f)=>`<a href="/api/fb/shot/${encodeURIComponent(f)}" target="_blank" style="color:#7cc4ff">[Xem ảnh lỗi]</a>`);
 const stc=s=>s==="Đã đăng"?"done":s==="Lỗi"?"err":s.startsWith("Đã duyệt")?"appr":s==="Chờ duyệt"?"rev":"";
 function renderFb(){const d=F.data;if(!d)return;
   $("topbusy").textContent=d.busy.length?"⟳ "+d.busy.join(" · "):(d.browser.current?"⟳ "+d.browser.current:"");
@@ -1648,7 +1657,7 @@ function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==
   <div class="qside">${q.writer?`<div class="muted" style="font-size:12px">✍ ${esc(q.writer)}</div>`:""}<span class="st2 ${stc(q.status)}">${esc(q.status)}</span><div style="margin-top:6px"><b>${esc(q.page_name)}</b></div>
    <div class="muted" title="${esc(q.path)}">🎬 ${esc(q.file)}</div><div class="muted">Tạo ${esc(q.created)}${q.created_by?" · "+esc(q.created_by):""}</div>
    ${q.url?`<div><a href="${esc(q.url)}" target="_blank" rel="noopener">Xem bài đã đăng ↗</a></div>`:""}
-   ${q.error?`<div class="${q.status==="Lỗi"?"LỖI":"muted"}" style="font-size:12px;margin-top:4px">${esc(q.error)}</div>`:""}
+   ${q.error?`<div class="${q.status==="Lỗi"?"LỖI":"muted"}" style="font-size:12px;margin-top:4px">${errHtml(q.error)}</div>`:""}
    ${locked?"":`<button onclick="fbItem('${id}',{approve:1})">${q.status.startsWith("Đã duyệt")?"Lưu sửa":"Duyệt"}</button>
    <button class="ghost" onclick="fbPub('${id}')">Đăng ngay</button><button class="ghost" onclick="fbRew('${id}')">ChatGPT viết lại</button>
    <button class="ghost" onclick="fbDel('${id}')">Xóa khỏi hàng chờ</button>`}</div></div>`}
@@ -1854,7 +1863,7 @@ function schedRows(d){const q=$("sc_q").value.toLowerCase(),st=$("sc_st").value,
     (!m||(p.method||"api")===m)&&(!pq||(x.page_name||"").toLowerCase().includes(pq))&&(!since||when>=since)})}
 function renderSched(d){const rows=schedRows(d);
   $("sc_rows").innerHTML=rows.map(x=>`<tr><td class="muted" style="white-space:nowrap">${esc(x.posted_at||x.created)}</td><td>${esc(x.page_name)}</td><td title="${esc(x.path)}">${esc(x.file)}<br><small class="muted">${typeLbl(x.post_type)}</small></td>
-   <td style="max-width:320px"><div class="clip">${esc((x.caption||"").slice(0,160))}</div></td><td><span class="st2 ${stc(x.status)}">${esc(x.status)}</span>${x.error?`<br><small class="${x.status==="Lỗi"?"LỖI":"muted"}">${esc(x.error.slice(0,160))}</small>`:""}</td>
+   <td style="max-width:320px"><div class="clip">${esc((x.caption||"").slice(0,160))}</div></td><td><span class="st2 ${stc(x.status)}">${esc(x.status)}</span>${x.error?`<br><small class="${x.status==="Lỗi"?"LỖI":"muted"}">${errHtml(x.error.slice(0,600))}</small>`:""}</td>
    <td>${esc(x.created_by||"")}</td><td>${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">Mở ↗</a>`:""}</td></tr>`).join("")||'<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">Chưa có bài phù hợp. Vào Post bài → Tạo bài đăng để bắt đầu.</td></tr>';}
 for(const id of ["sc_q","sc_st","sc_g","sc_m","sc_page"])$(id).addEventListener("input",()=>renderSched(F.data));
 $("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Thời điểm","Page","File","Trạng thái","Người","Link","Lỗi","Mô tả"];
