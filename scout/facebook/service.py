@@ -10,7 +10,8 @@ from ..config import load_config
 from ..sheets.backends import make_backend
 from ..sheets.merge import merge_table
 from ..sheets.schema import POSTS
-from .content import GeminiVideo
+from .content import GeminiVideo  # noqa: F401
+from .gpt_video import AutoWriter
 from .graph import BASE, Graph, GraphError
 from ..util import fmt_vn, now_vn
 from .graph import REQUIRED_PERMS, Graph, GraphError
@@ -70,7 +71,8 @@ def poster() -> Poster:
     if _poster is None:
         _poster = Poster(store(), sheet_logger=sheet_logger)
     _poster.user = os.environ.get("SCOUT_USER", "")
-    _poster.writer = GeminiVideo() if os.environ.get("GEMINI_API_KEY") else None
+    if not isinstance(getattr(_poster, "writer", None), AutoWriter):
+        _poster.writer = AutoWriter()        # ChatGPT xem video viết kịch bản (có khóa OpenAI), không thì Gemini
     return _poster
 
 

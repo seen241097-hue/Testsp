@@ -963,7 +963,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .pg .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}.pg .acts button{width:auto;margin:0;padding:7px 14px;font-size:14px}
 .badge{font-size:11px;padding:1px 7px;border-radius:6px;background:#eef2f6;margin-left:6px}.badge.ok{background:#d1fadf}.badge.no{background:#fee4e2}
 .qi{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:1fr 240px;gap:12px}
-.qi textarea{min-height:200px;font-size:14px}.qi input{font-size:14px}.qi .side{font-size:13px}.qi .side button{width:100%;margin:6px 0 0;padding:7px;font-size:13px}
+.qi textarea{min-height:200px;font-size:14px}.qi input{font-size:14px}.qi .qside{font-size:13px}.qi .qside button{width:100%;margin:6px 0 0;padding:7px;font-size:13px}
 .st2{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:#eef2f6}.st2.done{background:#d1fadf}.st2.err{background:#fee4e2}.st2.appr{background:#d6e4ff}.st2.rev{background:#fef0c7}
 .vprog{margin-top:12px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:13px;background:#f8fafc}
 .vprog div{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.vprog b{font-weight:600}
@@ -1155,7 +1155,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
    <div class="frow" style="margin-top:0"><h2 style="margin:0">Chọn Page (<span id="rp_n">0</span>/<span id="rp_tot">0</span>)</h2>
     <span class="flab" style="margin-left:auto">Số video mỗi Page</span><input id="rp_per" type="number" min="1" max="20" value="1" class="sm" style="width:64px">
     <span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select>
-    <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">AI (Gemini) xem video và viết</option></select></div>
+    <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">ChatGPT xem video và viết kịch bản mô tả</option></select></div>
    <div class="frow" id="rp_groups"></div>
    <div class="frow"><input id="rp_q" placeholder="Tìm theo tên hoặc ghi chú" style="max-width:240px"><select id="rp_g" class="sm" style="width:auto"></select><select id="rp_who" class="sm" style="width:auto"></select>
     <button class="ghost sm" id="rp_tickall" style="width:auto;margin:0;padding:6px 12px">Tick Page đang hiện</button>
@@ -1556,9 +1556,9 @@ function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">
    <div><label>Giọng văn / yêu cầu cho AI</label><input id="ps_${id}" value="${esc(p.style||"")}" placeholder="vd: trẻ trung, nhấn mạnh giá rẻ, xưng 'shop'"></div>
    <div><label>Dòng thêm cuối bài</label><input id="pe_${id}" value="${esc(p.extra_text||"")}" placeholder="vd: 🚚 Freeship đơn từ 2 món"></div>
    <div><label>Hashtag cố định</label><input id="ph_${id}" value="${esc(p.hashtags||"")}" placeholder="#tuixachnu #shopABC"></div>
-   <div><label>Loại bài</label><select id="pt_${id}">${opt("reel","Reels",p.post_type)}${opt("video","Video dạng bài viết",p.post_type)}</select></div>
+   <div><label>Loại bài</label><select id="py_${id}">${opt("reel","Reels",p.post_type)}${opt("video","Video dạng bài viết",p.post_type)}</select></div>
    <div><label>Cách đăng</label><select id="pm_${id}">${opt("browser","Trình duyệt Google Chrome (như ReelHub)",p.method)}${opt("api","API chính thức",p.method)}</select></div>
-   <div><label>Mô tả bài</label><select id="pd_${id}">${opt("original","Giữ tiêu đề + hashtag gốc của video",p.caption_mode)}${opt("ai","AI (Gemini) xem video và viết",p.caption_mode)}</select></div>
+   <div><label>Mô tả bài</label><select id="pd_${id}">${opt("original","Giữ tiêu đề + hashtag gốc của video",p.caption_mode)}${opt("ai","ChatGPT xem video và viết kịch bản mô tả",p.caption_mode)}</select></div>
   </div>
   <label class="chk" style="margin-top:10px;font-size:13px"><input type="checkbox" id="pk_${id}" ${p.rights_ok?"checked":""}> Tôi xác nhận có quyền đăng các video trong thư mục này (video tự quay, hoặc được chủ sở hữu cho phép)</label>
   <div class="acts"><button onclick="fbSave('${id}')">Lưu</button>
@@ -1566,17 +1566,18 @@ function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">
  </div></div>`}
 function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==="Đang đăng"||q.status==="Đang viết nội dung";
  return `<div class="qi" data-id="${id}"><div><input id="qt_${id}" value="${esc(q.title)}" placeholder="Tiêu đề video" ${locked?"disabled":""}>
-  <textarea id="qc_${id}" style="margin-top:6px" ${locked?"disabled":""}>${esc(q.caption)}</textarea></div>
-  <div class="side"><span class="st2 ${stc(q.status)}">${esc(q.status)}</span><div style="margin-top:6px"><b>${esc(q.page_name)}</b></div>
+  <textarea id="qc_${id}" style="margin-top:6px" ${locked?"disabled":""}>${esc(q.caption)}</textarea>
+  ${q.script?`<details style="margin-top:6px"><summary>🎬 Kịch bản theo cảnh (ChatGPT)</summary><div class="muted" style="white-space:pre-wrap;font-size:13px;margin-top:4px">${esc(q.script)}</div></details>`:""}</div>
+  <div class="qside">${q.writer?`<div class="muted" style="font-size:12px">✍ ${esc(q.writer)}</div>`:""}<span class="st2 ${stc(q.status)}">${esc(q.status)}</span><div style="margin-top:6px"><b>${esc(q.page_name)}</b></div>
    <div class="muted" title="${esc(q.path)}">🎬 ${esc(q.file)}</div><div class="muted">Tạo ${esc(q.created)}${q.created_by?" · "+esc(q.created_by):""}</div>
    ${q.url?`<div><a href="${esc(q.url)}" target="_blank" rel="noopener">Xem bài đã đăng ↗</a></div>`:""}
    ${q.error?`<div class="${q.status==="Lỗi"?"LỖI":"muted"}" style="font-size:12px;margin-top:4px">${esc(q.error)}</div>`:""}
    ${locked?"":`<button onclick="fbItem('${id}',{approve:1})">${q.status.startsWith("Đã duyệt")?"Lưu sửa":"Duyệt"}</button>
-   <button class="ghost" onclick="fbPub('${id}')">Đăng ngay</button><button class="ghost" onclick="fbRew('${id}')">AI viết lại</button>
+   <button class="ghost" onclick="fbPub('${id}')">Đăng ngay</button><button class="ghost" onclick="fbRew('${id}')">ChatGPT viết lại</button>
    <button class="ghost" onclick="fbDel('${id}')">Xóa khỏi hàng chờ</button>`}</div></div>`}
 const pv=(id,k)=>$(k+"_"+id);
 window.fbSave=async id=>{await fbpost("page",{page_id:id,folder:pv(id,"pf").value.trim(),recursive:pv(id,"pr").checked,times:pv(id,"pt").value,
-  per_run:+pv(id,"pn").value,auto_publish:pv(id,"pa").value==="1",style:pv(id,"ps").value,extra_text:pv(id,"pe").value,hashtags:pv(id,"ph").value,method:pv(id,"pm").value,post_type:pv(id,"pt").value,caption_mode:pv(id,"pd").value,
+  per_run:+pv(id,"pn").value,auto_publish:pv(id,"pa").value==="1",style:pv(id,"ps").value,extra_text:pv(id,"pe").value,hashtags:pv(id,"ph").value,method:pv(id,"pm").value,post_type:pv(id,"py").value,caption_mode:pv(id,"pd").value,
   rights_ok:pv(id,"pk").checked});document.activeElement.blur();loadFb()};
 window.fbPick=async id=>{const j=await fbpost("pick-folder",{initial:pv(id,"pf").value});if(j.folder)pv(id,"pf").value=j.folder;else alert("Chưa chọn thư mục – có thể dán đường dẫn vào ô.")};
 window.fbPrep=async id=>{await fbSave(id);await fbpost("prepare",{page_id:id,count:+pv(id,"pc").value||1});loadFb()};
@@ -1620,7 +1621,7 @@ function fillSelects(d){
    ["poster","owner","payout"].includes(f)?staffOpts(d,""):
    f==="method"?opt("browser","Trình duyệt (Google Chrome)")+opt("api","API chính thức"):
    f==="post_type"?opt("reel","Reels")+opt("video","Video dạng bài viết"):
-   f==="caption_mode"?opt("original","Giữ tiêu đề + hashtag gốc")+opt("ai","AI (Gemini) viết"):
+   f==="caption_mode"?opt("original","Giữ tiêu đề + hashtag gốc")+opt("ai","ChatGPT xem video và viết kịch bản"):
    f==="post_ok_manual"?opt("1","Đăng được (app báo sai)")+opt("0","Theo kết quả quét"):
    f==="monetized_manual"?opt("1","Đang bật kiếm tiền")+opt("0","Không bật kiếm tiền")+opt("auto","Theo kết quả kiểm tra"):
    opt("1","Bật")+opt("0","Tắt");if([...bv.options].some(o=>o.value===old))bv.value=old;}
@@ -1652,7 +1653,7 @@ function renderMgr(d){const rows=pageFilter(d,$("mg_q").value,$("mg_g").value,$(
   $("mg_rows").innerHTML=rows.map(p=>`<tr><td><input type="checkbox" data-pid="${esc(p.id)}" ${F.sel.has(p.id)?"checked":""}></td>
    <td><div class="pcell">${av(p)}<span>${esc(p.name)}<br><small class="muted">ID ${esc(p.id)}${p.account_name?" · "+esc(p.account_name):""}</small></span></div></td>
    <td>${esc(p.group||"—")}</td><td>${canLbl(p)}${p.enabled?"":'<span class="tag">Tắt</span>'}${monTag(p)?"<br>"+monTag(p):""}</td>
-   <td>${methodLbl(p.method,p.post_type)}<br><small class="muted">${p.caption_mode==="original"?"Mô tả gốc":"AI viết"}</small></td>
+   <td>${methodLbl(p.method,p.post_type)}<br><small class="muted">${p.caption_mode==="original"?"Mô tả gốc":"ChatGPT viết kịch bản"}</small></td>
    <td class="muted" style="max-width:260px;word-break:break-all">${p.folder?esc(p.folder)+`<br><small>${p.exists?p.new+" mới / "+p.videos+" video":"⚠ không tìm thấy"}</small>`:"(chưa có)"}${p.rights_ok?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
    <td class="num">${p.posted_today}</td><td>${esc(p.poster||"—")}</td>
    <td><input class="sm" style="width:150px" value="${esc(p.note||"")}" onchange="fbpost('bulk',{page_ids:['${esc(p.id)}'],fields:{note:this.value}})" placeholder="ghi chú"></td></tr>`).join("")||'<tr><td colspan="9" class="muted">Không có Page phù hợp.</td></tr>';}

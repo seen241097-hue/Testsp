@@ -62,14 +62,14 @@ class OpenAIChat:
     def available(self) -> bool:
         return bool(self.api_key)
 
-    def chat(self, messages: list[dict], tools: list[dict] | None = None) -> dict:
+    def chat(self, messages: list[dict], tools: list[dict] | None = None, **extra) -> dict:
         """Trả về message của trợ lý: {"role": "assistant", "content": ..., "tool_calls": [...]}"""
         if not self.api_key:
             raise OpenAIError("Chưa có khóa OpenAI API – vào Cài đặt để nhập")
         models = [self.model] + [m for m in FALLBACK_MODELS if m != self.model]
         last = ""
         for model in models:
-            body = {"model": model, "messages": messages}
+            body = {"model": model, "messages": messages, **extra}
             if tools:
                 body["tools"] = tools
             for attempt in range(3):

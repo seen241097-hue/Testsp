@@ -175,7 +175,7 @@ class TestFacebook(unittest.TestCase):
                         writer=None, sleep=lambda s: None)
         it = poster.prepare("111", 1)[0]
         self.assertEqual(it["status"], ST_REVIEW)                    # không có Gemini → nội dung mẫu, luôn chờ duyệt
-        self.assertIn("Chưa có khóa Gemini", it["error"])
+        self.assertIn("Chưa có khóa OpenAI", it["error"])
         res = poster.publish(it["id"])
         self.assertEqual(res["status"], ST_ERROR)
         self.assertIn("190", res["error"])

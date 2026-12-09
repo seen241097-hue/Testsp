@@ -131,6 +131,12 @@ Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mụ
 * Mặc định (Post bài → Giới hạn đăng bài → "Bỏ Page đang bật kiếm tiền khỏi đăng bài"): Page 💰 không hiện ở Tạo bài đăng, lịch giờ cố định và Agent bỏ qua.
 * **Nhóm trang** có mục riêng ở menu trái; ở Danh sách trang có nút **＋ Tạo nhóm** (tạo và thêm luôn các Page đang tick).
 
+### Mô tả bài: ChatGPT xem video và viết kịch bản mô tả
+
+* Chọn **Mô tả → ChatGPT xem video và viết kịch bản mô tả** (ở Tạo bài đăng hoặc cài đặt từng Page). Cần khóa OpenAI trong Cài đặt.
+* App mở video bằng Google Chrome chạy ẩn và chụp 8 khung hình rải đều, gửi âm thanh cho OpenAI chép lời, đọc thêm mô tả gốc (file .txt khi tải bằng Tải TikTok/Douyin) → ChatGPT viết: câu mở đầu → vấn đề/nhu cầu → 3–5 lợi ích nhìn thấy trong video → kêu gọi nhắn tin, kèm hashtag và **kịch bản theo cảnh** (xem ở Duyệt nội dung). Không bịa giá/khuyến mãi.
+* Không có khóa OpenAI thì app dùng Gemini (nếu có), không có khóa nào thì dùng nội dung mẫu và bắt buộc duyệt.
+
 ### Chỉ dùng Google Chrome
 
 * Bấm đúp **MKT-TALLC.exe** → giao diện mở trong **cửa sổ ứng dụng của Google Chrome** (không thanh địa chỉ, không tab), dùng hồ sơ Chrome riêng của MKT-TALLC nên không lẫn với Chrome bạn đang dùng. Biểu tượng ở khay: đóng cửa sổ thì app vẫn chạy nền; bấm biểu tượng để mở lại; chuột phải → Thoát hẳn.

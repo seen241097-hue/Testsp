@@ -62,7 +62,9 @@ class Poster:
                 gen = self.writer.write(path, page, product_hint) if self.writer else content_mod.fallback(path, page)
                 if not gen.get("caption"):
                     gen = {**content_mod.fallback(path, page), **{k: v for k, v in gen.items() if v}}
-                note = "" if self.writer else "Chưa có khóa Gemini – nội dung là mẫu, nên sửa trước khi đăng"
+                note = "" if self.writer else "Chưa có khóa OpenAI (ChatGPT) – nội dung là mẫu, nên sửa trước khi đăng"
+                if gen.get("writer", "").startswith("ChatGPT ("):
+                    note = gen["writer"]           # viết được nhưng thiếu khung hình/lời thoại → ghi chú cho người duyệt
             except Exception as e:  # noqa: BLE001
                 gen, note = content_mod.fallback(path, page), f"AI chưa viết được ({type(e).__name__}: {e}) – dùng nội dung mẫu"
         link = messenger_link(page) if self.store.data["settings"].get("msg_link", True) else ""
@@ -72,13 +74,14 @@ class Poster:
         status = ST_APPROVED if approve else ST_REVIEW
         self._event(f"{page['name']}: đã viết nội dung cho {path.name}" + (f" ({note})" if note else ""))
         return self.store.update_item(item["id"], title=title, caption=caption, product=gen.get("product_name", ""),
-                                      status=status, error=note)
+                                      status=status, error=note, script=gen.get("script", ""),
+                                      writer=gen.get("writer", "") or ("Mô tả gốc" if mode == "original" else ""))
 
     def rewrite(self, item_id: str, product_hint: str = "") -> dict:
         item = self.store.get_item(item_id)
         page = self.store.data["pages"][item["page_id"]]
         self.store.update_item(item_id, status=ST_WRITING)
-        return self._write(item, page, product_hint)
+        return self._write(item, page, product_hint, caption_mode="ai")     # "viết lại" luôn nhờ ChatGPT xem video
 
     # ---------------- đăng
     def publish(self, item_id: str) -> dict:
