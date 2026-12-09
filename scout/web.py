@@ -1688,13 +1688,16 @@ window.fbDelAcc=async id=>{if(!confirm("Xóa tài khoản này khỏi app? (cài
 $("qlist").addEventListener("change",e=>{const id=e.target.dataset.qs;if(!id)return;e.target.checked?F.qsel.add(id):F.qsel.delete(id);renderFb()});
 const qVisible=()=>F.data.queue.filter(x=>(!F.qf||x.status===F.qf)&&!["Đã đăng","Đang đăng","Đang viết nội dung"].includes(x.status));
 $("qb_all").onchange=e=>{qVisible().forEach(x=>e.target.checked?F.qsel.add(x.id):F.qsel.delete(x.id));renderFb()};
-async function qBulk(op,ids,msg){if(!ids.length){alert("Chưa chọn bài nào – tick ô 'Chọn bài này' hoặc 'Chọn tất cả'");return}
+async function qBulk(op,ids,msg,empty){if(!ids.length){alert(empty||"Chưa chọn bài nào – tick ô 'Chọn bài này' hoặc 'Chọn tất cả'");return}
+  if(op==="unapprove"){const pend=ids.filter(i=>(F.data.queue.find(x=>x.id===i)||{}).status==="Chờ duyệt").length;
+   if(pend===ids.length){alert(`${pend} bài đã chọn đều đang "Chờ duyệt" – chưa được duyệt nên sẽ KHÔNG bị đăng, không cần huỷ.\nMuốn bỏ hẳn thì bấm "🗑 Xoá khỏi hàng chờ đã chọn".`);return}}
   if(!confirm(msg.replace("{n}",ids.length)))return;const j=await fbpost("items/bulk",{ids,op});ids.forEach(i=>F.qsel.delete(i));
   alert(`Xong ${j.done} bài`+(j.skipped?` · bỏ qua ${j.skipped} bài đang đăng/đã đăng`:""));loadFb()}
 $("qb_unap").onclick=()=>qBulk("unapprove",[...F.qsel],"Không duyệt {n} bài đã chọn? Bài chuyển về 'Chờ duyệt' và sẽ KHÔNG được đăng.");
 $("qb_ap").onclick=()=>qBulk("approve",[...F.qsel],"Duyệt {n} bài đã chọn?");
 $("qb_del").onclick=()=>qBulk("delete",[...F.qsel],"Xoá {n} bài đã chọn khỏi hàng chờ? (video trong thư mục vẫn giữ nguyên)");
-$("qb_cancel").onclick=()=>qBulk("unapprove",F.data.queue.filter(x=>x.status.startsWith("Đã duyệt")).map(x=>x.id),"Huỷ đăng tất cả {n} bài đã duyệt? Các bài chuyển về 'Chờ duyệt'. Bài đang đăng dở (nếu có) vẫn đăng xong.");
+$("qb_cancel").onclick=()=>qBulk("unapprove",F.data.queue.filter(x=>x.status.startsWith("Đã duyệt")).map(x=>x.id),"Huỷ đăng tất cả {n} bài đã duyệt? Các bài chuyển về 'Chờ duyệt'. Bài đang đăng dở (nếu có) vẫn đăng xong.",
+  "Không có bài nào đang \"Đã duyệt\" nên không có gì bị đăng – không cần huỷ.\nCác bài \"Chờ duyệt\" chỉ được đăng khi anh bấm Duyệt hoặc Đăng ngay.");
 $("fb_pubAll").onclick=async()=>{const n=F.data.queue.filter(q=>q.status.startsWith("Đã duyệt")).length;if(!n){alert("Chưa có bài nào đã duyệt");return}
   if(!confirm(`Đăng ${n} bài đã duyệt lên Page? (mỗi bài cách nhau khoảng 20 giây)`))return;await fbpost("publish",{});loadFb()};
 $("fb_nodup").onchange=()=>fbpost("settings",{no_cross_page_dupes:$("fb_nodup").checked});
