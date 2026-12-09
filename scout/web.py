@@ -128,7 +128,7 @@ def _fb_payload():
             "queue": [{**it, "page_name": names.get(it["page_id"], it["page_id"])} for it in q],
             "events": list(reversed(fbs.poster().events[-80:])), "busy": busy, "settings": st.data["settings"],
             "staff": st.data["staff"], "groups": st.data["groups"], "kpi": kpi_rows,
-            "daily": {"dir": str(daily or ""), "today": now_vn().strftime("%d-%m-%Y"),
+            "daily": {**st.daily_status(), "dir": str(daily or ""), "today": now_vn().strftime("%d-%m-%Y"),
                       "videos": fbs.folder_stats(str(daily), False)["videos"] if daily else 0},
             "batch": {"started": b.get("started", ""), "by": b.get("by", ""), "total": len(bitems),
                       "done": sum(1 for i in bitems if i["status"] == ST_DONE),
@@ -772,7 +772,9 @@ class Handler(BaseHTTPRequestHandler):
                             except (TypeError, ValueError):
                                 pass
                     if "daily_root" in body:
-                        S["daily_root"] = str(body["daily_root"]).strip()
+                        import unicodedata
+                        r = unicodedata.normalize("NFC", str(body["daily_root"]).strip().strip('"').strip("'"))
+                        S["daily_root"] = r.rstrip("\\/") if len(r) > 3 else r
                     if "root_folder" in body:
                         S["root_folder"] = str(body["root_folder"])
                     st.save()
@@ -1179,7 +1181,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <div class="card"><div class="frow" style="margin-top:0"><h2 style="margin:0">Tạo bài đăng (Reels hoặc video bài viết)</h2>
     <span class="muted">Mỗi Page lấy video mới trong thư mục của Page (cũ nhất trước), mô tả theo lựa chọn, đăng lần lượt với giãn cách.</span></div>
    <div class="daily"><label class="chk" style="margin:0"><input type="checkbox" id="dy_on"> <b>📅 Lấy video theo thư mục ngày</b> – mỗi ngày tự vào thư mục con tên <b>ngày-tháng-năm</b> (vd 09-12-2026) trong thư mục tổng</label>
-    <div class="frow"><span class="flab">Thư mục tổng</span><input id="dy_root" placeholder="D:\ADS\MY DATA\OUTPUT\video chăm page\Video" style="max-width:460px">
+    <div class="frow"><span class="flab">Thư mục tổng</span><input id="dy_root" placeholder="(chưa chọn) – bấm Chọn… hoặc dán đường dẫn rồi bấm Lưu" style="max-width:460px">
      <button class="ghost sm" id="dy_pick" style="width:auto;margin:0;padding:6px 12px">Chọn…</button>
      <button class="sm" id="dy_save" style="width:auto;margin:0;padding:6px 14px">Lưu</button></div>
     <label class="chk"><input type="checkbox" id="dy_all"> Đăng trùng: mỗi Page đăng <b>tất cả</b> video trong thư mục ngày (bỏ tick = chia mỗi video cho 1 Page)</label>
@@ -1776,10 +1778,13 @@ F.rp=new Set();
 function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_eff);
   if(d.settings.hide_monetized!==false)rows=rows.filter(p=>!isMon(p));return rows}
 function renderDaily(d){const S=d.settings;if(document.activeElement&&document.activeElement.closest(".daily"))return;
-  $("dy_on").checked=!!S.daily_on;$("dy_all").checked=S.daily_all_pages!==false;$("dy_root").value=S.daily_root||"";$("dy_rights").checked=!!S.daily_rights_ok;
+  $("dy_on").checked=!!S.daily_on;if(!S.daily_root&&S.root_folder)S.daily_root=S.root_folder;$("dy_all").checked=S.daily_all_pages!==false;$("dy_root").value=S.daily_root||"";$("dy_rights").checked=!!S.daily_rights_ok;
   $("rp_rootrow").style.opacity=S.daily_on?.45:1;
+  const ds=d.daily||{};
   $("dy_status").innerHTML=!S.daily_on?"Đang tắt – mỗi Page lấy video trong thư mục riêng của Page.":
-   d.daily.dir?`✅ Hôm nay <b>${esc(d.daily.today)}</b> → <b>${esc(d.daily.dir)}</b> (${d.daily.videos} video nằm ngay trong thư mục ngày)`:
+   ds.state==="no_root"?'<span class="LỖI">⚠ Chưa chọn thư mục tổng – bấm <b>Chọn…</b> (hoặc dán đường dẫn vào ô rồi bấm <b>Lưu</b>).</span>':
+   ds.state==="root_missing"?`<span class="LỖI">⚠ Không tìm thấy thư mục tổng <b>${esc(ds.root)}</b> trên máy – kiểm tra lại đường dẫn hoặc bấm Chọn….</span>`:
+   d.daily.dir?`✅ Hôm nay <b>${esc(d.daily.today)}</b> → <b>${esc(d.daily.dir)}</b> (${d.daily.videos} video nằm ngay trong thư mục ngày)`+((ds.matches||[]).length>1?`<br><span class="muted">Có ${ds.matches.length} thư mục cùng ngày (${ds.matches.map(esc).join(", ")}) – app dùng thư mục có nhiều video nhất. Nên chỉ giữ 1 thư mục mỗi ngày.</span>`:""):
    `<span class="LỖI">⚠ Chưa có thư mục ${esc(d.daily.today)} trong thư mục tổng – tạo thư mục tên ${esc(d.daily.today)} rồi bỏ video vào.</span>`}
 async function dySave(){await fbpost("settings",{daily_all_pages:$("dy_all").checked,daily_on:$("dy_on").checked,daily_root:$("dy_root").value.trim(),daily_rights_ok:$("dy_rights").checked});
   document.activeElement.blur();await loadFb()}
@@ -1988,7 +1993,7 @@ function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.setting
   const busy=document.activeElement&&document.activeElement.closest("#fb_plan");
   if(!busy){$("pl_on").checked=P.enabled;$("pl_times").value=P.times.join(", ");$("pl_type").value=P.post_type||"";$("pl_all").checked=P.targets.all}
   $("pl_groups").innerHTML=d.groups.map(g=>`<label class="chk" style="display:inline-flex;margin:0 12px 0 0"><input type="checkbox" class="pl_g" value="${esc(g)}" ${P.targets.groups.includes(g)?"checked":""}> ${esc(g)} (${d.pages.filter(p=>p.group===g).length})</label>`).join("")||'<span class="muted">chưa có nhóm</span>';
-  $("pl_folder").innerHTML=!S.daily_on||!S.daily_root?`<span class="LỖI">⚠ Chưa bật "Lấy video theo thư mục ngày" – vào tab Tạo bài đăng, chọn thư mục tổng và tick xác nhận quyền.</span>`:
+  $("pl_folder").innerHTML=!S.daily_on||!(S.daily_root||S.root_folder)?`<span class="LỖI">⚠ Chưa bật "Lấy video theo thư mục ngày" – vào tab Tạo bài đăng, chọn thư mục tổng và tick xác nhận quyền.</span>`:
    P.folder?`✅ Thư mục hôm nay: <b>${esc(P.folder)}</b>`:`<span class="LỖI">⚠ Chưa có thư mục ${esc(P.date||d.daily.today)} trong thư mục tổng.</span>`;
   const mins=Math.round(P.posts_per_day*1.5),hrs=(mins/60).toFixed(1);
   $("pl_est").innerHTML=`<b>${P.videos.length} video × ${P.pages} Page = ${P.posts_per_day} bài/ngày</b> · đăng lần lượt bằng trình duyệt mất khoảng <b>${hrs} giờ</b> (~1,5 phút/bài, máy phải mở app).`+

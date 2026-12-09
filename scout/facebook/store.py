@@ -249,10 +249,16 @@ class Store:
 
     # ---- video trong thư mục nguồn
     # ------------------------------------------------------------ thư mục theo ngày (ngày-tháng-năm)
+    def daily_root(self) -> str:
+        """Thư mục tổng; chưa chọn thì dùng 'Thư mục gốc' ở Tạo bài đăng (thường người dùng đã chọn ở đó)."""
+        S = self.data["settings"]
+        return str(S.get("daily_root") or S.get("root_folder") or "")
+
     def daily_dir(self, day=None) -> Path | None:
         """Thư mục con của thư mục tổng có tên là ngày hôm nay, vd 09-12-2026 / 9-12-2026 / 09.12.2026 / 09_12_26."""
-        root = Path(self.data["settings"].get("daily_root") or "")
-        if not self.data["settings"].get("daily_root") or not root.is_dir():
+        root_s = self.daily_root()
+        root = Path(root_s)
+        if not root_s or not root.is_dir():
             return None
         day = day or now_vn()
         found = []
@@ -267,7 +273,37 @@ class Store:
                     found.append(d)
         except OSError:
             return None
-        return sorted(found, key=lambda d: len(d.name))[0] if found else None
+        if not found:
+            return None
+
+        def score(d: Path):
+            try:
+                n = sum(1 for f in d.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXT)
+            except OSError:
+                n = 0
+            return (-n, d.name != f"{day:%d-%m-%Y}", d.name)   # nhiều video nhất, ưu tiên tên dd-mm-yyyy
+        return sorted(found, key=score)[0]
+
+    def daily_status(self, day=None) -> dict:
+        """Giải thích cho giao diện: thư mục tổng có không, thư mục ngày nào khớp."""
+        S = self.data["settings"]
+        day = day or now_vn()
+        root = self.daily_root()
+        if not root:
+            return {"state": "no_root", "today": f"{day:%d-%m-%Y}"}
+        if not Path(root).is_dir():
+            return {"state": "root_missing", "root": root, "today": f"{day:%d-%m-%Y}"}
+        d = self.daily_dir(day)
+        same = []
+        try:
+            for x in Path(root).iterdir():
+                m = DATE_DIR_RE.search(x.name) if x.is_dir() else None
+                if m and (int(m.group(1)), int(m.group(2))) == (day.day, day.month):
+                    same.append(x.name)
+        except OSError:
+            pass
+        return {"state": "ok" if d else "no_today", "root": root, "dir": str(d or ""), "today": f"{day:%d-%m-%Y}",
+                "matches": same}
 
     def source_folder(self, page: dict, day=None) -> tuple[Path | None, bool, str]:
         """(thư mục lấy video, quét thư mục con?, ghi chú). Bật thư mục ngày: ưu tiên thư mục con trùng tên Page
@@ -277,7 +313,7 @@ class Store:
             d = self.daily_dir(day)
             if d is None:
                 day = day or now_vn()
-                return None, False, (f"Chưa có thư mục ngày {day:%d-%m-%Y} trong {S.get('daily_root') or '(chưa chọn thư mục tổng)'}")
+                return None, False, (f"Chưa có thư mục ngày {day:%d-%m-%Y} trong {self.daily_root() or '(chưa chọn thư mục tổng)'}")
             key = re.sub(r"\s+", " ", (page.get("name") or "")).strip().casefold()
             for sub in d.iterdir():
                 if sub.is_dir() and re.sub(r"\s+", " ", sub.name).strip().casefold() == key:

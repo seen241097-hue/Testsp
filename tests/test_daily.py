@@ -42,6 +42,22 @@ class TestDaily(unittest.TestCase):
         self.assertIsNone(src)
         self.assertIn("11-12-2026", why)
 
+    def test_two_folders_same_day_and_status(self):
+        day = datetime(2026, 12, 9, 9, 0, tzinfo=VN_TZ)
+        (self.root / "9.12.2026").mkdir()
+        make_video(self.root / "9.12.2026", "a.mp4", b"a" * 5000)          # thư mục có video thắng thư mục rỗng
+        self.assertEqual(self.st.daily_dir(day).name, "9.12.2026")
+        make_video(self.root / "09-12-2026", "b.mp4", b"b" * 5000)
+        self.assertEqual(self.st.daily_dir(day).name, "09-12-2026")       # bằng nhau → ưu tiên dd-mm-yyyy
+        s = self.st.daily_status(day)
+        self.assertEqual((s["state"], sorted(s["matches"])), ("ok", ["09-12-2026", "9.12.2026"]))
+        self.st.data["settings"].update(daily_root="", root_folder=str(self.root))
+        self.assertEqual(self.st.daily_status(day)["state"], "ok")        # chưa chọn → dùng Thư mục gốc
+        self.st.data["settings"]["root_folder"] = ""
+        self.assertEqual(self.st.daily_status(day)["state"], "no_root")
+        self.st.data["settings"]["daily_root"] = str(self.root / "khong_co")
+        self.assertEqual(self.st.daily_status(day)["state"], "root_missing")
+
     def test_shared_pool_and_page_subfolder(self):
         from scout.util import now_vn
         today = self.root / now_vn().strftime("%d-%m-%Y")
