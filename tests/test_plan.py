@@ -1,0 +1,89 @@
+"""Lịch đăng theo ngày: ChatGPT viết AIDA 1 lần/video, đăng mỗi video lên tất cả Page theo khung giờ."""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from scout.facebook.poster import Poster  # noqa: E402
+from scout.facebook.store import ST_APPROVED, ST_DONE, Store  # noqa: E402
+from scout.util import VN_TZ  # noqa: E402
+
+from tests.test_facebook import make_video  # noqa: E402
+from tests.test_reels import FakeBrowser  # noqa: E402
+
+
+class CountingWriter:
+    def __init__(self):
+        self.calls = []
+
+    def write(self, path, page, hint=""):
+        self.calls.append(Path(path).name)
+        return {"title": f"T {Path(path).stem}", "caption": f"AIDA cho {Path(path).stem}", "hashtags": ["#tui"],
+                "script": "Cảnh 1", "writer": "ChatGPT"}
+
+
+class TestPlan(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        os.environ["PRODUCT_SCOUT_DATA"] = str(self.tmp)
+        self.day = datetime(2026, 12, 9, 8, 30, tzinfo=VN_TZ)
+        root = self.tmp / "Video"
+        self.dd = root / "09-12-2026"
+        self.dd.mkdir(parents=True)
+        for i in range(5):
+            v = make_video(self.dd, f"video_{i}.mp4", f"v{i}".encode() * 900)
+            os.utime(v, (1_700_000_000 + i, 1_700_000_000 + i))
+        self.st = Store(self.tmp / "facebook.json")
+        self.st.upsert_browser_account("U1", "Anh Lê")
+        self.st.set_browser_pages("U1", [{"id": f"P{i}", "name": f"Page {i}", "source": "me"} for i in range(4)])
+        self.st.bulk_update(["P0", "P1", "P2"], group="chạy ads")
+        self.st.data["settings"].update(daily_on=True, daily_root=str(root), daily_rights_ok=True,
+                                        max_per_page_day=5, gap_sec=0, msg_link=False)
+        self.writer = CountingWriter()
+        self.fb = FakeBrowser()
+        self.poster = Poster(self.st, writer=self.writer, user="Lan", sleep=lambda s: None, browser=self.fb)
+
+    def tearDown(self):
+        os.environ.pop("PRODUCT_SCOUT_DATA", None)
+
+    def test_aida_once_per_video_and_all_pages_per_slot(self):
+        pl = self.poster.plan
+        pl.update(times="08:00, 11:00, 14:00, 17:00, 20:00", targets={"all": False, "groups": ["chạy ads"]}, enabled=True)
+        pl.refresh(self.day)
+        self.assertEqual([v["slot"] for v in pl.data["videos"]], ["08:00", "11:00", "14:00", "17:00", "20:00"])
+        self.assertEqual(pl.write_all(), 5)
+        self.assertEqual(len(self.writer.calls), 5)
+        pl.set_caption(pl.data["videos"][0]["fp"], "Mô tả sửa tay")
+        self.assertEqual(pl.due(self.day), ["08:00"])
+        n = pl.queue_slot("08:00", self.day)
+        self.assertEqual(n, 3)                                          # 1 video × 3 Page của nhóm
+        q = [x for x in self.st.data["queue"]]
+        self.assertTrue(all(x["status"] == ST_APPROVED and x["file"] == "video_0.mp4" for x in q))
+        self.assertTrue(all(x["caption"].startswith("Mô tả sửa tay") for x in q))
+        self.poster.publish_approved()
+        self.assertEqual(sorted(p[1] for p in self.fb.posts), ["P0", "P1", "P2"])
+        self.assertEqual(pl.due(self.day), [])                          # khung giờ đã chạy
+        later = datetime(2026, 12, 9, 20, 5, tzinfo=VN_TZ)
+        self.assertEqual(pl.due(later), ["11:00", "14:00", "17:00", "20:00"])
+        self.assertEqual(pl.queue_slot("08:00", later), 0)              # chạy lại không đăng trùng cùng Page
+        self.assertEqual(pl.tick(later), 12)
+        self.assertEqual(len(self.writer.calls), 5)                     # không gọi ChatGPT thêm
+        s = pl.summary()
+        self.assertEqual((s["pages"], s["posts_per_day"]), (3, 15))
+
+    def test_post_now_all_videos_to_every_page_with_caption_cache(self):
+        self.poster.batch(["P0", "P1"], 5, caption_mode="ai", publish=True)
+        posted = sorted((p[1], p[2]) for p in self.fb.posts)
+        self.assertEqual(len(posted), 10)                               # 5 video lên cả 2 Page (đăng trùng)
+        self.assertEqual(sorted(self.writer.calls), [f"video_{i}.mp4" for i in range(5)])   # ChatGPT 1 lần/video
+        self.st.data["settings"]["daily_all_pages"] = False
+        self.assertEqual(self.st.candidate_videos("P2", 5), [])         # bỏ đăng trùng → video đã dùng không lấy nữa
+
+
+if __name__ == "__main__":
+    unittest.main()

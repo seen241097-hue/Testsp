@@ -27,7 +27,7 @@ class TestDaily(unittest.TestCase):
         self.st.set_pages("A", [{"id": "P1", "name": "AUDI SHOP - Chuyên Túi", "tasks": ["CREATE_CONTENT"]},
                                 {"id": "P2", "name": "Balo Rẻ", "tasks": ["CREATE_CONTENT"]},
                                 {"id": "P3", "name": "Bags Best", "tasks": ["CREATE_CONTENT"]}])
-        self.st.data["settings"].update(daily_on=True, daily_root=str(self.root), daily_rights_ok=True)
+        self.st.data["settings"].update(daily_on=True, daily_root=str(self.root), daily_rights_ok=True, daily_all_pages=False)
 
     def tearDown(self):
         os.environ.pop("PRODUCT_SCOUT_DATA", None)

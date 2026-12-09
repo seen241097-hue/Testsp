@@ -52,6 +52,7 @@ class TestChatGPTVideo(unittest.TestCase):
         self.assertIn("这款腋下包", text)                                # mô tả gốc
         self.assertIn("giá 159k", text)
         self.assertIn("KHÔNG bịa giá", text)
+        self.assertIn("AIDA", text)
         imgs = [p for p in parts if p["type"] == "image_url"]
         self.assertEqual([i["image_url"]["url"] for i in imgs], ["data:image/jpeg;base64,AAA", "data:image/jpeg;base64,BBB"])
         self.assertTrue(sent["transcribe"][0].endswith("/audio/transcriptions") and all(sent["transcribe"][2:]))

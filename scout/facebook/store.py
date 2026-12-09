@@ -32,7 +32,7 @@ DEFAULT_PAGE_SETTINGS = {
     "post_type": "reel",        # "reel" (Reels) | "video" (video dạng bài viết)
 }
 DATE_DIR_RE = re.compile(r"(?<!\d)(\d{1,2})[-._ ](\d{1,2})[-._ ](\d{4}|\d{2})(?!\d)")
-DEFAULT_SETTINGS = {"daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
+DEFAULT_SETTINGS = {"daily_all_pages": True, "daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
                     "browser_visible": False, "msg_link": True}
 
 
@@ -301,6 +301,8 @@ class Store:
         files = folder.rglob("*") if recursive else folder.iterdir()
         vids = sorted((f for f in files if f.is_file() and f.suffix.lower() in VIDEO_EXT), key=lambda f: f.stat().st_mtime)
         cross = self.data["settings"].get("no_cross_page_dupes", True)
+        if self.data["settings"].get("daily_on") and self.data["settings"].get("daily_all_pages"):
+            cross = False                     # đăng trùng: mỗi Page đăng tất cả video trong thư mục ngày
         pending = {(q["page_id"], q["fingerprint"]) for q in self.data["queue"] if q["status"] != ST_ERROR}
         pending_any = {q["fingerprint"] for q in self.data["queue"] if q["status"] != ST_ERROR}
         out = []

@@ -51,12 +51,34 @@ class Poster:
             items.append(self._write(item, page, product_hint, approve, caption_mode))
         return items
 
+    def ai_caption(self, path: Path, fp: str, product_hint: str = "", force: bool = False) -> dict:
+        """ChatGPT viết 1 lần cho mỗi video (nhớ theo dấu vân tay) – đăng cùng video lên nhiều Page không tốn thêm."""
+        cache = self.store.data.setdefault("captions", {})
+        if not force and not product_hint and fp in cache and cache[fp].get("caption"):
+            return dict(cache[fp])
+        gen = self.writer.write(path, {"style": self.store.data["settings"].get("ai_style", "")}, product_hint)
+        if gen.get("caption"):
+            with self.store.lock:
+                cache[fp] = {k: gen.get(k) for k in ("product_name", "title", "caption", "hashtags", "script", "writer")}
+                for k in sorted(cache, key=lambda x: cache[x].get("_at", ""))[:-500]:
+                    cache.pop(k, None)
+                self.store.save()
+        return gen
+
     def _write(self, item: dict, page: dict, product_hint: str = "", approve: bool | None = None,
-               caption_mode: str | None = None) -> dict:
+               caption_mode: str | None = None, force: bool = False) -> dict:
         path = Path(item["path"])
         mode = caption_mode or page.get("caption_mode") or "ai"
         if mode == "original":
             gen, note = content_mod.original(path, page), ""
+        elif self.writer and item.get("fingerprint"):
+            try:
+                gen = self.ai_caption(path, item["fingerprint"], product_hint, force)
+                if not gen.get("caption"):
+                    gen = {**content_mod.fallback(path, page), **{k: v for k, v in gen.items() if v}}
+                note = gen["writer"] if str(gen.get("writer", "")).startswith("ChatGPT (") else ""
+            except Exception as e:  # noqa: BLE001
+                gen, note = content_mod.fallback(path, page), f"AI chưa viết được ({type(e).__name__}: {e}) – dùng nội dung mẫu"
         else:
             try:
                 gen = self.writer.write(path, page, product_hint) if self.writer else content_mod.fallback(path, page)
@@ -81,7 +103,7 @@ class Poster:
         item = self.store.get_item(item_id)
         page = self.store.data["pages"][item["page_id"]]
         self.store.update_item(item_id, status=ST_WRITING)
-        return self._write(item, page, product_hint, caption_mode="ai")     # "viết lại" luôn nhờ ChatGPT xem video
+        return self._write(item, page, product_hint, caption_mode="ai", force=True)   # "viết lại" luôn nhờ ChatGPT xem lại
 
     # ---------------- đăng
     def publish(self, item_id: str) -> dict:
@@ -263,6 +285,13 @@ class Poster:
             self.publish_approved()
         return done
 
+    @property
+    def plan(self):
+        if getattr(self, "_plan", None) is None:
+            from .plan import DailyPlan
+            self._plan = DailyPlan(self)
+        return self._plan
+
     def start_scheduler(self, interval: int = 60):
         def loop():
             while True:
@@ -270,5 +299,9 @@ class Poster:
                     self.run_due()
                 except Exception:  # noqa: BLE001
                     self._event("Lịch tự đăng lỗi: " + traceback.format_exc(limit=2), "LỖI")
+                try:
+                    self.plan.tick()
+                except Exception:  # noqa: BLE001
+                    self._event("Lịch theo ngày lỗi: " + traceback.format_exc(limit=2), "LỖI")
                 time.sleep(interval)
         threading.Thread(target=loop, daemon=True, name="fb-scheduler").start()

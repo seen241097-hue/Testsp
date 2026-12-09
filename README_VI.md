@@ -138,6 +138,12 @@ Bạn phải tick ô xác nhận **có quyền đăng các video trong thư mụ
 * Trong thư mục ngày: có thư mục con **trùng tên Page** thì Page đó lấy video trong thư mục con; còn lại các Page **dùng chung** video nằm ngay trong thư mục ngày, mỗi video chỉ lên 1 Page (khi bật "không đăng trùng"), cũ nhất trước.
 * Tick "Tôi xác nhận có quyền đăng…" một lần cho thư mục ngày thay vì xác nhận từng Page. Áp dụng cho Đăng ngay, lịch giờ cố định và Agent.
 
+### Lịch theo ngày (Post bài → Lịch theo ngày)
+
+* Mỗi ngày lấy **tất cả video** trong thư mục ngày-tháng-năm; **ChatGPT viết mô tả theo cấu trúc AIDA** (Thu hút → Thích thú → Khao khát → Hành động) cho từng video – mỗi video chỉ gọi ChatGPT 1 lần dù đăng lên bao nhiêu Page; xem và sửa mô tả trước khi đăng.
+* Đặt khung giờ (mặc định 08:00, 11:00, 14:00, 17:00, 20:00): video 1 → giờ 1, video 2 → giờ 2…; đến giờ, video đó được đăng lên **tất cả Page đã chọn** (Tất cả Page hoặc theo nhóm) – đăng trùng giữa các Page, không đăng lại cùng Page.
+* Ô ước tính cho biết số bài/ngày và thời gian đăng (~1,5 phút/bài bằng trình duyệt). Máy phải mở app trong suốt thời gian đăng.
+
 ### Mô tả bài: ChatGPT xem video và viết kịch bản mô tả
 
 * Chọn **Mô tả → ChatGPT xem video và viết kịch bản mô tả** (ở Tạo bài đăng hoặc cài đặt từng Page). Cần khóa OpenAI trong Cài đặt.

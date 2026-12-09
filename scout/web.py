@@ -393,6 +393,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, _video_payload())
         if self.path == "/api/fb":
             return self._send(200, _fb_payload())
+        if self.path == "/api/fb/plan":
+            from .facebook import service as fbs
+            pl = fbs.poster().plan
+            pl.refresh()
+            return self._send(200, pl.summary())
         if self.path == "/api/ping":
             return self._send(200, {"app": "MKT-TALLC", "version": __version__})
         if self.path == "/api/desktop":
@@ -654,7 +659,23 @@ class Handler(BaseHTTPRequestHandler):
                 ok = _fb_bg("Kiểm tra Page bật kiếm tiền",
                             lambda: _fb_note_text("Kiểm tra kiếm tiền xong", fbs.check_monetization()))
                 return self._send(202 if ok else 409, {"ok": ok})
-            if action == "browser/add":
+            if action == "plan/save":
+                return self._send(200, {"ok": True, "plan": (fbs.poster().plan.update(**body), fbs.poster().plan.summary())[1]})
+            if action == "plan/caption":
+                fbs.poster().plan.set_caption(str(body.get("fp")), str(body.get("caption", "")))
+                return self._send(200, {"ok": True})
+            if action == "plan/write":
+                ok = _fb_bg("ChatGPT viết mô tả AIDA", fbs.poster().plan.write_all, bool(body.get("force")))
+                return self._send(202 if ok else 409, {"ok": ok})
+            if action == "plan/run":
+                from .util import now_vn as _now
+                pl = fbs.poster().plan
+                hm = _now().strftime("%H:%M")
+                slots = [t for t in pl.data["times"] if t <= hm] or pl.data["times"][:1]
+                n = sum(pl.queue_slot(t) for t in slots)      # chạy lại an toàn: bỏ qua Page đã đăng/đang chờ
+                if n:
+                    threading.Thread(target=fbs.poster().publish_approved, daemon=True).start()
+                return self._send(200, {"ok": True, "items": n})
                 ok = _fb_bg("Đăng nhập Facebook bằng trình duyệt", lambda: _fb_note(fbs.browser_add_account(), "Đã thêm tài khoản"))
                 return self._send(202 if ok else 409, {"ok": ok})
             if action == "browser/relogin":
@@ -741,7 +762,7 @@ class Handler(BaseHTTPRequestHandler):
                 with st.lock:
                     S = st.data["settings"]
                     for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link", "hide_monetized",
-                              "daily_on", "daily_rights_ok"):
+                              "daily_on", "daily_rights_ok", "daily_all_pages"):
                         if k in body:
                             S[k] = bool(body[k])
                     for k in ("max_per_page_day", "gap_sec"):
@@ -1161,9 +1182,10 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
     <div class="frow"><span class="flab">Thư mục tổng</span><input id="dy_root" placeholder="D:\ADS\MY DATA\OUTPUT\video chăm page\Video" style="max-width:460px">
      <button class="ghost sm" id="dy_pick" style="width:auto;margin:0;padding:6px 12px">Chọn…</button>
      <button class="sm" id="dy_save" style="width:auto;margin:0;padding:6px 14px">Lưu</button></div>
+    <label class="chk"><input type="checkbox" id="dy_all"> Đăng trùng: mỗi Page đăng <b>tất cả</b> video trong thư mục ngày (bỏ tick = chia mỗi video cho 1 Page)</label>
     <label class="chk"><input type="checkbox" id="dy_rights"> Tôi xác nhận có quyền đăng các video trong thư mục này (áp dụng cho mọi Page khi lấy theo thư mục ngày)</label>
     <div id="dy_status" class="muted" style="margin-top:4px"></div>
-    <div class="muted" style="font-size:12px">Trong thư mục ngày: có thư mục con trùng tên Page thì Page đó lấy video trong thư mục con; không có thì các Page dùng chung video nằm ngay trong thư mục ngày (mỗi video chỉ đăng 1 Page nếu bật "không đăng trùng").</div></div>
+    <div class="muted" style="font-size:12px">Trong thư mục ngày: có thư mục con trùng tên Page thì Page đó lấy video trong thư mục con; không có thì các Page dùng chung video nằm ngay trong thư mục ngày. Muốn tự đăng hằng ngày theo khung giờ: tab <b>Lịch theo ngày</b>.</div></div>
    <div class="frow" id="rp_rootrow"><span class="flab">Thư mục gốc</span><input id="rp_root" placeholder="vd D:\Video\Page" style="max-width:340px">
     <button class="ghost sm" id="rp_pick" style="width:auto;margin:0;padding:6px 12px">Chọn…</button>
     <span class="muted">Bấm "📁 Tạo thư mục" để mỗi Page đã chọn có thư mục &lt;thư mục gốc&gt;\&lt;Tên Page&gt;, rồi bỏ video vào.</span></div></div>
@@ -1183,6 +1205,24 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <div class="vbar"><span id="rp_sum">0 Page · 0 Reels</span><span>
    <button class="ghost" id="rp_queue" style="width:auto;margin:0 8px 0 0;padding:9px 16px">Chỉ tạo hàng chờ (duyệt trước)</button>
    <button id="rp_go" style="width:auto;margin:0;padding:9px 22px">Đăng ngay →</button></span></div>
+ </section>
+ <section id="fb_plan" class="fbsec hide">
+  <div class="card"><div class="frow" style="margin-top:0"><h2 style="margin:0">📅 Lịch đăng theo ngày</h2>
+   <label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="pl_on"> <b>Bật tự đăng mỗi ngày</b></label></div>
+   <div class="muted" style="margin-top:6px">Mỗi ngày app lấy <b>tất cả video</b> trong thư mục ngày-tháng-năm, ChatGPT viết mô tả theo cấu trúc <b>AIDA</b> cho từng video (1 lần/video), rồi đăng <b>mỗi video lên tất cả Page đã chọn</b> (đăng trùng) theo các khung giờ.</div>
+   <div id="pl_folder" style="margin-top:8px"></div>
+   <div class="agset" style="max-width:900px;margin-top:6px">
+    <div><label>Khung giờ đăng (video 1 → giờ 1, video 2 → giờ 2…)</label><input id="pl_times" placeholder="08:00, 11:00, 14:00, 17:00, 20:00"></div>
+    <div><label>Loại bài</label><select id="pl_type"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select></div></div>
+   <label style="margin-top:8px">Đăng lên</label>
+   <div class="frow" style="margin-top:4px"><label class="chk" style="margin:0"><input type="checkbox" id="pl_all"> Tất cả Page</label><span class="flab">hoặc các nhóm:</span><span id="pl_groups"></span></div>
+   <div id="pl_est" class="note" style="margin-top:10px"></div>
+   <div class="frow"><button id="pl_save" style="width:auto;margin:0;padding:9px 20px">Lưu lịch</button>
+    <button class="ghost" id="pl_write" style="width:auto;margin:0;padding:9px 16px">✍ ChatGPT viết mô tả AIDA cho video hôm nay</button>
+    <button class="ghost" id="pl_rewrite" style="width:auto;margin:0;padding:9px 16px">Viết lại tất cả</button>
+    <button class="ghost" id="pl_now" style="width:auto;margin:0 0 0 auto;padding:9px 16px">Đăng ngay khung giờ đã tới</button></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h2>Video hôm nay <span class="muted" id="pl_vcount"></span></h2><div id="pl_videos" class="muted">Chưa có video.</div></div>
  </section>
  <section id="fb_sched" class="card fbsec hide">
   <div class="frow" style="margin-top:0"><h2 style="margin:0">Quản lý bài</h2><span class="muted">Xem, lọc và xuất danh sách bài đăng.</span>
@@ -1371,7 +1411,7 @@ const NAV={
  acc:{t:"Acc FB",v:"fb",subs:[["Tài khoản",["fb_acc"]]]},
  pmgr:{t:"Quản lý Page",v:"fb",subs:[["Danh sách trang",["fb_mgr"]],["Thư mục & lịch",["fb_pages"]],["Nhóm trang",["fb_groups"]]]},
  staff:{t:"Nhân sự",v:"fb",subs:[["Phân việc theo Page",["fb_staff"],"assign"],["Nhân sự",["fb_staff"],"people"],["KPI",["fb_staff"],"kpi"]]},
- post:{t:"Post bài",v:"fb",subs:[["Tạo bài đăng",["fb_post"]],["Lịch đăng",["fb_sched"]],["Giới hạn đăng bài",["fb_limits"]]]},
+ post:{t:"Post bài",v:"fb",subs:[["Tạo bài đăng",["fb_post"]],["Lịch theo ngày",["fb_plan"]],["Lịch đăng",["fb_sched"]],["Giới hạn đăng bài",["fb_limits"]]]},
  prog:{t:"Tiến trình",v:"fb",subs:[["Đợt đăng",["fb_prog"]],["Hoạt động",["fb_log"]]]},
  review:{t:"Duyệt nội dung",v:"fb",subs:[["Hàng chờ duyệt",["fb_queue"]]]},
  groups:{t:"Nhóm trang",v:"fb",subs:[["Nhóm trang",["fb_groups"]]]},
@@ -1556,7 +1596,7 @@ function renderFb(){const d=F.data;if(!d)return;
     const q=d.queue.filter(x=>!F.qf||x.status===F.qf);$("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
   $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
   fillSelects(d);if(vis("fb_mgr"))renderMgr(d);if(vis("fb_groups"))renderGroups(d);if(vis("fb_staff"))renderStaff(d);if(vis("fb_post"))renderPost(d);
-  if(vis("fb_sched"))renderSched(d);if(vis("fb_prog"))renderProg(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
+  if(vis("fb_sched"))renderSched(d);if(vis("fb_plan")){if(!F.planAt||Date.now()-F.planAt>5000){F.planAt=Date.now();loadPlan()}else renderPlan()}if(vis("fb_prog"))renderProg(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
 }
 function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">${p.picture?`<img src="${esc(p.picture)}" referrerpolicy="no-referrer">`:'<img>'}
  <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token||p.method==="browser"?"":'<span class="badge no">Mất token</span>'}</h3>
@@ -1733,15 +1773,15 @@ F.rp=new Set();
 function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_eff);
   if(d.settings.hide_monetized!==false)rows=rows.filter(p=>!isMon(p));return rows}
 function renderDaily(d){const S=d.settings;if(document.activeElement&&document.activeElement.closest(".daily"))return;
-  $("dy_on").checked=!!S.daily_on;$("dy_root").value=S.daily_root||"";$("dy_rights").checked=!!S.daily_rights_ok;
+  $("dy_on").checked=!!S.daily_on;$("dy_all").checked=S.daily_all_pages!==false;$("dy_root").value=S.daily_root||"";$("dy_rights").checked=!!S.daily_rights_ok;
   $("rp_rootrow").style.opacity=S.daily_on?.45:1;
   $("dy_status").innerHTML=!S.daily_on?"Đang tắt – mỗi Page lấy video trong thư mục riêng của Page.":
    d.daily.dir?`✅ Hôm nay <b>${esc(d.daily.today)}</b> → <b>${esc(d.daily.dir)}</b> (${d.daily.videos} video nằm ngay trong thư mục ngày)`:
    `<span class="LỖI">⚠ Chưa có thư mục ${esc(d.daily.today)} trong thư mục tổng – tạo thư mục tên ${esc(d.daily.today)} rồi bỏ video vào.</span>`}
-async function dySave(){await fbpost("settings",{daily_on:$("dy_on").checked,daily_root:$("dy_root").value.trim(),daily_rights_ok:$("dy_rights").checked});
+async function dySave(){await fbpost("settings",{daily_all_pages:$("dy_all").checked,daily_on:$("dy_on").checked,daily_root:$("dy_root").value.trim(),daily_rights_ok:$("dy_rights").checked});
   document.activeElement.blur();await loadFb()}
 $("dy_on").onchange=dySave;$("dy_rights").onchange=()=>{if($("dy_rights").checked&&!confirm("Xác nhận bạn có quyền đăng các video trong thư mục ngày (video tự quay hoặc được chủ sở hữu cho phép)?")){$("dy_rights").checked=false;return}dySave()};
-$("dy_save").onclick=dySave;
+$("dy_save").onclick=dySave;$("dy_all").onchange=dySave;
 $("dy_pick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("dy_root").value});if(j.folder){$("dy_root").value=j.folder;dySave()}};
 function renderPost(d){renderDaily(d);
   $("rp_groups").innerHTML=d.groups.length?'<span class="flab">Chọn nhanh cả nhóm:</span>'+d.groups.map(g=>{const ids=d.pages.filter(p=>p.group===g).map(p=>p.id);const all=ids.length&&ids.every(i=>F.rp.has(i));
@@ -1937,6 +1977,40 @@ $("vdl").onclick=async()=>{const sel=V.cards.filter(x=>V.sel.has(x.id));if(!sel.
    if(!links.length)continue;let fd={};try{fd=JSON.parse(localStorage.getItem("dl_folders")||"{}")}catch(e){}
    const r=await post("/api/dl/start",{site,text:links.join("\n"),folder:fd[site]||"",sidecar:true});if(r.ok)n+=links.length}
   alert(`Đã đưa ${n} video vào danh sách tải. Xem tiến độ ở mục Tải TikTok / Tải Douyin.`)};
+
+// ---------------- Lịch đăng theo ngày (AIDA, đăng trùng mọi Page)
+F.plan=null;
+async function loadPlan(){const r=await (await fetch("/api/fb/plan")).json();F.plan=r;renderPlan()}
+function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.settings;
+  const busy=document.activeElement&&document.activeElement.closest("#fb_plan");
+  if(!busy){$("pl_on").checked=P.enabled;$("pl_times").value=P.times.join(", ");$("pl_type").value=P.post_type||"";$("pl_all").checked=P.targets.all}
+  $("pl_groups").innerHTML=d.groups.map(g=>`<label class="chk" style="display:inline-flex;margin:0 12px 0 0"><input type="checkbox" class="pl_g" value="${esc(g)}" ${P.targets.groups.includes(g)?"checked":""}> ${esc(g)} (${d.pages.filter(p=>p.group===g).length})</label>`).join("")||'<span class="muted">chưa có nhóm</span>';
+  $("pl_folder").innerHTML=!S.daily_on||!S.daily_root?`<span class="LỖI">⚠ Chưa bật "Lấy video theo thư mục ngày" – vào tab Tạo bài đăng, chọn thư mục tổng và tick xác nhận quyền.</span>`:
+   P.folder?`✅ Thư mục hôm nay: <b>${esc(P.folder)}</b>`:`<span class="LỖI">⚠ Chưa có thư mục ${esc(P.date||d.daily.today)} trong thư mục tổng.</span>`;
+  const mins=Math.round(P.posts_per_day*1.5),hrs=(mins/60).toFixed(1);
+  $("pl_est").innerHTML=`<b>${P.videos.length} video × ${P.pages} Page = ${P.posts_per_day} bài/ngày</b> · đăng lần lượt bằng trình duyệt mất khoảng <b>${hrs} giờ</b> (~1,5 phút/bài, máy phải mở app).`+
+   (P.cap&&P.videos.length>P.cap?`<br><span class="LỖI">⚠ Giới hạn hiện là ${P.cap} bài/Page/ngày &lt; ${P.videos.length} video – tăng ở tab Giới hạn đăng bài.</span>`:"")+
+   (P.pages>40?`<br>⚠ Đăng cùng một video lên rất nhiều Page dễ bị Facebook coi là spam (giảm tiếp cận, hạn chế Page). Nên chia nhóm Page và giãn khung giờ.`:"");
+  $("pl_vcount").textContent=P.videos.length?`(${P.videos.length} video · ${P.date})`:"";
+  if(busy&&document.activeElement.closest("#pl_videos"))return;
+  $("pl_videos").innerHTML=P.videos.map((v,i)=>`<div class="qi"><div><div class="frow" style="margin-top:0"><b>${i+1}. ${esc(v.file)}</b><span class="tag">🕒 ${esc(v.slot)}</span>
+     <span class="muted">${esc(v.writer||"")}</span></div>
+    <textarea id="plc_${i}" style="margin-top:6px;min-height:170px" placeholder="${P.writing?"ChatGPT đang viết…":"Chưa có mô tả – bấm ✍ ChatGPT viết mô tả AIDA"}">${esc(v.caption||"")}</textarea>
+    ${v.hashtags&&v.hashtags.length?`<div class="muted" style="font-size:13px">${esc(v.hashtags.join(" "))}</div>`:""}
+    ${v.error?`<div class="LỖI" style="font-size:12px">${esc(v.error)}</div>`:""}
+    ${v.script?`<details><summary>🎬 Kịch bản theo cảnh</summary><div class="muted" style="white-space:pre-wrap;font-size:13px">${esc(v.script)}</div></details>`:""}</div>
+    <div class="qside"><div>Đã đăng <b>${v.posted}</b>/${P.pages} Page</div><div class="muted">${v.waiting} đang chờ · ${v.errors} lỗi</div>
+     <button onclick="plSave(${i},'${v.fp}')">Lưu mô tả</button></div></div>`).join("")||'<div class="muted">Chưa có video trong thư mục hôm nay.</div>';}
+window.plSave=async(i,fp)=>{await fbpost("plan/caption",{fp,caption:$("plc_"+i).value});document.activeElement.blur();loadPlan()};
+async function plSaveCfg(){const groups=[...document.querySelectorAll(".pl_g:checked")].map(x=>x.value);
+  const r=await fbpost("plan/save",{enabled:$("pl_on").checked,times:$("pl_times").value,post_type:$("pl_type").value,targets:{all:$("pl_all").checked,groups,page_ids:[]}});
+  document.activeElement.blur();F.plan=r.plan;renderPlan()}
+$("pl_save").onclick=async()=>{await plSaveCfg();alert("Đã lưu lịch đăng theo ngày")};
+$("pl_on").onchange=async()=>{if($("pl_on").checked&&!confirm("Bật tự đăng mỗi ngày: đến mỗi khung giờ app sẽ đăng video tương ứng lên TẤT CẢ Page đã chọn. Tiếp tục?")){$("pl_on").checked=false;return}plSaveCfg()};
+$("pl_write").onclick=async()=>{await plSaveCfg();await fbpost("plan/write",{});alert("ChatGPT đang xem và viết mô tả AIDA cho từng video – kết quả hiện dần bên dưới.");setTimeout(loadPlan,3000)};
+$("pl_rewrite").onclick=async()=>{if(!confirm("Cho ChatGPT viết lại mô tả cho tất cả video hôm nay?"))return;await fbpost("plan/write",{force:true});setTimeout(loadPlan,3000)};
+$("pl_now").onclick=async()=>{if(!confirm("Đưa ngay các video của những khung giờ đã tới vào hàng đăng cho tất cả Page đã chọn?"))return;
+  const j=await fbpost("plan/run",{});alert(`Đã đưa ${j.items} bài vào hàng chờ đăng. Theo dõi ở Tiến trình.`);loadPlan()};
 // ---------------- Agent
 const AG={data:null,timer:null,draft:{}};
 async function agpost(id,a,b){const r=await post(`/api/agents/${id}/${a}`,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");throw new Error(j.error)}return j}

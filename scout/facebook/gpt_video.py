@@ -4,7 +4,7 @@ ChatGPT (API) không nhận file video trực tiếp, nên app:
   1. mở video bằng Google Chrome (chạy ẩn) và chụp 8 khung hình rải đều từ đầu đến cuối;
   2. gửi âm thanh của video cho OpenAI chép lời (giọng nói tiếng Việt/Trung…);
   3. gửi khung hình + lời thoại + mô tả gốc (nếu có file .txt) cho ChatGPT viết kịch bản mô tả:
-     câu mở đầu → vấn đề/nhu cầu → sản phẩm & lợi ích nhìn thấy trong video → kêu gọi nhắn tin.
+     theo cấu trúc AIDA: Thu hút → Thích thú → Khao khát (lợi ích thấy trong video) → Hành động (nhắn tin).
 Không bịa giá/khuyến mãi; khung hình hoặc lời thoại không lấy được thì vẫn viết với phần còn lại.
 """
 from __future__ import annotations
@@ -109,19 +109,21 @@ def _post_raw(url: str, body: bytes, headers: dict, timeout: int = 600) -> tuple
 
 def script_prompt(page: dict, product_hint: str, transcript: str, original: str, meta: dict) -> str:
     style = page.get("style") or "thân thiện, gần gũi, đúng chất bán hàng online Việt Nam"
-    return f"""Bạn là người viết kịch bản nội dung quảng cáo Facebook cho shop "{page.get('name', '')}" bán hàng online tại Việt Nam.
+    shop = f' cho shop "{page["name"]}"' if page.get("name") else ""
+    return f"""Bạn là copywriter quảng cáo Facebook{shop} bán hàng online tại Việt Nam.
 Bên dưới là các khung hình chụp rải đều từ đầu đến cuối một video (thời lượng ~{round(meta.get('duration') or 0)} giây), lời thoại trong video và mô tả gốc (nếu có).
-XEM KỸ các khung hình (sản phẩm, chữ trên video, cách dùng) rồi viết KỊCH BẢN MÔ TẢ cho bài đăng kèm video.
+XEM KỸ các khung hình (sản phẩm, chữ trên video, cách dùng) rồi viết mô tả hay, hấp dẫn cho bài đăng kèm video THEO CẤU TRÚC AIDA:
 
-Kịch bản mô tả gồm:
-1. Câu mở đầu gây chú ý (hook) đánh trúng nhu cầu người xem.
-2. 1–2 câu nêu vấn đề/nhu cầu mà sản phẩm giải quyết.
-3. 3–5 gạch đầu dòng lợi ích, mỗi dòng 1 emoji, chỉ nêu điểm NHÌN/NGHE THẤY trong video (chất liệu, kích thước, số ngăn, màu, công dụng…).
-4. Câu kêu gọi nhắn tin cho shop để được tư vấn/đặt hàng.
+A – Attention (Thu hút): 1 câu mở đầu thật cuốn, đánh trúng nhu cầu/nỗi đau hoặc gây tò mò (có thể dùng câu hỏi, con số, emoji).
+I – Interest (Thích thú): 1–2 câu nói về điều thú vị/khác biệt của sản phẩm mà video cho thấy.
+D – Desire (Khao khát): 3–5 gạch đầu dòng lợi ích cụ thể, mỗi dòng 1 emoji, chỉ nêu điểm NHÌN/NGHE THẤY trong video
+    (chất liệu, kích thước, số ngăn, màu, công dụng, cảm giác khi dùng…), viết sao cho người xem muốn sở hữu.
+A – Action (Hành động): 1 câu kêu gọi nhắn tin/inbox cho shop ngay để được tư vấn, chọn mẫu, đặt hàng.
 
 Quy tắc:
 - KHÔNG bịa giá, khuyến mãi, chứng nhận, cam kết không có trong video. Không ghi giá nếu video không nói.
-- Viết tiếng Việt (dịch ý nếu lời thoại/mô tả gốc là tiếng Trung). Giọng văn: {style}. Tối đa ~130 từ. Không chèn link.
+- Viết tiếng Việt (dịch ý nếu lời thoại/mô tả gốc là tiếng Trung). Giọng văn: {style}. Tối đa ~140 từ. Không chèn link.
+- KHÔNG ghi chữ "Attention/Interest/Desire/Action" hay "A-I-D-A" vào bài – chỉ viết liền mạch theo đúng thứ tự đó.
 - 3–6 hashtag tiếng Việt không dấu liên quan sản phẩm.
 {('- Thông tin thêm từ shop: ' + product_hint) if product_hint else ''}
 
@@ -129,7 +131,8 @@ Lời thoại trong video: {transcript or '(không có / không nghe được)'}
 Mô tả gốc của video: {original or '(không có)'}
 
 Chỉ trả JSON: {{"product_name": "...", "title": "tiêu đề ngắn ≤ 80 ký tự",
-"scenes": ["Cảnh 1 (0–3s): …", "Cảnh 2: …"], "caption": "kịch bản mô tả hoàn chỉnh để đăng", "hashtags": ["#..."]}}"""
+"aida": {{"attention": "...", "interest": "...", "desire": ["..."], "action": "..."}},
+"scenes": ["Cảnh 1 (0–3s): …", "Cảnh 2: …"], "caption": "bài viết hoàn chỉnh theo AIDA để đăng", "hashtags": ["#..."]}}"""
 
 
 class ChatGPTVideo:
