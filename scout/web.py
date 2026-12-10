@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import re
+
+from . import auth as _auth
 import subprocess
 import time
 import sys
@@ -396,7 +398,75 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _gate(self) -> bool:
+        """Tài khoản nội bộ: chưa đăng nhập → 401, không có quyền mục này → 403. True = đã trả lời (dừng xử lý)."""
+        if not self.path.startswith("/api/") or self.path.startswith(_auth.OPEN_PATHS):
+            return False
+        a = _auth.auth()
+        try:
+            if not a.enabled():
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        if not a.user:
+            self._send(401, {"error": "Chưa đăng nhập", "auth": "login"})
+            return True
+        perm = _auth.perm_for(self.path)
+        if perm and not a.can(perm):
+            self._send(403, {"error": "Tài khoản của bạn chưa được cấp quyền dùng mục này – liên hệ chủ cửa hàng"})
+            return True
+        return False
+
+    def _auth_api(self, body: dict | None):
+        a = _auth.auth()
+        act = self.path.split("?", 1)[0][len("/api/auth/"):]
+        try:
+            if act == "state":
+                a.load()
+                return self._send(200, a.state())
+            if act == "users":
+                return self._send(200, {"users": a.list_users()})
+            if body is None:
+                return self._send(405, {"error": "POST"})
+            if act == "login":
+                u = a.login(str(body.get("email") or ""), str(body.get("password") or ""), bool(body.get("remember")))
+                return self._send(200, {"ok": True, "user": u})
+            if act == "logout":
+                a.logout()
+                return self._send(200, {"ok": True})
+            if act == "setup":
+                if a.enabled() and not a.user:
+                    return self._send(401, {"error": "Chưa đăng nhập"})
+                if body.get("password") != body.get("password2"):
+                    return self._send(400, {"error": "Hai lần nhập mật khẩu không khớp"})
+                u = a.setup_owner(str(body.get("email") or ""), str(body.get("name") or ""), str(body.get("password") or ""))
+                os.environ["SCOUT_USER"] = u["name"]
+                return self._send(200, {"ok": True, "user": u})
+            if act == "password":
+                if body.get("new") != body.get("new2"):
+                    return self._send(400, {"error": "Hai lần nhập mật khẩu mới không khớp"})
+                a.change_password(str(body.get("old") or ""), str(body.get("new") or ""))
+                return self._send(200, {"ok": True})
+            if act == "users":
+                return self._send(200, {"users": a.list_users()})
+            if act == "user/save":
+                u = a.save_user(str(body.get("email") or ""), str(body.get("name") or ""), list(body.get("perms") or []),
+                                bool(body.get("active", True)), str(body.get("password") or ""))
+                return self._send(200, {"ok": True, "user": u})
+            if act == "user/delete":
+                a.delete_user(str(body.get("email") or ""))
+                return self._send(200, {"ok": True})
+        except (_auth.AuthError, ValueError) as e:
+            return self._send(400, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            return self._send(500, {"error": f"Lỗi tài khoản: {e}"})
+        return self._send(404, {"error": "not found"})
+
     def do_GET(self):
+        if self.path.startswith("/api/auth/"):
+            return self._auth_api(None)
+        if self._gate():
+            return
         if self.path.startswith(("/api/1688/img", "/api/img/file", "/api/img/jobs")):
             from urllib.parse import parse_qs, urlparse
             qs = parse_qs(urlparse(self.path).query)
@@ -495,6 +565,10 @@ class Handler(BaseHTTPRequestHandler):
             body = self._json()
         except (ValueError, json.JSONDecodeError) as e:
             return self._send(400, {"error": f"Dữ liệu không hợp lệ: {e}"})
+        if self.path.startswith("/api/auth/"):
+            return self._auth_api(body)
+        if self._gate():
+            return
         if self.path == "/api/run":
             with LOCK:
                 if STATE["running"]:
@@ -1068,11 +1142,20 @@ def _sheet_id(v: str | None) -> str | None:
     return m.group(1) if m else v.strip()
 
 
+def _safe(fn):
+    try:
+        return fn()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def start_services(cfg_path=None):
     """Chuẩn bị file người dùng + lịch tự đăng + 2 agent (dùng chung cho chế độ trình duyệt và cửa sổ riêng)."""
     global CFG_PATH
     CFG_PATH = cfg_path
     ensure_user_files()
+    import threading as _th
+    _th.Thread(target=lambda: _safe(_auth.auth().restore), daemon=True).start()   # nhớ đăng nhập lần trước
     try:
         from .facebook import service as fbs
         fbs.poster().start_scheduler()          # lịch tự đăng chạy khi app đang mở
@@ -1301,12 +1384,16 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 table.cal{width:100%;border-collapse:collapse;font-size:13.5px}table.cal th{color:#9aa0a6;text-align:left;font-weight:500;padding:6px 8px;border-bottom:1px solid #2e3136}
 table.cal td{padding:7px 8px;border-bottom:1px solid #24262b;vertical-align:middle}.tch{display:inline-block;font-size:12px;padding:2px 7px;border-radius:6px;margin:2px 3px 2px 0;cursor:pointer;border:1px solid transparent}
 .tch.hen{background:#173528;color:#6fd8a0}.tch.dang{background:#16304d;color:#8ab4ff}.tch.loi{background:#3a1d1d;color:#ff8a80}.tch.lo{background:#3a2c14;color:#f0b35b}.tch.run{background:#2a2a3a;color:#c9c3ff}.tch.cho{background:#26282d;color:#c4c7cc}
+#authov{position:fixed;inset:0;z-index:2000;background:radial-gradient(circle at 30% 20%,#1f2a24,#111214 60%);display:flex;align-items:center;justify-content:center}
+#authov .authbox{width:380px;background:#1b1c20;border:1px solid #2e3136;border-radius:16px;padding:28px 30px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+table.ut{width:100%;border-collapse:collapse;font-size:13.5px}table.ut th{text-align:left;color:#9aa0a6;font-weight:500;padding:6px 8px;border-bottom:1px solid #2e3136}
+table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchip{display:inline-block;font-size:11.5px;background:#24262b;border-radius:6px;padding:2px 6px;margin:1px 3px 1px 0}
 </style></head><body>
 <aside class="side">
  <div class="brand"><span class="logo">◎</span> MKT-<b>TALLC</b></div>
  <nav id="nav">
   <div class="sec">Quản lý</div>
-  <a data-nav="acc"><i>🌐</i>Acc FB</a><a data-nav="pmgr"><i>▦</i>Quản lý Page</a><a data-nav="groups"><i>🗂</i>Nhóm trang</a><a data-nav="staff"><i>👥</i>Nhân sự</a>
+  <a data-nav="users"><i>👤</i>Tài khoản nhân viên</a><a data-nav="acc"><i>🌐</i>Acc FB</a><a data-nav="pmgr"><i>▦</i>Quản lý Page</a><a data-nav="groups"><i>🗂</i>Nhóm trang</a><a data-nav="staff"><i>👥</i>Nhân sự</a>
   <div class="sec">Đăng bài</div>
   <a data-nav="post"><i>➤</i>Post bài</a><a data-nav="prog"><i>〰</i>Tiến trình <span id="nprog" class="cnt"></span></a><a data-nav="review"><i>✎</i>Duyệt nội dung <span id="qcount" class="cnt"></span></a>
   <div class="sec">Quảng cáo</div>
@@ -1317,7 +1404,8 @@ table.cal td{padding:7px 8px;border-bottom:1px solid #24262b;vertical-align:midd
   <a data-nav="dltt"><i>⬇</i>Tải TikTok <span id="ndltt" class="cnt"></span></a><a data-nav="dldy"><i>⬇</i>Tải Douyin <span id="ndldy" class="cnt"></span></a>
  </nav>
  <div class="sidefoot"><a data-nav="set"><i>⚙</i>Cài đặt</a>
-  <div class="me"><span class="av" id="meav">?</span><div><b id="who">Chưa đặt tên</b><div class="muted" style="font-size:11px">MKT-TALLC · <span id="chname2" style="color:var(--acc);cursor:pointer">đổi tên</span></div></div></div></div>
+  <div class="me"><span class="av" id="meav">?</span><div><b id="who">Chưa đặt tên</b><div class="muted" style="font-size:11px" id="mesub">MKT-TALLC · <span id="chname2" style="color:var(--acc);cursor:pointer">đổi tên</span></div>
+   <div class="muted hide" style="font-size:11px" id="meauth"><span id="merole"></span> · <span id="mepw" style="color:var(--acc);cursor:pointer">đổi mật khẩu</span> · <span id="meout" style="color:#ff8a80;cursor:pointer">đăng xuất</span></div></div></div></div>
 </aside>
 <div class="topbar"><span class="pillg" id="topstat">Acc FB: đang tải…</span><span class="muted" id="topbusy"></span>
  <span style="display:none"><button id="t_vid"></button><button id="t_run"></button><button id="t_fb"></button><button id="t_ag"></button><button id="t_set"></button></span></div>
@@ -1685,6 +1773,38 @@ table.cal td{padding:7px 8px;border-bottom:1px solid #24262b;vertical-align:midd
   <button class="ghost sm" id="ie_open" style="width:auto;margin:0 0 0 auto;padding:6px 12px">📂 Mở thư mục ảnh</button></div>
   <div id="ie_jobs"><div class="muted">Chưa có.</div></div></div>
 </div>
+<div id="authov" class="hide">
+ <div class="authbox">
+  <div style="font-size:26px;font-weight:700;margin-bottom:2px">◎ MKT-<span style="color:var(--acc)">TALLC</span></div>
+  <div class="muted" style="margin-bottom:18px">Đăng nhập bằng tài khoản nội bộ do chủ cửa hàng cấp</div>
+  <label>Email</label><input id="au_email" type="email" autocomplete="username" placeholder="ten@congty.vn">
+  <label>Mật khẩu</label><input id="au_pw" type="password" autocomplete="current-password" placeholder="••••••">
+  <label class="chk" style="margin-top:10px"><input type="checkbox" id="au_rem" checked> Ghi nhớ đăng nhập trên máy này (30 ngày)</label>
+  <button id="au_go" style="margin-top:14px;padding:11px">Đăng nhập</button>
+  <div id="au_err" class="LỖI" style="margin-top:10px;min-height:18px"></div>
+  <div class="muted" style="font-size:12px;margin-top:6px">Quên mật khẩu? Liên hệ chủ cửa hàng để đặt lại.</div>
+ </div></div>
+<div id="pwbox" class="hide" style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:960;display:flex;align-items:center;justify-content:center">
+ <div class="card" style="width:380px"><h2>Đổi mật khẩu</h2><label>Mật khẩu hiện tại</label><input id="pw_old" type="password">
+  <label>Mật khẩu mới (≥ 6 ký tự)</label><input id="pw_new" type="password"><label>Nhập lại mật khẩu mới</label><input id="pw_new2" type="password">
+  <div class="frow"><button id="pw_go" style="width:auto">Lưu</button><button class="ghost" style="width:auto" onclick="$('pwbox').classList.add('hide')">Huỷ</button></div><div id="pw_err" class="LỖI"></div></div></div>
+<div id="v_users" class="hide">
+ <div class="card" id="us_setup">
+  <h2>Bật đăng nhập bằng tài khoản nội bộ</h2>
+  <div class="muted">Tạo <b>tài khoản chủ</b> (email + mật khẩu của anh). Sau đó app trên mọi máy dùng chung Google Sheet này đều bắt đăng nhập; anh tạo tài khoản cho từng nhân viên và tick mục họ được dùng. Danh sách tài khoản lưu ở tab ẩn <b>_TAI_KHOAN</b> trong Google Sheet của anh (mật khẩu chỉ lưu dạng mã băm).</div>
+  <div id="us_nosheet" class="note hide">Máy này chưa nối Google Sheet – vào <b>Cài đặt → Google Sheets</b> nối trước, rồi quay lại đây.</div>
+  <div class="two" style="margin-top:10px"><div><label>Email chủ</label><input id="us_oe" type="email"></div><div><label>Tên hiển thị</label><input id="us_on"></div></div>
+  <div class="two"><div><label>Mật khẩu (≥ 6 ký tự)</label><input id="us_op" type="password"></div><div><label>Nhập lại mật khẩu</label><input id="us_op2" type="password"></div></div>
+  <button id="us_ogo" style="width:auto;margin-top:12px;padding:10px 22px">Tạo tài khoản chủ & bật đăng nhập</button>
+ </div>
+ <div class="card hide" id="us_main">
+  <div class="frow" style="margin-top:0"><h2 style="margin:0">Tài khoản nhân viên</h2><span class="muted" id="us_src"></span>
+   <button id="us_add" style="width:auto;margin:0 0 0 auto;padding:8px 16px">+ Thêm nhân viên</button></div>
+  <div class="muted" style="font-size:12.5px">Mỗi nhân viên cài app trên máy riêng → vào <b>Cài đặt → Nhập cấu hình</b> (file cấu hình anh xuất ra, có sẵn Google Sheet) → đăng nhập bằng email/mật khẩu anh cấp. Trên máy đó, nhân viên tự đăng nhập Facebook, TikTok/Douyin, 1688 của riêng họ. Khoá / đổi quyền có hiệu lực trong ~2 phút.</div>
+  <div id="us_form" class="slotbox hide"></div>
+  <div id="us_list" style="margin-top:10px"></div>
+ </div>
+</div>
 <div id="bpanel" class="hide"></div><div id="bpill" class="hide"></div>
 <div id="v_ag" class="hide">
  <div class="note" style="margin:0 0 14px" id="agnote"></div>
@@ -1735,6 +1855,12 @@ table.cal td{padding:7px 8px;border-bottom:1px solid #24262b;vertical-align:midd
 </main>
 <script>
 const $=id=>document.getElementById(id);
+const AUTH={st:null};
+(()=>{const _f=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _f(...a);
+  if(r.status===401){try{const j=await r.clone().json();if(j.auth==="login"&&AUTH.st){AUTH.st.need_login=true;AUTH.st.user=null;authApply()}}catch(e){}}return r}})();
+const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users"};
+function authCan(key){const st=AUTH.st;if(!st||!st.enabled)return key!=="users"||true;if(!st.user)return false;return (st.user.perms||[]).includes(NAVPERM[key]||"")}
+function authFirst(){return [...document.querySelectorAll("[data-nav]")].map(a=>a.dataset.nav).find(k=>authCan(k))}
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const vnd=x=>x==null?"—":Math.round(x).toLocaleString("vi-VN")+" ₫";
 const cls={"Ưu tiên test":"s-uu","Test nhỏ":"s-nho","Cần xác minh":"s-xm","Tạm bỏ":"s-bo"};
@@ -1754,12 +1880,14 @@ const NAV={
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
  vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
- s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},imged:{t:"Chỉnh ảnh bằng Gemini",v:"imged"}};
+ s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},imged:{t:"Chỉnh ảnh bằng Gemini",v:"imged"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
 function nav(key,sub){const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
-  for(const v of ["vid","run","set","fb","ag","ads","dl","s1688","imged"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  if(AUTH.st&&AUTH.st.enabled&&AUTH.st.user&&!authCan(key)){const f=authFirst();if(f&&f!==key)return nav(f);}
+  for(const v of ["vid","run","set","fb","ag","ads","dl","s1688","imged","users"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  if(n.v==="users")usersLoad();
   if(n.v==="imged")imgLoad();
   if(n.v==="dl"){DL.site=n.site;dlOpen()}
   $("ptitle").textContent=n.t;
@@ -2286,6 +2414,54 @@ $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_m
   browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,msg_button:$("lm_btn").checked,fb_schedule:$("lm_fbs").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
 // Tiến trình
 
+
+// ---------------- Tài khoản nội bộ
+async function authInit(){try{AUTH.st=await (await fetch("/api/auth/state")).json()}catch(e){return}authApply()}
+function authApply(){const st=AUTH.st;if(!st)return;const on=st.enabled,u=st.user;
+  $("authov").classList.toggle("hide",!st.need_login);if(st.need_login)setTimeout(()=>$("au_email").focus(),50);
+  document.querySelectorAll("[data-nav]").forEach(a=>{const k=a.dataset.nav;a.classList.toggle("hide",!!(on&&u&&!authCan(k))||(k==="users"&&on&&u&&u.role!=="owner"))});
+  document.querySelectorAll(".side .sec").forEach(h=>{let n=h.nextElementSibling,any=false;while(n&&!n.classList.contains("sec")){if(n.matches("[data-nav]")&&!n.classList.contains("hide"))any=true;n=n.nextElementSibling}h.classList.toggle("hide",!any)});
+  $("mesub").classList.toggle("hide",!!(on&&u));$("meauth").classList.toggle("hide",!(on&&u));
+  if(on&&u){$("who").textContent=u.name||u.email;$("meav").textContent=(u.name||u.email)[0].toUpperCase();$("merole").textContent=u.role==="owner"?"Chủ":"Nhân viên"}
+  if(on&&u&&!authCan(CUR)){const f=authFirst();if(f)nav(f)}}
+$("au_go").onclick=async()=>{$("au_err").textContent="";const r=await post("/api/auth/login",{email:$("au_email").value,password:$("au_pw").value,remember:$("au_rem").checked});
+  const j=await r.json().catch(()=>({}));if(!r.ok){$("au_err").textContent=j.error||"Không đăng nhập được";return}location.reload()};
+$("au_pw").onkeydown=e=>{if(e.key==="Enter")$("au_go").click()};$("au_email").onkeydown=e=>{if(e.key==="Enter")$("au_pw").focus()};
+$("meout").onclick=async()=>{if(!confirm("Đăng xuất khỏi app trên máy này?"))return;await post("/api/auth/logout",{});location.reload()};
+$("mepw").onclick=()=>{["pw_old","pw_new","pw_new2"].forEach(i=>$(i).value="");$("pw_err").textContent="";$("pwbox").classList.remove("hide")};
+$("pw_go").onclick=async()=>{const r=await post("/api/auth/password",{old:$("pw_old").value,new:$("pw_new").value,new2:$("pw_new2").value});const j=await r.json().catch(()=>({}));
+  if(!r.ok){$("pw_err").textContent=j.error||"Lỗi";return}$("pwbox").classList.add("hide");alert("Đã đổi mật khẩu. Lần sau đăng nhập bằng mật khẩu mới.")};
+const US={users:[]};
+async function usersLoad(){const st=AUTH.st||{};$("us_setup").classList.toggle("hide",!!st.enabled);$("us_main").classList.toggle("hide",!st.enabled);
+  $("us_nosheet").classList.toggle("hide",!!st.sheet);if(!st.enabled)return;
+  const r=await fetch("/api/auth/users");const j=await r.json().catch(()=>({}));if(!r.ok){$("us_list").innerHTML=`<div class="LỖI">${esc(j.error||"Lỗi")}</div>`;return}
+  US.users=j.users;$("us_src").textContent=st.source==="sheet"?"· lưu trên Google Sheet":"· đang dùng bản sao trên máy (chưa đọc được Google Sheet)";
+  const F_=Object.fromEntries((st.features||[]).map(([k,l])=>[k,l.split(":")[0].split("·")[0].trim()]));
+  $("us_list").innerHTML=`<table class="ut"><tr><th>Nhân viên</th><th>Quyền</th><th>Trạng thái</th><th>Đăng nhập gần nhất</th><th></th></tr>${US.users.map((u,i)=>`<tr>
+   <td><b>${esc(u.name)}</b><div class="muted">${esc(u.email)}</div></td>
+   <td>${u.role==="owner"?'<span class="badge">Chủ – toàn quyền</span>':(u.perms.map(p=>`<span class="pchip">${esc(F_[p]||p)}</span>`).join("")||'<span class="muted">chưa cấp quyền</span>')}</td>
+   <td>${u.active?'<span class="badge">Hoạt động</span>':'<span class="badge bad">Đã khoá</span>'}</td><td class="muted">${esc(u.last_login||"—")}</td>
+   <td style="white-space:nowrap">${u.role==="owner"?`<button class="ghost sm" style="width:auto;margin:0" data-ui="${i}" onclick="usEdit(+this.dataset.ui)">Sửa tên/mật khẩu</button>`:
+    `<button class="ghost sm" style="width:auto;margin:0" data-ui="${i}" onclick="usEdit(+this.dataset.ui)">Sửa quyền</button> <button class="ghost sm" style="width:auto;margin:0" data-ui="${i}" onclick="usToggle(+this.dataset.ui)">${u.active?"Khoá":"Mở khoá"}</button> <button class="ghost sm" style="width:auto;margin:0;color:#ff8a80" data-ui="${i}" onclick="usDel(+this.dataset.ui)">Xoá</button>`}</td></tr>`).join("")}</table>`}
+window.usEdit=i=>{const u=i==null?null:US.users[i],st=AUTH.st,owner=u&&u.role==="owner";const f=$("us_form");f.classList.remove("hide");
+  f.innerHTML=`<b>${u?"Sửa tài khoản "+esc(u.email):"Thêm nhân viên"}</b>
+   <div class="two"><div><label>Email đăng nhập</label><input id="uf_e" type="email" value="${esc(u?u.email:"")}" ${u?"disabled":""}></div><div><label>Tên hiển thị</label><input id="uf_n" value="${esc(u?u.name:"")}"></div></div>
+   <label>${u?"Đặt mật khẩu mới (bỏ trống = giữ nguyên)":"Mật khẩu (≥ 6 ký tự)"}</label><input id="uf_p" type="text" placeholder="${u?"giữ nguyên":"vd: Shop@2026"}" style="max-width:300px">
+   ${owner?"":`<label>Được dùng các mục</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:2px 16px">${(st.features||[]).map(([k,l])=>`<label class="chk" style="margin:2px 0"><input type="checkbox" class="uf_pm" value="${k}" ${u&&u.perms.includes(k)?"checked":""}> ${esc(l)}</label>`).join("")}</div>
+   <div style="margin-top:4px"><a href="#" onclick="document.querySelectorAll('.uf_pm').forEach(c=>c.checked=true);return false">Chọn tất cả</a> · <a href="#" onclick="document.querySelectorAll('.uf_pm').forEach(c=>c.checked=false);return false">Bỏ hết</a></div>`}
+   <div class="frow"><button id="uf_go" style="width:auto">Lưu</button><button class="ghost" style="width:auto" onclick="$('us_form').classList.add('hide')">Huỷ</button><span id="uf_err" class="LỖI"></span></div>`;
+  $("uf_go").onclick=async()=>{const perms=[...document.querySelectorAll(".uf_pm:checked")].map(c=>c.value);
+   const r=await post("/api/auth/user/save",{email:$("uf_e").value,name:$("uf_n").value,password:$("uf_p").value,perms:owner?[]:perms,active:u?u.active:true});
+   const j=await r.json().catch(()=>({}));if(!r.ok){$("uf_err").textContent=j.error||"Lỗi";return}
+   f.classList.add("hide");if(!u)alert(`Đã tạo tài khoản ${j.user.email}. Gửi cho nhân viên email + mật khẩu này (gửi riêng, đừng đăng nhóm chung).`);usersLoad()};
+  f.scrollIntoView({behavior:"smooth"})};
+$("us_add").onclick=()=>usEdit(null);
+window.usToggle=async i=>{const u=US.users[i];if(!confirm(`${u.active?"Khoá":"Mở khoá"} tài khoản ${u.email}?`))return;
+  await post("/api/auth/user/save",{email:u.email,name:u.name,perms:u.perms,active:!u.active});usersLoad()};
+window.usDel=async i=>{const u=US.users[i];if(!confirm(`Xoá hẳn tài khoản ${u.email}?`))return;await post("/api/auth/user/delete",{email:u.email});usersLoad()};
+$("us_ogo").onclick=async()=>{const r=await post("/api/auth/setup",{email:$("us_oe").value,name:$("us_on").value,password:$("us_op").value,password2:$("us_op2").value});
+  const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");return}alert("Đã bật đăng nhập. Anh đang đăng nhập bằng tài khoản chủ – giờ thêm tài khoản cho nhân viên.");await authInit();usersLoad()};
+authInit();
 // ---------- Nhật ký bước chi tiết (kiểu ReelHub)
 const hms=t=>{const d=new Date(t*1000);return d.toTimeString().slice(0,8)};
 const durS=s=>s<60?`${Math.round(s)}s`:`${Math.floor(s/60)}m${String(Math.round(s%60)).padStart(2,"0")}s`;

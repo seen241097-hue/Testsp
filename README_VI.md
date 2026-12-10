@@ -360,3 +360,8 @@ tests/                       kiểm thử
 - Mục **Agent** đã được ẩn khỏi thanh bên.
 
 - 1.3.53: Chỉnh ảnh chỉ dùng **Google Gemini (Nano Banana)** – đã bỏ ChatGPT khỏi phần chỉnh ảnh; dịch mô tả 1688 cũng dùng Gemini. Ảnh chỉnh lưu ở thư mục con `Anh_da_chinh`.
+
+## Tài khoản nội bộ cho nhân viên (1.3.58)
+- Chủ: **👤 Tài khoản nhân viên** → *Tạo tài khoản chủ & bật đăng nhập* (cần nối Google Sheet). Danh sách tài khoản lưu ở tab `_TAI_KHOAN` của Google Sheet (mật khẩu chỉ lưu mã băm PBKDF2).
+- *+ Thêm nhân viên*: email, tên, mật khẩu, tick các mục được dùng (Đăng bài, Acc FB/Page, Nhân sự, Quảng cáo, Tìm video, Tìm sản phẩm, Tìm 1688, Chỉnh ảnh, Tải TikTok/Douyin, Cài đặt). Khoá / mở khoá / xoá / đặt lại mật khẩu bất cứ lúc nào – máy nhân viên nhận trong ~2 phút.
+- Nhân viên: cài app → Cài đặt → *Nhập cấu hình* (file chủ xuất) → màn hình đăng nhập email/mật khẩu → chỉ thấy các mục được cấp. Mỗi người tự đăng nhập Facebook/TikTok/Douyin/1688 của mình trên máy mình. Có *Ghi nhớ đăng nhập* 30 ngày, *Đổi mật khẩu*, *Đăng xuất* ở góc dưới trái.
