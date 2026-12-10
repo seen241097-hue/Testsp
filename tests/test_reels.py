@@ -115,17 +115,20 @@ class TestReelsFlow(Base):
                 super().__init__()
                 self.cta, self.fail = [], True
 
-            def post_video_cta(self, key, page_id, video, caption, title="", page_token="", progress=None):
+            def post_video_cta(self, key, page_id, video, caption, title="", page_token="", progress=None, cta=True,
+                               schedule_ts=0):
                 progress("tai", "doing", "lấy quyền")
                 if self.fail:
                     raise fbb.BrowserError("không lấy được mã Page")
-                progress("dang", "done", "ok")
-                self.cta.append(Path(video).name)
+                progress("hen" if schedule_ts else "dang", "doing", "ok")
+                progress("hen" if schedule_ts else "dang", "done", "ok")
+                self.cta.append((Path(video).name, schedule_ts))
                 return {"url": "u", "video_id": "9"}
 
             def post_video(self, key, page_id, video, caption, headless=True, progress=None):
                 return self.post_reel(key, page_id, video, caption, headless, progress)
         fb = CtaBrowser()
+        self.st.data["settings"]["fb_schedule"] = False                       # phần đầu: app tự đăng đúng giờ
         poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
         later = (now_vn() + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
         poster.batch(["501"], 3, caption_mode="original", publish=True, schedule_start=later, schedule_every=30)
@@ -146,9 +149,27 @@ class TestReelsFlow(Base):
         fb.fail = False
         self.st.set_schedule([q[1]["id"]], "")                                    # bỏ hẹn → đăng ngay
         poster.publish_approved()
-        self.assertEqual(fb.cta, ["v1.mp4"] if q[1]["file"] == "v1.mp4" else [q[1]["file"]])
+        self.assertEqual(fb.cta, [(q[1]["file"], 0)])
         self.assertEqual(self.st.get_item(q[1]["id"])["steps"]["hen"]["st"], "skip")
         self.assertEqual(self.st.get_item(q[2]["id"])["status"], ST_APPROVED)    # vẫn chờ giờ hẹn
+        # Hẹn giờ thẳng trên Facebook: tải lên ngay, Facebook tự đăng (tắt máy được)
+        self.st.data["settings"]["fb_schedule"] = True
+        self.assertEqual(poster.fb_schedule_pending(), 1)
+        c = self.st.get_item(q[2]["id"])
+        self.assertEqual(c["status"], "Đã hẹn trên Facebook")
+        self.assertEqual(c["steps"]["hen"]["st"], "done")
+        self.assertGreater(fb.cta[-1][1], 0)
+        self.assertEqual(poster.fb_schedule_pending(), 0)                         # không hẹn lại lần 2
+        self.assertEqual(poster.publish_approved(), 0)
+        # Không hẹn được → quay về để app tự đăng đúng giờ, không thử lại liên tục
+        self.st.set_schedule([q[0]["id"]], "")
+        self.st.update_item(q[0]["id"], status=ST_APPROVED)
+        self.st.set_schedule([q[0]["id"]], later)
+        fb.fail = True
+        self.assertEqual(poster.fb_schedule_pending(), 0)
+        a = self.st.get_item(q[0]["id"])
+        self.assertEqual((a["status"], a["steps"]["hen"]["st"]), (ST_APPROVED, "error"))
+        self.assertTrue(a.get("fb_sched_fail"))
 
     def test_errors_and_missing_account(self):
         d = self.root / "x"
@@ -347,7 +368,23 @@ class FakeFB(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        FakeFB.posted.append(json.loads(self.rfile.read(n) or b"{}"))
+        raw = self.rfile.read(n) or b"{}"
+        if "/videos" in self.path:                         # Graph API tải video theo từng phần
+            import re as _re
+            f = {m.group(1): m.group(2) for m in _re.finditer(rb'name="([a-z_]+)"\r\n\r\n([^\r]*)\r\n', raw)}
+            f = {k.decode(): v.decode("utf-8", "ignore") for k, v in f.items()}
+            ph = f.get("upload_phase")
+            if ph == "start":
+                FakeFB.size = int(f["file_size"])
+                return self._send(json.dumps({"upload_session_id": "S1", "video_id": "777", "start_offset": "0",
+                                              "end_offset": str(min(FakeFB.size, 8000))}), "application/json")
+            if ph == "transfer":
+                a = int(f["start_offset"]) + min(8000, FakeFB.size - int(f["start_offset"]))
+                return self._send(json.dumps({"start_offset": str(a), "end_offset": str(min(FakeFB.size, a + 8000))}),
+                                  "application/json")
+            FakeFB.posted.append({"finish": f})
+            return self._send(json.dumps({"success": True}), "application/json")
+        FakeFB.posted.append(json.loads(raw))
         self._send("{}", "application/json")
 
 
@@ -419,6 +456,13 @@ class TestRealBrowser(Base):
         s = w.ads_token(f"fb_{UID}")                                     # quyền đọc quảng cáo từ phiên đăng nhập
         self.assertTrue(s["token"].startswith("EAAG"))
         self.assertIn(f"c_user={UID}", s["cookie"])
+        steps = []
+        out = w.post_video_cta(f"fb_{UID}", "501", str(vid), "Có nút nhắn tin", "Tiêu đề", page_token="PAGETOK",
+                               progress=lambda k, st, note="": steps.append((k, st)), schedule_ts=1_900_000_000)
+        fin = FakeFB.posted[-1]["finish"]
+        self.assertEqual((out["video_id"], fin["published"], fin["scheduled_publish_time"]), ("777", "false", "1900000000"))
+        self.assertIn("MESSAGE_PAGE", fin["call_to_action"])
+        self.assertIn(("hen", "done"), steps)
         out = w.post_video(f"fb_{UID}", "602", str(vid), "Video bài viết", headless=True)
         self.assertIn("/602/videos", out["url"])
         self.assertEqual(FakeFB.posted[-1], {"kind": "video", "file": "reel_test.mp4", "caption": "Video bài viết"})

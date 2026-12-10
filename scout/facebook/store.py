@@ -33,6 +33,7 @@ def video_mime(path) -> str:
 
 ST_WRITING, ST_REVIEW, ST_APPROVED, ST_POSTING, ST_DONE, ST_ERROR = (
     "Đang viết nội dung", "Chờ duyệt", "Đã duyệt – chờ đăng", "Đang đăng", "Đã đăng", "Lỗi")
+ST_FBSCHED = "Đã hẹn trên Facebook"     # video đã tải lên, Facebook tự đăng đúng giờ (tắt máy được)
 
 DEFAULT_PAGE_SETTINGS = {
     "folder": "", "recursive": False, "rights_ok": False, "enabled": True,
@@ -45,7 +46,7 @@ DEFAULT_PAGE_SETTINGS = {
 }
 DATE_DIR_RE = re.compile(r"(?<!\d)(\d{1,2})[-._ ](\d{1,2})[-._ ](\d{4}|\d{2})(?!\d)")
 DEFAULT_SETTINGS = {"caption_variants": 4, "gap_jitter": True, "shuffle_pages": True, "daily_all_pages": True, "daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
-                    "browser_visible": False, "msg_link": True, "msg_button": True}
+                    "browser_visible": False, "msg_link": True, "msg_button": True, "fb_schedule": True}
 
 
 def fingerprint(path: str | Path) -> str:
@@ -412,10 +413,11 @@ class Store:
         n = 0
         with self.lock:
             for i, q in enumerate([q for q in self.data["queue"] if q["id"] in set(ids)]):
-                if q["status"] in (ST_POSTING, ST_DONE):
+                if q["status"] in (ST_POSTING, ST_DONE, ST_FBSCHED):
                     continue
                 when = (base + timedelta(minutes=i * max(0, int(every_min or 0)))).strftime("%Y-%m-%d %H:%M") if base else ""
                 q["scheduled_at"] = when
+                q.pop("fb_sched_fail", None)
                 q.setdefault("steps", {})["lich"] = {
                     "st": "done", "note": f"Hẹn đăng lúc {when[11:]} ngày {when[8:10]}/{when[5:7]}" if when else "Đăng ngay khi tới lượt",
                     "at": fmt_vn(now_vn())}
@@ -437,7 +439,7 @@ class Store:
                 if q["id"] not in ids:
                     keep.append(q)
                     continue
-                if q["status"] in (ST_POSTING, ST_DONE, ST_WRITING):
+                if q["status"] in (ST_POSTING, ST_DONE, ST_WRITING, ST_FBSCHED):
                     skipped += 1
                     keep.append(q)
                     continue
@@ -455,10 +457,10 @@ class Store:
             self.save()
         return {"ok": True, "done": n, "skipped": skipped}
 
-    def mark_posted(self, item: dict, video_id: str, url: str, by: str = ""):
+    def mark_posted(self, item: dict, video_id: str, url: str, by: str = "", status: str = ST_DONE):
         with self.lock:
             page = self.data["pages"].get(item["page_id"], {})
             self.data["posted"].setdefault(item["fingerprint"], []).append(
                 {"page_id": item["page_id"], "at": fmt_vn(now_vn()), "video_id": video_id, "file": item["file"], "by": by,
                  "poster": page.get("poster", ""), "owner": page.get("owner", ""), "method": page.get("method", "api")})
-            self.update_item(item["id"], status=ST_DONE, posted_at=fmt_vn(now_vn()), video_id=video_id, url=url, error="")
+            self.update_item(item["id"], status=status, posted_at=fmt_vn(now_vn()), video_id=video_id, url=url, error="")

@@ -756,6 +756,8 @@ class Handler(BaseHTTPRequestHandler):
                 n = st.set_schedule(body.get("ids") or [], str(body.get("start") or ""), int(body.get("every") or 0))
                 if body.get("approve"):
                     st.bulk_items(body.get("ids") or [], "approve")
+                    if st.data["settings"].get("fb_schedule", True):
+                        _fb_bg("Hẹn giờ trên Facebook", fbs.poster().fb_schedule_pending)
                 return self._send(200, {"ok": True, "done": n})
             if action == "browser/show":
                 aid = body["account_id"]
@@ -837,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "settings":
                 with st.lock:
                     S = st.data["settings"]
-                    for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link", "msg_button", "hide_monetized",
+                    for k in ("no_cross_page_dupes", "trash_posted", "browser_visible", "msg_link", "msg_button", "fb_schedule", "hide_monetized",
                               "daily_on", "daily_rights_ok", "daily_all_pages", "gap_jitter", "shuffle_pages"):
                         if k in body:
                             S[k] = bool(body[k])
@@ -1350,6 +1352,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <label class="chk"><input type="checkbox" id="lm_trash"> Video đã đăng thành công thì chuyển vào Thùng rác</label>
   <label class="chk"><input type="checkbox" id="lm_vis"> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</label>
   <label class="chk"><input type="checkbox" id="lm_msg"> Thêm dòng "📩 Nhắn tin cho shop: m.me/…" cuối mô tả</label>
+  <label class="chk"><input type="checkbox" id="lm_fbs"> <b>Hẹn giờ thẳng trên Facebook</b>: bài hẹn giờ (Video dạng bài viết, hẹn ≥ 12 phút nữa) được tải lên ngay và đặt lịch trên Meta – <b>Facebook tự đăng, tắt máy được</b>. Reels vẫn do app đăng đúng giờ (cần mở máy).</label>
   <label class="chk"><input type="checkbox" id="lm_btn"> Gắn nút <b>Gửi tin nhắn</b> (Messenger) dưới video – áp dụng cho <b>Video dạng bài viết</b> (Reels không có nút này)</label>
   <label class="chk"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label>
   <label class="chk"><input type="checkbox" id="lm_money"> Bỏ Page đang bật kiếm tiền khỏi đăng bài (không hiện ở Tạo bài đăng, lịch và Agent bỏ qua)</label>
@@ -1695,7 +1698,7 @@ async function fbpost(a,b){const r=await post("/api/fb/"+a,b||{});const j=await 
 async function loadFb(){const r=await (await fetch("/api/fb")).json();F.data=r;renderFb();
   clearTimeout(F.timer);if(!$("v_fb").classList.contains("hide"))F.timer=setTimeout(loadFb,r.busy.length?2500:8000)}
 window.errHtml=e=>esc(e).replace(/\(ảnh chụp: ([^)]*?([^\\/)]+\.png))\)/g,(m,full,f)=>`<a href="/api/fb/shot/${encodeURIComponent(f)}" target="_blank" style="color:#7cc4ff">[Xem ảnh lỗi]</a>`);
-const stc=s=>s==="Đã đăng"?"done":s==="Lỗi"?"err":s.startsWith("Đã duyệt")?"appr":s==="Chờ duyệt"?"rev":"";
+const stc=s=>s==="Đã đăng"||s==="Đã hẹn trên Facebook"?"done":s==="Lỗi"?"err":s.startsWith("Đã duyệt")?"appr":s==="Chờ duyệt"?"rev":"";
 function renderFb(){const d=F.data;if(!d)return;
   $("topbusy").textContent=d.busy.length?"⟳ "+d.busy.join(" · "):(d.browser.current?"⟳ "+d.browser.current:"");
   $("topstat").textContent=`Acc FB: ${d.accounts.length} tài khoản · quản lý ${d.pages.length} Page`;
@@ -1706,7 +1709,7 @@ function renderFb(){const d=F.data;if(!d)return;
   if(vis("fb_pages")){const focused=document.activeElement&&document.activeElement.closest(".pg");if(!focused)$("pagelist").innerHTML=d.pages.length?d.pages.map(pageCard).join(""):"Chưa có Page. Vào \"Tài khoản Facebook\" để kết nối."}
   if(vis("fb_queue")){const focused=document.activeElement&&document.activeElement.closest(".qi");if(!focused){
     const q=d.queue.filter(x=>!F.qf||x.status===F.qf);const live=new Set(d.queue.map(x=>x.id));[...F.qsel].forEach(i=>live.has(i)||F.qsel.delete(i));
-    const sel=q.filter(x=>F.qsel.has(x.id)).length,can=q.filter(x=>!["Đã đăng","Đang đăng","Đang viết nội dung"].includes(x.status)).length;
+    const sel=q.filter(x=>F.qsel.has(x.id)).length,can=q.filter(x=>!["Đã đăng","Đang đăng","Đang viết nội dung","Đã hẹn trên Facebook"].includes(x.status)).length;
     $("qb_lbl").textContent=sel?`Đã chọn ${sel}/${can} bài`:`Chọn tất cả (${can} bài)`;$("qb_all").checked=!!can&&sel===can;
     $("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
   $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
@@ -1739,7 +1742,7 @@ const STEPS=[["chon","Chọn video"],["lich","Lên lịch"],["tai","Tải video 
 function stepsHtml(q){const s=q.steps||{};return `<div class="steps">${STEPS.map(([k,l],i)=>{const x=s[k]||{};
   return `<span class="sp ${esc(x.st||"")}" title="${esc((x.note||"")+(x.at?" · "+x.at:""))}">${x.st==="done"?"✓":x.st==="error"?"✕":x.st==="doing"?"⟳":i+1} ${l}</span>`}).join("")}</div>`}
 const dtl=v=>v?v.replace(" ","T"):"";
-function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==="Đang đăng"||q.status==="Đang viết nội dung";
+function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==="Đã hẹn trên Facebook"||q.status==="Đang đăng"||q.status==="Đang viết nội dung";
  return `<div class="qi" data-id="${id}"><div>${locked?"":`<label class="chk" style="margin:0 0 6px;font-size:13px"><input type="checkbox" data-qs="${id}" ${F.qsel.has(q.id)?"checked":""}> Chọn bài này</label>`}<input id="qt_${id}" value="${esc(q.title)}" placeholder="Tiêu đề video" ${locked?"disabled":""}>
   <textarea id="qc_${id}" style="margin-top:6px" ${locked?"disabled":""}>${esc(q.caption)}</textarea>
   ${stepsHtml(q)}
@@ -1750,7 +1753,7 @@ function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==
   ${q.script?`<details style="margin-top:6px"><summary>🎬 Kịch bản theo cảnh (ChatGPT)</summary><div class="muted" style="white-space:pre-wrap;font-size:13px;margin-top:4px">${esc(q.script)}</div></details>`:""}</div>
   <div class="qside">${q.writer?`<div class="muted" style="font-size:12px">✍ ${esc(q.writer)}</div>`:""}<span class="st2 ${stc(q.status)}">${esc(q.status)}</span><div style="margin-top:6px"><b>${esc(q.page_name)}</b></div>
    <div class="muted" title="${esc(q.path)}">🎬 ${esc(q.file)}</div><div class="muted">Tạo ${esc(q.created)}${q.created_by?" · "+esc(q.created_by):""}</div>
-   ${q.scheduled_at&&q.status!=="Đã đăng"?`<div style="margin-top:4px"><span class="badge mid">⏰ Hẹn ${esc(q.scheduled_at.slice(11))} · ${esc(q.scheduled_at.slice(8,10))}/${esc(q.scheduled_at.slice(5,7))}</span></div>`:""}
+   ${q.scheduled_at&&q.status==="Đã hẹn trên Facebook"?`<div style="margin-top:4px"><span class="badge">📅 Facebook tự đăng lúc ${esc(q.scheduled_at.slice(11))} · ${esc(q.scheduled_at.slice(8,10))}/${esc(q.scheduled_at.slice(5,7))} – tắt máy được</span></div>`:""}${q.scheduled_at&&q.status!=="Đã đăng"&&q.status!=="Đã hẹn trên Facebook"?`<div style="margin-top:4px"><span class="badge mid">⏰ Hẹn ${esc(q.scheduled_at.slice(11))} · ${esc(q.scheduled_at.slice(8,10))}/${esc(q.scheduled_at.slice(5,7))}</span></div>`:""}
    ${q.url?`<div><a href="${esc(q.url)}" target="_blank" rel="noopener">Xem bài đã đăng ↗</a></div>`:""}
    ${q.error?`<div class="${q.status==="Lỗi"?"LỖI":"muted"}" style="font-size:12px;margin-top:4px">${errHtml(q.error)}</div>`:""}
    ${locked?"":`<button onclick="fbItem('${id}',{approve:1})">${q.status.startsWith("Đã duyệt")?"Lưu sửa":"Duyệt"}</button>
@@ -1772,7 +1775,7 @@ window.fbRescan=async id=>{const j=await fbpost("rescan",{account_id:id});
   alert(j.background?"Đang quét Page bằng Google Chrome (1–3 phút với nhiều Page). Kết quả hiện ngay dưới tên tài khoản và ở Tiến trình → Hoạt động.":`Đã quét: ${j.pages} Page (${j.new_pages} Page mới)`);loadFb()};
 window.fbDelAcc=async id=>{if(!confirm("Xóa tài khoản này khỏi app? (cài đặt thư mục của các Page được giữ lại)"))return;await fbpost("account/delete",{account_id:id});loadFb()};
 $("qlist").addEventListener("change",e=>{const id=e.target.dataset.qs;if(!id)return;e.target.checked?F.qsel.add(id):F.qsel.delete(id);renderFb()});
-const qVisible=()=>F.data.queue.filter(x=>(!F.qf||x.status===F.qf)&&!["Đã đăng","Đang đăng","Đang viết nội dung"].includes(x.status));
+const qVisible=()=>F.data.queue.filter(x=>(!F.qf||x.status===F.qf)&&!["Đã đăng","Đang đăng","Đang viết nội dung","Đã hẹn trên Facebook"].includes(x.status));
 $("qb_all").onchange=e=>{qVisible().forEach(x=>e.target.checked?F.qsel.add(x.id):F.qsel.delete(x.id));renderFb()};
 async function qBulk(op,ids,msg,empty){if(!ids.length){alert(empty||"Chưa chọn bài nào – tick ô 'Chọn bài này' hoặc 'Chọn tất cả'");return}
   if(op==="unapprove"){const pend=ids.filter(i=>(F.data.queue.find(x=>x.id===i)||{}).status==="Chờ duyệt").length;
@@ -2036,9 +2039,9 @@ $("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Thời điể
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="lich_dang.csv";a.click()};
 // Giới hạn
 function renderLimits(d){F.limLoaded=true;const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
-  $("lm_trash").checked=!!s.trash_posted;$("lm_var").value=s.caption_variants||4;$("lm_jit").checked=s.gap_jitter!==false;$("lm_shuf").checked=s.shuffle_pages!==false;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false;$("lm_btn").checked=s.msg_button!==false}
+  $("lm_trash").checked=!!s.trash_posted;$("lm_var").value=s.caption_variants||4;$("lm_jit").checked=s.gap_jitter!==false;$("lm_shuf").checked=s.shuffle_pages!==false;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false;$("lm_btn").checked=s.msg_button!==false;$("lm_fbs").checked=s.fb_schedule!==false}
 $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_max").value,gap_sec:$("lm_gap").value,trash_posted:$("lm_trash").checked,
-  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,msg_button:$("lm_btn").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
+  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,msg_button:$("lm_btn").checked,fb_schedule:$("lm_fbs").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
 // Tiến trình
 function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=tot?Math.round((b.done+b.error)/tot*100)+"%":"0";
   $("pg_sum").innerHTML=tot?`<b>${b.done+b.error}/${tot} bài</b> · <span style="color:var(--acc)">${b.done} đã đăng</span> · <span class="LỖI">${b.error} lỗi</span> · ${b.waiting} đang chờ · bắt đầu ${esc(b.started)}${b.by?" bởi "+esc(b.by):""}`:"Chưa có đợt đăng nào. Vào Post bài → Tạo bài đăng.";
@@ -2049,7 +2052,7 @@ function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=to
   const wait=d.queue.filter(x=>x.status.startsWith("Đã duyệt"));
   wait.sort((a,b)=>(a.scheduled_at||"").localeCompare(b.scheduled_at||""));
   $("pg_wait").innerHTML=wait.slice(0,30).map(x=>`<div class="li"><b>${esc(x.page_name)}</b> · ${esc(x.file)}${x.scheduled_at?` <span class="badge mid">⏰ ${esc(x.scheduled_at.slice(11))} ${esc(x.scheduled_at.slice(8,10))}/${esc(x.scheduled_at.slice(5,7))}</span>`:` <span class="muted">· chờ lượt</span>`}</div>`).join("")||'<div style="text-align:center;padding:20px">Hàng chờ trống</div>';
-  const done=d.queue.filter(x=>x.status==="Đã đăng"||x.status==="Lỗi").sort((a,b)=>(b.posted_at||b.created).localeCompare(a.posted_at||a.created));
+  const done=d.queue.filter(x=>x.status==="Đã đăng"||x.status==="Lỗi"||x.status==="Đã hẹn trên Facebook").sort((a,b)=>(b.posted_at||b.created).localeCompare(a.posted_at||a.created));
   $("pg_done").innerHTML=done.slice(0,20).map(x=>`<div class="li"><span class="st2 ${stc(x.status)}">${esc(x.status)}</span> <b>${esc(x.page_name)}</b> · ${esc(x.file)} ${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">↗</a>`:""}${stepsHtml(x)}${x.error?`<small class="LỖI">${errHtml(x.error.slice(0,400))}</small>`:""}</div>`).join("")||'<div style="text-align:center;padding:20px">Chưa có bài nào xong</div>';}
 
 // ---------------- Chỉ dùng trên Google Chrome

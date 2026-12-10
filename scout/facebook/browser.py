@@ -433,7 +433,7 @@ class BrowserWorker:
         inp.first.set_input_files(video)
 
     def post_video_cta(self, key: str, page_id: str, video: str, caption: str, title: str = "",
-                       page_token: str = "", progress=None) -> dict:
+                       page_token: str = "", progress=None, cta: bool = True, schedule_ts: int = 0) -> dict:
         """Video dạng BÀI VIẾT có nút 'Gửi tin nhắn' (Messenger) – đăng qua Graph API bằng phiên đăng nhập của Chrome.
         Trình soạn Business Suite không có nút này, nên app tải video lên theo từng phần rồi gắn call_to_action."""
         prog = progress or (lambda *a, **k: None)
@@ -474,12 +474,26 @@ class BrowserWorker:
                                                        "buffer": chunk}})
                         a, b = int(r["start_offset"]), int(r["end_offset"])
                 prog("tai", "done", "Đã tải video lên (100%)")
-                prog("dang", "doing", "Đăng bài kèm nút Gửi tin nhắn")
-                post({"upload_phase": "finish", "upload_session_id": sess, "description": caption, "title": title[:250],
-                      "published": "true",
-                      "call_to_action": '{"type":"MESSAGE_PAGE","value":{"app_destination":"MESSENGER"}}'})
-                prog("dang", "done", "Facebook đã nhận bài")
-                prog("xacnhan", "done", "Có nút Gửi tin nhắn")
+                form = {"upload_phase": "finish", "upload_session_id": sess, "description": caption, "title": title[:250]}
+                if cta:
+                    form["call_to_action"] = '{"type":"MESSAGE_PAGE","value":{"app_destination":"MESSENGER"}}'
+                if schedule_ts:
+                    form.update(published="false", scheduled_publish_time=str(int(schedule_ts)))
+                    prog("hen", "doing", "Đặt lịch đăng trên Facebook")
+                else:
+                    form["published"] = "true"
+                    prog("dang", "doing", "Đăng bài" + (" kèm nút Gửi tin nhắn" if cta else ""))
+                post(form)
+                if schedule_ts:
+                    from datetime import datetime
+                    from ..util import VN_TZ
+                    t = datetime.fromtimestamp(int(schedule_ts), VN_TZ)
+                    prog("hen", "done", f"Đã hẹn trên Facebook lúc {t:%H:%M %d/%m} – Facebook tự đăng, tắt máy cũng được")
+                    prog("dang", "wait", f"Facebook sẽ đăng lúc {t:%H:%M}")
+                    prog("xacnhan", "wait", "Kiểm tra sau giờ hẹn ở Business Suite → Nội dung đã lên lịch")
+                else:
+                    prog("dang", "done", "Facebook đã nhận bài")
+                    prog("xacnhan", "done", "Có nút Gửi tin nhắn" if cta else "Đăng xong")
                 return {"url": f"https://www.facebook.com/{page_id}/videos/{vid}" if vid else
                         f"https://www.facebook.com/{page_id}/videos/", "video_id": vid}
             finally:

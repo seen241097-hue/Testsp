@@ -15,7 +15,7 @@ from pathlib import Path
 from ..util import fmt_vn, now_vn
 from . import content as content_mod
 from .graph import Graph, GraphError, messenger_link
-from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_POSTING, ST_REVIEW, ST_WRITING, Store
+from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_POSTING, ST_REVIEW, ST_WRITING, ST_FBSCHED, Store
 
 GAP_BETWEEN_POSTS_SEC = int(os.environ.get("SCOUT_FB_GAP_SEC", "20"))   # giãn cách giữa 2 bài để tránh bị coi là spam
 
@@ -263,6 +263,68 @@ class Poster:
         n = len(self.store.posted_on_day(page_id, today))
         return f"đã đăng {n}/{cap} bài hôm nay" if n >= cap else ""
 
+    # ---------------- hẹn giờ ngay trên Facebook (tắt máy được)
+    def fb_schedule_pending(self, now=None) -> int:
+        """Bài 'Video dạng bài viết' có giờ hẹn ≥ 12 phút nữa: tải lên ngay và đặt lịch trên Facebook."""
+        from datetime import datetime, timedelta
+        from ..util import VN_TZ
+        if not self.store.data["settings"].get("fb_schedule", True):
+            return 0
+        now = now or now_vn()
+        br = self.browser
+        if br is None:
+            from .browser import worker
+            br = worker()
+        if not hasattr(br, "post_video_cta"):
+            return 0
+        n = 0
+        with self.busy:
+            for q in [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED and q.get("scheduled_at")
+                      and not q.get("fb_sched_fail")]:
+                page = self.store.data["pages"].get(q["page_id"]) or {}
+                kind = q.get("post_type") or page.get("post_type") or "reel"
+                if page.get("method") != "browser" or kind == "reel" or not page.get("browser_account"):
+                    continue
+                t = datetime.strptime(q["scheduled_at"], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+                if t < now + timedelta(minutes=12) or t > now + timedelta(days=29):
+                    continue
+                cur = self.store.get_item(q["id"])
+                if not cur or cur["status"] != ST_APPROVED or not Path(cur["path"]).exists():
+                    continue
+                n += self._fb_schedule_one(cur, page, br, t)
+        return n
+
+    def _fb_schedule_one(self, item: dict, page: dict, br, t) -> int:
+        acc = self.store.data["accounts"].get(page["browser_account"]) or {}
+        key = acc.get("browser_key") or f"fb_{page['browser_account']}"
+        sent = {"finish": False}
+
+        def progress(k, st, note=""):
+            if k == "hen" and st == "doing":
+                sent["finish"] = True
+            self.store.set_step(item["id"], k, st, note)
+        self.store.update_item(item["id"], status=ST_POSTING, error="")
+        self.store.set_step(item["id"], "hen", "doing", f"Tải lên trước rồi hẹn {t:%H:%M} trên Facebook")
+        try:
+            res = br.post_video_cta(key, page["id"], item["path"], item.get("caption") or "", item.get("title") or "",
+                                    page_token=self.store.page_token(page["id"]) or "", progress=progress,
+                                    cta=bool(self.store.data["settings"].get("msg_button", True)),
+                                    schedule_ts=int(t.timestamp()))
+            self.store.mark_posted(item, res.get("video_id", ""), res.get("url", ""), self.user, status=ST_FBSCHED)
+            self._event(f"{page['name']}: đã hẹn {item['file']} lúc {t:%H:%M %d/%m} trên Facebook (Facebook tự đăng)")
+            return 1
+        except Exception as e:  # noqa: BLE001
+            if sent["finish"]:
+                self._fail_step(item["id"], str(e))
+                self.store.update_item(item["id"], status=ST_ERROR, error=f"Không rõ đã hẹn được chưa – kiểm tra Business Suite → "
+                                       f"Nội dung đã lên lịch trước khi hẹn lại ({e})")
+                return 0
+            self.store.update_item(item["id"], status=ST_APPROVED, fb_sched_fail=str(e)[:300])
+            self.store.set_step(item["id"], "hen", "error", f"Không hẹn được trên Facebook ({str(e)[:120]}) – app sẽ tự đăng lúc "
+                                f"{t:%H:%M}, cần để máy mở")
+            self._event(f"{page['name']}: không hẹn được {item['file']} trên Facebook – {e}. App tự đăng đúng giờ.", "LỖI")
+            return 0
+
     def due_scheduled(self, now=None) -> list[dict]:
         hm = (now or now_vn()).strftime("%Y-%m-%d %H:%M")
         return [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED and q.get("scheduled_at")
@@ -339,6 +401,8 @@ class Poster:
                 except Exception as e:  # noqa: BLE001
                     self._event(f"{page.get('name')}: {e}", "LỖI")
         if publish and ids:
+            if schedule_start:
+                self.fb_schedule_pending()
             self.publish_approved()
         return {"items": len(ids)}
 
@@ -408,6 +472,11 @@ class Poster:
                     self.run_due()
                 except Exception:  # noqa: BLE001
                     self._event("Lịch tự đăng lỗi: " + traceback.format_exc(limit=2), "LỖI")
+                try:
+                    if not self.busy.locked():
+                        self.fb_schedule_pending()
+                except Exception:  # noqa: BLE001
+                    self._event("Hẹn trên Facebook lỗi: " + traceback.format_exc(limit=2), "LỖI")
                 try:
                     if self.due_scheduled() and not self.busy.locked():
                         self.publish_approved(due_only=True)
