@@ -283,7 +283,9 @@ class Poster:
                       and not q.get("fb_sched_fail")]:
                 page = self.store.data["pages"].get(q["page_id"]) or {}
                 kind = q.get("post_type") or page.get("post_type") or "reel"
-                if page.get("method") != "browser" or kind == "reel" or not page.get("browser_account"):
+                if page.get("method") != "browser" or not page.get("browser_account"):
+                    continue
+                if kind == "reel" and not hasattr(br, "post_reel_api"):
                     continue
                 t = datetime.strptime(q["scheduled_at"], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
                 if t < now + timedelta(minutes=12) or t > now + timedelta(days=29):
@@ -305,11 +307,17 @@ class Poster:
             self.store.set_step(item["id"], k, st, note)
         self.store.update_item(item["id"], status=ST_POSTING, error="")
         self.store.set_step(item["id"], "hen", "doing", f"Tải lên trước rồi hẹn {t:%H:%M} trên Facebook")
+        kind = item.get("post_type") or page.get("post_type") or "reel"
         try:
-            res = br.post_video_cta(key, page["id"], item["path"], item.get("caption") or "", item.get("title") or "",
-                                    page_token=self.store.page_token(page["id"]) or "", progress=progress,
-                                    cta=bool(self.store.data["settings"].get("msg_button", True)),
-                                    schedule_ts=int(t.timestamp()))
+            if kind == "reel":
+                res = br.post_reel_api(key, page["id"], item["path"], item.get("caption") or "",
+                                       page_token=self.store.page_token(page["id"]) or "", progress=progress,
+                                       schedule_ts=int(t.timestamp()))
+            else:
+                res = br.post_video_cta(key, page["id"], item["path"], item.get("caption") or "", item.get("title") or "",
+                                        page_token=self.store.page_token(page["id"]) or "", progress=progress,
+                                        cta=bool(self.store.data["settings"].get("msg_button", True)),
+                                        schedule_ts=int(t.timestamp()))
             self.store.mark_posted(item, res.get("video_id", ""), res.get("url", ""), self.user, status=ST_FBSCHED)
             self._event(f"{page['name']}: đã hẹn {item['file']} lúc {t:%H:%M %d/%m} trên Facebook (Facebook tự đăng)")
             return 1

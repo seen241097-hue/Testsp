@@ -127,6 +127,9 @@ class TestReelsFlow(Base):
 
             def post_video(self, key, page_id, video, caption, headless=True, progress=None):
                 return self.post_reel(key, page_id, video, caption, headless, progress)
+
+            def post_reel_api(self, key, page_id, video, caption, page_token="", progress=None, schedule_ts=0):
+                return self.post_video_cta(key, page_id, video, caption, "", page_token, progress, False, schedule_ts)
         fb = CtaBrowser()
         self.st.data["settings"]["fb_schedule"] = False                       # phần đầu: app tự đăng đúng giờ
         poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
@@ -369,6 +372,17 @@ class FakeFB(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) or b"{}"
+        if "/video_reels" in self.path:                    # Reels API: start / finish (form urlencoded)
+            from urllib.parse import parse_qs
+            f = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+            if f.get("upload_phase") == "start":
+                return self._send(json.dumps({"video_id": "R9", "upload_url": f"http://127.0.0.1:{self.server.server_port}/rupload/R9"}),
+                                  "application/json")
+            FakeFB.posted.append({"reel_finish": f})
+            return self._send(json.dumps({"success": True}), "application/json")
+        if self.path.startswith("/rupload/"):
+            FakeFB.posted.append({"rupload": len(raw), "auth": self.headers.get("Authorization")})
+            return self._send(json.dumps({"success": True}), "application/json")
         if "/videos" in self.path:                         # Graph API tải video theo từng phần
             import re as _re
             f = {m.group(1): m.group(2) for m in _re.finditer(rb'name="([a-z_]+)"\r\n\r\n([^\r]*)\r\n', raw)}
@@ -463,6 +477,11 @@ class TestRealBrowser(Base):
         self.assertEqual((out["video_id"], fin["published"], fin["scheduled_publish_time"]), ("777", "false", "1900000000"))
         self.assertIn("MESSAGE_PAGE", fin["call_to_action"])
         self.assertIn(("hen", "done"), steps)
+        out = w.post_reel_api(f"fb_{UID}", "501", str(vid), "Reels hẹn giờ", page_token="PAGETOK", schedule_ts=1_900_000_000)
+        self.assertEqual(out["video_id"], "R9")
+        self.assertEqual(FakeFB.posted[-2], {"rupload": vid.stat().st_size, "auth": "OAuth PAGETOK"})
+        fin = FakeFB.posted[-1]["reel_finish"]
+        self.assertEqual((fin["video_state"], fin["scheduled_publish_time"], fin["description"]), ("SCHEDULED", "1900000000", "Reels hẹn giờ"))
         out = w.post_video(f"fb_{UID}", "602", str(vid), "Video bài viết", headless=True)
         self.assertIn("/602/videos", out["url"])
         self.assertEqual(list(w._ctxs), [f"fb_{UID}"])                    # 1 Chrome cho tài khoản, dùng lại cho mọi việc

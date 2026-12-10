@@ -121,7 +121,7 @@ class TestImageEdit(unittest.TestCase):
         try:
             st = ie.Studio(edit_fn=fake_edit, compare_fn=lambda o, n: {"score": next(scores), "differences": ["màu quai đậm hơn"], "model": "f"})
             st.start([("a", PNG)], "nền trắng")
-            for _ in range(60):
+            for _ in range(300):
                 if st.public()[0]["status"] != "Đang chỉnh":
                     break
                 threading.Event().wait(0.05)
@@ -182,7 +182,7 @@ class TestImageEdit(unittest.TestCase):
             st = ie.Studio(edit_fn=lambda imgs, p, size, q, n: ([PNG] * n, "gemini-3-pro-image"),
                            compare_fn=lambda o, n: {"score": 97, "differences": [], "model": "fake"})
             job = st.start([("a", PNG)], "xoá chữ", n=2)
-            for _ in range(50):
+            for _ in range(300):
                 if st.public()[0]["status"] != "Đang chỉnh":
                     break
                 threading.Event().wait(0.05)

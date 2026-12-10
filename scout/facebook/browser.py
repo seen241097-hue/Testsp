@@ -591,6 +591,68 @@ class BrowserWorker:
                 self._close(key, ctx, page)
         return self.call(f"Đăng bài viết có nút Gửi tin nhắn · {Path(video).name}", run)
 
+    def post_reel_api(self, key: str, page_id: str, video: str, caption: str, page_token: str = "", progress=None,
+                      schedule_ts: int = 0) -> dict:
+        """Reels qua Graph API (start → tải lên rupload → finish) bằng phiên Chrome của tài khoản.
+        schedule_ts > 0: Facebook tự đăng đúng giờ (video_state=SCHEDULED) – tắt máy được."""
+        prog = progress or (lambda *a, **k: None)
+
+        def run():
+            ctx = self._open(key, headless=True)
+            page = self._tab(ctx)
+            try:
+                prog("tai", "doing", "Lấy quyền đăng của Page từ phiên đăng nhập")
+                tok = page_token
+                if not tok:
+                    utok = self._find_token(page)
+                    if not utok:
+                        raise BrowserError("Không lấy được quyền đăng của Page để hẹn Reels")
+                    tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
+                if not tok:
+                    raise BrowserError("Tài khoản không có quyền đăng Reels qua API cho Page này (thiếu mã Page)")
+
+                def call(url, form):
+                    r = page.request.post(url, form={**form, "access_token": tok}, timeout=600000)
+                    data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
+                    if not r.ok or "error" in data or data.get("success") is False:
+                        raise BrowserError(f"Facebook từ chối: {(data.get('error') or {}).get('message') or data or r.status}")
+                    return data
+                st = call(f"{GRAPH}/{page_id}/video_reels", {"upload_phase": "start"})
+                vid = st.get("video_id")
+                if not vid:
+                    raise BrowserError(f"Facebook không cấp mã tải Reels: {st}")
+                size = Path(video).stat().st_size
+                prog("tai", "doing", f"Đang tải {Path(video).name} lên Facebook ({size // 1048576} MB)")
+                up_url = st.get("upload_url") or f"https://rupload.facebook.com/video-upload/{GRAPH.rsplit('/', 1)[-1]}/{vid}"
+                r = page.request.post(up_url, data=Path(video).read_bytes(), timeout=1800000,
+                                      headers={"Authorization": f"OAuth {tok}", "offset": "0", "file_size": str(size)})
+                data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
+                if not r.ok or data.get("success") is False:
+                    raise BrowserError(f"Tải Reels lên Facebook thất bại: {data or r.status}")
+                prog("tai", "done", "Đã tải video lên (100%)")
+                form = {"upload_phase": "finish", "video_id": vid, "description": caption}
+                if schedule_ts:
+                    form.update(video_state="SCHEDULED", scheduled_publish_time=str(int(schedule_ts)))
+                    prog("hen", "doing", "Đặt lịch Reels trên Facebook")
+                else:
+                    form["video_state"] = "PUBLISHED"
+                    prog("dang", "doing", "Đăng Reels")
+                call(f"{GRAPH}/{page_id}/video_reels", form)
+                if schedule_ts:
+                    from datetime import datetime
+                    from ..util import VN_TZ
+                    t = datetime.fromtimestamp(int(schedule_ts), VN_TZ)
+                    prog("hen", "done", f"Đã hẹn Reels trên Facebook lúc {t:%H:%M %d/%m} – Facebook tự đăng, tắt máy cũng được")
+                    prog("dang", "wait", f"Facebook sẽ đăng lúc {t:%H:%M}")
+                    prog("xacnhan", "wait", "Kiểm tra sau giờ hẹn ở Business Suite → Nội dung → Đã lên lịch")
+                else:
+                    prog("dang", "done", "Facebook đã nhận Reels")
+                    prog("xacnhan", "done", "Đăng xong")
+                return {"url": f"https://www.facebook.com/reel/{vid}", "video_id": vid}
+            finally:
+                self._close(key, ctx, page)
+        return self.call(f"Hẹn Reels · {Path(video).name}" if schedule_ts else f"Đăng Reels (API) · {Path(video).name}", run)
+
     # ------------------------------------------------------------------ xem trực tiếp trong app
     def _snap(self, key: str, page, force: bool = False):
         """Chụp khung hình cho màn hình 'Trình duyệt' trong app (chỉ khi đang mở xem tài khoản đó)."""

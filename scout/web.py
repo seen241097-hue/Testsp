@@ -1407,7 +1407,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
      <label class="chk" style="margin:0"><input type="checkbox" id="qs_next" checked> Page nhiều bài hơn số khung → sang <b>ngày hôm sau</b> cùng khung giờ</label>
      <select id="qs_scope" class="sm" style="width:auto;margin:0"></select>
      <button id="qs_go" style="width:auto;margin:0 0 0 auto;padding:8px 16px">Áp dụng khung giờ cho các Page đã chọn</button></div>
-    <div class="muted" style="font-size:12.5px;margin-top:6px">Mỗi Page: video thứ 1 → khung 1, video 2 → khung 2… (xếp theo tên video nên mọi Page cùng thứ tự). Bài được duyệt luôn; Video dạng bài viết hẹn ≥ 12 phút sẽ được đặt lịch thẳng trên Facebook (tắt máy được).</div>
+    <div class="muted" style="font-size:12.5px;margin-top:6px">Mỗi Page: video thứ 1 → khung 1, video 2 → khung 2… (xếp theo tên video nên mọi Page cùng thứ tự). Bài được duyệt luôn; Bài hẹn ≥ 12 phút (Reels và video bài viết) sẽ được tải lên và đặt lịch thẳng trên Facebook (tắt máy được).</div>
    </div>
   <div id="qlist" style="margin-top:12px"></div>
  </section>
@@ -1494,7 +1494,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <label class="chk"><input type="checkbox" id="lm_trash"> Video đã đăng thành công thì chuyển vào Thùng rác</label>
   <label class="chk"><input type="checkbox" id="lm_vis"> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</label>
   <label class="chk"><input type="checkbox" id="lm_msg"> Thêm dòng "📩 Nhắn tin cho shop: m.me/…" cuối mô tả</label>
-  <label class="chk"><input type="checkbox" id="lm_fbs"> <b>Hẹn giờ thẳng trên Facebook</b>: bài hẹn giờ (Video dạng bài viết, hẹn ≥ 12 phút nữa) được tải lên ngay và đặt lịch trên Meta – <b>Facebook tự đăng, tắt máy được</b>. Reels vẫn do app đăng đúng giờ (cần mở máy).</label>
+  <label class="chk"><input type="checkbox" id="lm_fbs"> <b>Hẹn giờ thẳng trên Facebook</b>: bài hẹn giờ (Reels và Video dạng bài viết, hẹn ≥ 12 phút nữa) được tải lên ngay và đặt lịch trên Meta – <b>Facebook tự đăng, tắt máy được</b>.</label>
   <label class="chk"><input type="checkbox" id="lm_btn"> Gắn nút <b>Gửi tin nhắn</b> (Messenger) dưới video – áp dụng cho <b>Video dạng bài viết</b> (Reels không có nút này)</label>
   <label class="chk"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label>
   <label class="chk"><input type="checkbox" id="lm_money"> Bỏ Page đang bật kiếm tiền khỏi đăng bài (không hiện ở Tạo bài đăng, lịch và Agent bỏ qua)</label>
@@ -2000,7 +2000,7 @@ $("qs_go").onclick=async()=>{const d=F.data,sc=$("qs_scope").value;const open=d.
   if(!confirm(`Áp dụng ${times.length} khung giờ (${times.join(", ")}) ngày ${day.split("-").reverse().join("/")} cho ${ids.length} bài của ${np} Page?\nMỗi Page: video 1 → ${times[0]}, video 2 → ${times[1]||times[0]}…`))return;
   const r=await post("/api/fb/items/slots",{ids,day,times,next_day:$("qs_next").checked});const j=await r.json().catch(()=>({}));
   if(!r.ok){alert(j.error||"Lỗi");return}ids.forEach(i=>F.qsel.delete(i));
-  alert(`Đã hẹn giờ ${j.done} bài cho ${j.pages} Page theo khung ${j.times.join(", ")}`+(j.skipped?`\n${j.skipped} bài dư (nhiều hơn số khung) chưa được hẹn.`:"")+"\nVideo dạng bài viết sẽ được tải lên và đặt lịch trên Facebook ngay.");loadFb()};
+  alert(`Đã hẹn giờ ${j.done} bài cho ${j.pages} Page theo khung ${j.times.join(", ")}`+(j.skipped?`\n${j.skipped} bài dư (nhiều hơn số khung) chưa được hẹn.`:"")+"\nApp sẽ tải lên và đặt lịch trên Facebook ngay (theo dõi ở Tiến trình).");loadFb()};
 $("qb_ap").onclick=()=>qBulk("approve",[...F.qsel],"Duyệt {n} bài đã chọn?");
 $("qb_del").onclick=()=>qBulk("delete",[...F.qsel],"Xoá {n} bài đã chọn khỏi hàng chờ? (video trong thư mục vẫn giữ nguyên)");
 $("qb_cancel").onclick=()=>qBulk("unapprove",F.data.queue.filter(x=>x.status.startsWith("Đã duyệt")).map(x=>x.id),"Huỷ đăng tất cả {n} bài đã duyệt? Các bài chuyển về 'Chờ duyệt'. Bài đang đăng dở (nếu có) vẫn đăng xong.",
