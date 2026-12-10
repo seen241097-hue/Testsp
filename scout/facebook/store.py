@@ -66,6 +66,7 @@ class Store:
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else data_dir() / FILE_NAME
         self.lock = threading.RLock()
+        self.hooks: list = []                   # gọi khi bài lỗi / Story lỗi / đăng lại thành công (thông báo Telegram)
         self.data = {"accounts": {}, "pages": {}, "queue": [], "posted": {}, "settings": dict(DEFAULT_SETTINGS),
                      "last_runs": {}, "staff": [], "groups": [], "batch": {}}
         if self.path.exists():
@@ -391,8 +392,23 @@ class Store:
             q = self.get_item(item_id)
             if q is None:
                 raise KeyError(item_id)
+            before, story_before = q.get("status"), (q.get("story") or {}).get("st")
             q.update(fields)
             self.save()
+            ev = None
+            if "status" in fields and fields["status"] == ST_ERROR and before != ST_ERROR:
+                ev = "err"
+            elif "story" in fields and (fields["story"] or {}).get("st") == "fail" and story_before != "fail":
+                ev = "story"
+            elif "status" in fields and fields["status"] in (ST_DONE, ST_FBSCHED) and q.get("tg_retry"):
+                q.pop("tg_retry", None)
+                ev = "ok"
+            if ev:
+                for h in list(self.hooks):
+                    try:
+                        h(ev, q)
+                    except Exception:  # noqa: BLE001 – thông báo lỗi không được làm hỏng việc đăng
+                        pass
             return q
 
     def set_step(self, item_id: str, key: str, st: str, note: str = "", sub: str | None = None):

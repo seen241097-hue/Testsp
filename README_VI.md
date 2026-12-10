@@ -375,3 +375,13 @@ tests/                       kiểm thử
 - Story lỗi không ảnh hưởng bài đã đăng; app tự thử lại sau 5 phút (tối đa 3 lần), hoặc bấm **Đăng lại Story**.
 - Yêu cầu của Facebook cho Story: video 3–90 giây, dọc 9:16, tối thiểu 540×960.
 - Nếu bật "chuyển video đã đăng vào Thùng rác", file chỉ được dọn sau khi Story xong (hoặc đã bỏ).
+
+## Thông báo Telegram + Đăng lại từ Telegram (1.3.61)
+
+- Post bài → Giới hạn đăng bài → khung **📨 Thông báo Telegram**.
+- Tạo bot: Telegram → @BotFather → `/newbot` → dán mã bot vào app → **Lưu mã bot** → **Mở Telegram để liên kết** → Start.
+- Bài đăng lỗi → tin "❌ Bài đăng lỗi" (Page, video, giờ hẹn, lý do) kèm nút **🔁 Đăng lại ngay** / **🙈 Bỏ qua**. Đăng lại thành công → tin ✅.
+- Story lỗi hẳn → tin "⚠️ Story lỗi" kèm nút **🔁 Đăng lại Story** (tắt được).
+- Gõ `/loi` trên Telegram: xem các bài đang lỗi + nút **Đăng lại TẤT CẢ bài lỗi**.
+- Chỉ tài khoản Telegram đã liên kết mới bấm được nút. App phải đang mở thì mới nhận lệnh đăng lại.
+- Mỗi máy dùng 1 bot riêng (Telegram chỉ cho 1 chương trình nhận tin của 1 bot). Mã bot chỉ lưu trên máy, không đi theo file "Xuất cấu hình".

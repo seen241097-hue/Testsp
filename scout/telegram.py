@@ -1,0 +1,309 @@
+"""Thông báo qua Telegram: bài đăng lỗi / Story lỗi → gửi tin kèm nút "🔁 Đăng lại" bấm ngay trên Telegram.
+
+Cách liên kết (làm trong app, không cần gửi mã cho ai):
+  1. Tạo bot bằng @BotFather trên Telegram → dán mã bot (token) vào app → Lưu.
+  2. App tạo mã liên kết 6 số + nút "Mở Telegram để liên kết" (t.me/<bot>?start=<mã>) → bấm Start trong Telegram.
+  3. App nhận /start <mã> → ghi nhớ đúng tài khoản Telegram đó. Chỉ tài khoản đã liên kết mới bấm được nút Đăng lại.
+
+Dùng long-polling getUpdates (không cần máy chủ / tên miền). Dữ liệu lưu trong settings của kho Facebook trên máy
+(tg_token, tg_chat, tg_name, tg_code, tg_offset, tg_on) – không đi theo file "Xuất cấu hình".
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import random
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = os.environ.get("SCOUT_TG_API", "https://api.telegram.org")
+TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,}$")
+
+
+class TgError(RuntimeError):
+    pass
+
+
+def _esc(s) -> str:
+    return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class Telegram:
+    def __init__(self, store, poster_fn):
+        """store: kho Facebook (settings + hàng chờ); poster_fn(): trả về Poster để đăng lại."""
+        self.st = store
+        self.poster_fn = poster_fn
+        self.q: "queue.Queue[tuple[str, dict]]" = queue.Queue()
+        self._started = False
+        self._poll_gen = 0
+        self._polling = None
+        self.last_error = ""
+        self.bot_name = ""
+
+    # ------------------------------------------------------------ cài đặt
+    @property
+    def S(self) -> dict:
+        return self.st.data["settings"]
+
+    def token(self) -> str:
+        return (self.S.get("tg_token") or "").strip()
+
+    def linked(self) -> bool:
+        return bool(self.token() and self.S.get("tg_chat"))
+
+    def enabled(self) -> bool:
+        return self.linked() and self.S.get("tg_on", True)
+
+    def state(self) -> dict:
+        tok = self.token()
+        return {"has_token": bool(tok), "token_hint": (tok.split(":")[0] + ":…" + tok[-4:]) if tok else "",
+                "bot": self.S.get("tg_bot", ""), "linked": self.linked(), "name": self.S.get("tg_name", ""),
+                "code": self.S.get("tg_code", "") if tok and not self.linked() else "",
+                "link": (f"https://t.me/{self.S.get('tg_bot')}?start={self.S.get('tg_code')}"
+                         if tok and self.S.get("tg_bot") and not self.linked() else ""),
+                "on": self.S.get("tg_on", True), "story": self.S.get("tg_story", True),
+                "ok_retry": self.S.get("tg_ok", True), "error": self.last_error}
+
+    def _save(self, **kw):
+        with self.st.lock:
+            self.S.update(kw)
+            self.st.save()
+
+    def set_token(self, token: str) -> dict:
+        token = (token or "").strip()
+        if not TOKEN_RE.match(token):
+            raise TgError("Mã bot không đúng dạng (ví dụ 123456789:AAH…). Lấy ở @BotFather → /newbot hoặc /token")
+        me = self.api("getMe", token=token)
+        code = f"{random.randint(0, 999999):06d}"
+        self._save(tg_token=token, tg_bot=me.get("username", ""), tg_chat="", tg_name="", tg_code=code, tg_offset=0)
+        self.last_error = ""
+        self._poll_gen += 1                       # khởi động lại vòng nhận tin với mã bot mới
+        self.start()
+        return self.state()
+
+    def unlink(self) -> dict:
+        self._save(tg_chat="", tg_name="", tg_code=f"{random.randint(0, 999999):06d}")
+        return self.state()
+
+    def remove(self) -> dict:
+        self._save(tg_token="", tg_bot="", tg_chat="", tg_name="", tg_code="", tg_offset=0)
+        self._poll_gen += 1
+        return self.state()
+
+    # ------------------------------------------------------------ gọi API
+    def api(self, method: str, token: str = "", http_timeout: int = 20, **params) -> dict:
+        token = token or self.token()
+        if not token:
+            raise TgError("Chưa có mã bot Telegram")
+        data = urllib.parse.urlencode({k: (json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v)
+                                       for k, v in params.items()}).encode()
+        req = urllib.request.Request(f"{API}/bot{token}/{method}", data=data)
+        try:
+            with urllib.request.urlopen(req, timeout=http_timeout) as r:
+                out = json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            try:
+                out = json.loads(e.read().decode() or "{}")
+            except Exception:  # noqa: BLE001
+                out = {}
+            if e.code == 401:
+                raise TgError("Mã bot Telegram sai hoặc đã bị thu hồi – lấy mã mới ở @BotFather") from None
+            if e.code == 409:
+                raise TgError("Bot đang được một chương trình/máy khác nhận tin (mỗi bot chỉ dùng cho 1 máy) – "
+                              "mỗi máy nên tạo bot riêng") from None
+            raise TgError(out.get("description") or f"Telegram lỗi {e.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            raise TgError(f"Không kết nối được Telegram: {e}") from None
+        if not out.get("ok"):
+            raise TgError(out.get("description") or "Telegram từ chối")
+        return out.get("result") or {}
+
+    # ------------------------------------------------------------ gửi
+    def send(self, text: str, buttons: list | None = None, chat: str = "") -> dict:
+        kw = {"chat_id": chat or self.S.get("tg_chat"), "text": text[:4000], "parse_mode": "HTML",
+              "disable_web_page_preview": "true"}
+        if buttons:
+            kw["reply_markup"] = {"inline_keyboard": buttons}
+        return self.api("sendMessage", **kw)
+
+    def notify(self, kind: str, item: dict):
+        """Gọi từ kho Facebook khi bài chuyển sang Lỗi / Story lỗi hẳn – chỉ xếp hàng, không chặn."""
+        if self.enabled() and (kind != "story" or self.S.get("tg_story", True)):
+            self.q.put((kind, dict(item)))
+
+    def _page(self, item) -> str:
+        return (self.st.data["pages"].get(item.get("page_id")) or {}).get("name", item.get("page_id", ""))
+
+    def _msg(self, kind: str, it: dict) -> tuple[str, list]:
+        page, f = _esc(self._page(it)), _esc(it.get("file"))
+        when = it.get("scheduled_at") or ""
+        if kind == "story":
+            err = _esc((it.get("story") or {}).get("err") or "")
+            return (f"⚠️ <b>Story lỗi</b>\n📄 Page: <b>{page}</b>\n🎬 {f}\n❗ {err[:600]}",
+                    [[{"text": "🔁 Đăng lại Story", "callback_data": f"s:{it['id']}"}]])
+        if kind == "ok":
+            url = it.get("url") or ""
+            return (f"✅ <b>Đã đăng lại thành công</b>\n📄 Page: <b>{page}</b>\n🎬 {f}" + (f"\n🔗 {_esc(url)}" if url else ""), [])
+        err = _esc(it.get("error") or "")
+        warn = "\n\n⚠️ Có thể bài đã lên/đã hẹn – kiểm tra Business Suite trước khi bấm Đăng lại để tránh trùng." \
+            if "Không rõ" in (it.get("error") or "") else ""
+        return (f"❌ <b>Bài đăng lỗi</b>\n📄 Page: <b>{page}</b>\n🎬 {f}"
+                + (f"\n⏰ Giờ hẹn: {_esc(when[11:16])} {_esc(when[8:10])}/{_esc(when[5:7])}" if when else "")
+                + f"\n❗ {err[:700]}{warn}",
+                [[{"text": "🔁 Đăng lại ngay", "callback_data": f"r:{it['id']}"},
+                  {"text": "🙈 Bỏ qua", "callback_data": f"x:{it['id']}"}]])
+
+    def _sender(self):
+        while True:
+            kind, it = self.q.get()
+            try:
+                text, btns = self._msg(kind, it)
+                self.send(text, btns)
+                self.last_error = ""
+            except Exception as e:  # noqa: BLE001
+                self.last_error = str(e)[:200]
+            time.sleep(0.4)                            # Telegram: ~1 tin/giây/cuộc trò chuyện
+
+    # ------------------------------------------------------------ nhận tin / bấm nút
+    def _poll(self, gen: int):
+        while gen == self._poll_gen and self.token():
+            try:
+                ups = self._get_updates()
+                for u in ups or []:
+                    self._save(tg_offset=int(u["update_id"]) + 1)
+                    try:
+                        self.handle(u)
+                    except Exception as e:  # noqa: BLE001
+                        self.last_error = str(e)[:200]
+                self.last_error = "" if self.last_error.startswith("Không kết nối") else self.last_error
+            except TgError as e:
+                self.last_error = str(e)[:200]
+                time.sleep(30 if "sai" in str(e) or "máy khác" in str(e) else 8)
+            except Exception as e:  # noqa: BLE001
+                self.last_error = str(e)[:200]
+                time.sleep(8)
+
+    def _get_updates(self) -> list:
+        token = self.token()
+        params = {"offset": int(self.S.get("tg_offset") or 0), "timeout": int(os.environ.get("SCOUT_TG_POLL", "25")),
+                  "allowed_updates": ["message", "callback_query"]}
+        res = self.api("getUpdates", token=token, http_timeout=params["timeout"] + 15, **params)
+        return res if isinstance(res, list) else []
+
+    def handle(self, u: dict):
+        if "callback_query" in u:
+            return self._callback(u["callback_query"])
+        m = u.get("message") or {}
+        chat = str((m.get("chat") or {}).get("id") or "")
+        text = (m.get("text") or "").strip()
+        if not chat or not text:
+            return
+        mine = chat == str(self.S.get("tg_chat") or "")
+        cmd = text.split()[0].split("@")[0].lower()
+        if cmd == "/start":
+            arg = text.split()[1] if len(text.split()) > 1 else ""
+            if mine:
+                return self.send("Bạn đã liên kết với MKT-TALLC rồi. Gõ /loi để xem các bài đang lỗi.", chat=chat)
+            if self.S.get("tg_chat"):
+                return self.send("Bot này đã liên kết với tài khoản Telegram khác.", chat=chat)
+            if arg and arg == self.S.get("tg_code"):
+                fr = m.get("from") or {}
+                name = " ".join(x for x in (fr.get("first_name"), fr.get("last_name")) if x) or fr.get("username") or chat
+                self._save(tg_chat=chat, tg_name=name, tg_code="")
+                return self.send(f"✅ Đã liên kết MKT-TALLC với <b>{_esc(name)}</b>.\nTừ giờ bài đăng lỗi sẽ được báo về đây, "
+                                 f"kèm nút <b>🔁 Đăng lại</b>.\nGõ /loi để xem các bài đang lỗi.", chat=chat)
+            return self.send("Mã liên kết không đúng. Trong app MKT-TALLC → Cài đặt → Telegram, bấm "
+                             "<b>Mở Telegram để liên kết</b> (hoặc gửi: /start &lt;mã 6 số trong app&gt;).", chat=chat)
+        if not mine:
+            return
+        if cmd in ("/loi", "/errors"):
+            errs = [q for q in self.st.data["queue"] if q["status"] == "Lỗi"][-15:]
+            if not errs:
+                return self.send("👍 Không có bài nào đang lỗi.")
+            self.send(f"Có <b>{len([q for q in self.st.data['queue'] if q['status'] == 'Lỗi'])}</b> bài đang lỗi"
+                      + (" (hiện 15 bài mới nhất)" if len(errs) == 15 else "") + ":",
+                      [[{"text": "🔁 Đăng lại TẤT CẢ bài lỗi", "callback_data": "R:all"}]])
+            for q in errs:
+                text, btns = self._msg("err", q)
+                self.send(text, btns)
+            return
+        if cmd in ("/help", "/trogiup"):
+            return self.send("/loi – xem các bài đang lỗi và đăng lại\nBấm 🔁 dưới mỗi thông báo để đăng lại bài đó.")
+
+    def _answer(self, cq, text):
+        try:
+            self.api("answerCallbackQuery", callback_query_id=cq["id"], text=text[:190])
+        except TgError:
+            pass
+
+    def _edit(self, cq, extra: str):
+        m = cq.get("message") or {}
+        try:
+            self.api("editMessageText", chat_id=(m.get("chat") or {}).get("id"), message_id=m.get("message_id"),
+                     text=(_esc(m.get("text") or "") + "\n\n" + extra)[:4000], parse_mode="HTML")
+        except TgError:
+            pass
+
+    def _callback(self, cq: dict):
+        chat = str(((cq.get("message") or {}).get("chat") or {}).get("id") or (cq.get("from") or {}).get("id") or "")
+        if chat != str(self.S.get("tg_chat") or ""):
+            return self._answer(cq, "Tài khoản Telegram này chưa được liên kết với app")
+        act, _, iid = (cq.get("data") or "").partition(":")
+        if act == "R":
+            ids = [q["id"] for q in self.st.data["queue"] if q["status"] == "Lỗi"]
+            n = sum(1 for i in ids if self.retry(i, quiet=True))
+            self._answer(cq, f"Đã đưa {n} bài vào hàng đăng lại")
+            return self._edit(cq, f"🔁 Đang đăng lại {n} bài – sẽ báo kết quả từng bài.")
+        it = self.st.get_item(iid)
+        if not it:
+            return self._answer(cq, "Bài này không còn trong app (đã xoá)")
+        if act == "x":
+            self._answer(cq, "Đã bỏ qua")
+            return self._edit(cq, "🙈 <i>Đã bỏ qua</i>")
+        if act == "s":
+            st = it.get("story") or {}
+            if st.get("st") == "done":
+                return self._answer(cq, "Story đã đăng rồi")
+            self.st.update_item(iid, story={"st": "wait", "due": st.get("due") or (it.get("posted_at") or "")[:16], "tries": 0})
+            self._bg(lambda: self.poster_fn().story_pending())
+            self._answer(cq, "Đang đăng lại Story…")
+            return self._edit(cq, "🔁 <i>Đang đăng lại Story…</i>")
+        if act == "r":
+            ok = self.retry(iid)
+            self._answer(cq, "Đang đăng lại…" if ok else f"Không đăng lại được: bài đang ở trạng thái '{it['status']}'")
+            if ok:
+                self._edit(cq, "🔁 <i>Đang đăng lại… (sẽ báo kết quả)</i>")
+
+    def retry(self, item_id: str, quiet: bool = False) -> bool:
+        """Đưa bài lỗi về 'Đã duyệt' rồi đăng ngay (chờ đợt khác chạy xong nếu đang bận)."""
+        it = self.st.get_item(item_id)
+        if not it or it["status"] != "Lỗi":
+            return False
+        self.st.update_item(item_id, status="Đã duyệt", error="", scheduled_at="", fb_sched_fail="", tg_retry=True)
+        self.st.set_step(item_id, "lich", "done", "Đăng lại từ Telegram")
+
+        def run():
+            p = self.poster_fn()
+            with p.busy:
+                cur = self.st.get_item(item_id)
+                if cur and cur["status"] == "Đã duyệt":
+                    p.publish(item_id)
+        self._bg(run)
+        return True
+
+    @staticmethod
+    def _bg(fn):
+        threading.Thread(target=fn, daemon=True, name="tg-job").start()
+
+    def start(self):
+        if not self._started:
+            self._started = True
+            threading.Thread(target=self._sender, daemon=True, name="tg-send").start()
+        if self.token() and getattr(self, "_polling", None) != self._poll_gen:
+            self._polling = gen = self._poll_gen
+            threading.Thread(target=self._poll, args=(gen,), daemon=True, name="tg-poll").start()

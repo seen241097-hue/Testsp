@@ -140,7 +140,7 @@ def _fb_payload():
         busy = sorted(FB_BUSY)
     return {"accounts": st.public_accounts(), "pages": pages,
             "queue": [{**it, "page_name": names.get(it["page_id"], it["page_id"])} for it in q],
-            "events": list(reversed(fbs.poster().events[-80:])), "busy": busy, "settings": st.data["settings"],
+            "events": list(reversed(fbs.poster().events[-80:])), "busy": busy, "settings": {k: v for k, v in st.data["settings"].items() if not k.startswith("tg_")},
             "staff": st.data["staff"], "groups": st.data["groups"], "kpi": kpi_rows,
             "daily": {**st.daily_status(), "dir": str(daily or ""), "today": now_vn().strftime("%d-%m-%Y"),
                       "videos": fbs.folder_stats(str(daily), False)["videos"] if daily else 0},
@@ -943,6 +943,33 @@ class Handler(BaseHTTPRequestHandler):
                 if st.data["settings"].get("fb_schedule", True):
                     _fb_bg("Hẹn giờ trên Facebook", fbs.poster().fb_schedule_pending)
                 return self._send(200, r)
+            if action.startswith("telegram/"):
+                from .telegram import TgError
+                tg = fbs.telegram()
+                sub = action.split("/", 1)[1]
+                try:
+                    if sub == "token":
+                        return self._send(200, tg.set_token(body.get("token", "")))
+                    if sub == "unlink":
+                        return self._send(200, tg.unlink())
+                    if sub == "remove":
+                        return self._send(200, tg.remove())
+                    if sub == "opts":
+                        with st.lock:
+                            for k in ("tg_on", "tg_story", "tg_ok"):
+                                if k in body:
+                                    st.data["settings"][k] = bool(body[k])
+                            st.save()
+                        return self._send(200, tg.state())
+                    if sub == "test":
+                        if not tg.linked():
+                            return self._send(400, {"error": "Chưa liên kết tài khoản Telegram"})
+                        tg.send("🔔 Tin thử từ MKT-TALLC – thông báo bài đăng lỗi sẽ về đây.")
+                        return self._send(200, tg.state())
+                    tg.start()
+                    return self._send(200, tg.state())
+                except TgError as e:
+                    return self._send(400, {"error": str(e)})
             if action == "items/story":
                 from .util import fmt_vn, now_vn
                 ids = [i for i in (body.get("ids") or []) if st.get_item(i)]
@@ -1172,6 +1199,7 @@ def start_services(cfg_path=None):
     try:
         from .facebook import service as fbs
         fbs.poster().start_scheduler()          # lịch tự đăng chạy khi app đang mở
+        fbs.telegram().start()                  # thông báo bài lỗi qua Telegram + nút Đăng lại
     except Exception as e:  # noqa: BLE001
         print("Không khởi động được lịch tự đăng:", e)
     try:
@@ -1621,6 +1649,9 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <label class="chk"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label>
   <label class="chk"><input type="checkbox" id="lm_money"> Bỏ Page đang bật kiếm tiền khỏi đăng bài (không hiện ở Tạo bài đăng, lịch và Agent bỏ qua)</label>
   <button id="lm_save" style="width:auto;padding:9px 20px">Lưu</button>
+  <div class="card" id="tgcard" style="margin-top:16px"><h2>📨 Thông báo Telegram</h2>
+   <div class="muted" style="font-size:13px">Báo về Telegram khi <b>bài đăng bị lỗi</b> (và Story lỗi), kèm nút <b>🔁 Đăng lại</b> bấm ngay trên điện thoại. Mỗi máy dùng 1 bot riêng.</div>
+   <div id="tg_body" class="muted" style="margin-top:10px">Đang tải…</div></div>
  </section>
  <section id="fb_prog" class="fbsec hide">
   <div class="card"><h2>〰 Đợt đăng hôm nay</h2><div class="bar"><i id="pg_bar"></i></div><div id="pg_sum" class="muted"></div></div>
@@ -2114,6 +2145,29 @@ function storyBox(q){const s=q.story||{};if(!s.st)return "";const id=esc(q.id);
    :s.st==="doing"?`<span class="badge mid">📲 Đang đăng Story…</span>`
    :`<span class="badge low" title="${esc(s.err||"")}">📲 Story lỗi${s.st==="error"?" – app tự thử lại":""}</span> <button class="ghost sm" style="width:auto;margin:4px 0 0" onclick="fbStory('${id}')">Đăng lại Story</button>`;
   return `<div style="margin-top:4px">${t}</div>`}
+async function tgLoad(){const b=$("tg_body");if(!b)return;let d;try{d=await fbpost("telegram/state",{})}catch(e){return}tgRender(d)}
+function tgRender(d){const b=$("tg_body");let h="";
+ if(!d.has_token){h=`<ol style="margin:4px 0 10px 18px;font-size:13px;line-height:1.7">
+  <li>Mở Telegram, tìm <b>@BotFather</b> → gửi <code>/newbot</code> → đặt tên bot (ví dụ <i>MKT TALLC Thông báo</i>) và tên đăng nhập kết thúc bằng <i>bot</i>.</li>
+  <li>BotFather gửi lại <b>mã bot</b> (dạng <code>123456789:AAH…</code>) → dán vào ô dưới → <b>Lưu mã bot</b>. Giữ mã này riêng tư, không gửi cho ai.</li>
+  <li>Bấm <b>Mở Telegram để liên kết</b> → bấm <b>Start</b> trong Telegram.</li></ol>
+  <div style="display:flex;gap:8px"><input id="tg_tok" type="password" placeholder="Dán mã bot từ @BotFather" autocomplete="off" style="margin:0"><button id="tg_save" style="width:auto;margin:0;white-space:nowrap">Lưu mã bot</button></div>`}
+ else if(!d.linked){h=`<div>Bot: <b>@${esc(d.bot)}</b> · <span class="badge mid">Chưa liên kết</span></div>
+  <div style="margin-top:8px"><a class="btn" href="${esc(d.link)}" target="_blank" rel="noopener" style="display:inline-block;padding:9px 16px;background:#2aabee;color:#fff;border-radius:8px;text-decoration:none;font-weight:600">✈ Mở Telegram để liên kết</a></div>
+  <div class="muted" style="margin-top:8px;font-size:12.5px">Hoặc gửi cho bot: <code>/start ${esc(d.code)}</code> – trang này tự cập nhật khi liên kết xong.</div>
+  <div style="margin-top:8px"><button class="ghost sm" style="width:auto" onclick="tgDo('remove')">Đổi mã bot</button></div>`;setTimeout(()=>{if($("tg_body")&&!$("fb_limits").classList.contains("hide"))tgLoad()},4000)}
+ else{h=`<div>Bot: <b>@${esc(d.bot)}</b> · <span class="badge">✓ Đã liên kết với ${esc(d.name)}</span></div>
+  <label class="chk" style="margin-top:8px"><input type="checkbox" id="tg_on" ${d.on?"checked":""}> Gửi thông báo khi <b>bài đăng bị lỗi</b> (kèm nút 🔁 Đăng lại / Bỏ qua)</label>
+  <label class="chk"><input type="checkbox" id="tg_story" ${d.story?"checked":""}> Báo cả khi <b>Story lỗi</b> (kèm nút 🔁 Đăng lại Story)</label>
+  <div class="muted" style="font-size:12.5px;margin:4px 0 8px">Trên Telegram gõ <code>/loi</code> để xem mọi bài đang lỗi và <b>đăng lại tất cả</b> một lần. Đăng lại thành công sẽ có tin ✅ báo lại.</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" style="width:auto" onclick="tgDo('test')">Gửi tin thử</button>
+  <button class="ghost sm" style="width:auto" onclick="tgDo('unlink')">Huỷ liên kết</button><button class="ghost sm" style="width:auto" onclick="tgDo('remove')">Xoá bot</button></div>`}
+ if(d.error)h+=`<div class="LỖI" style="font-size:12.5px;margin-top:8px">Telegram: ${esc(d.error)}</div>`;
+ b.innerHTML=h;
+ if($("tg_save"))$("tg_save").onclick=async()=>{const t=$("tg_tok").value.trim();if(!t)return alert("Dán mã bot trước");$("tg_save").disabled=true;
+   try{tgRender(await fbpost("telegram/token",{token:t}))}catch(e){$("tg_save").disabled=false}};
+ ["tg_on","tg_story"].forEach(k=>{if($(k))$(k).onchange=async()=>tgRender(await fbpost("telegram/opts",{[k]:$(k).checked}))})}
+window.tgDo=async a=>{if(a==="remove"&&!confirm("Xoá bot Telegram khỏi app? (Có thể thêm lại bằng mã bot)"))return;const d=await fbpost("telegram/"+a,{});if(a==="test")alert("Đã gửi tin thử – kiểm tra Telegram");tgRender(d)};
 window.fbStory=async id=>{const r=await fbpost("items/story",{ids:[id]});if(r&&r.error)alert(r.error);loadFb()};
 function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==="Đã hẹn trên Facebook"||q.status==="Đang đăng"||q.status==="Đang viết nội dung";
  return `<div class="qi" data-id="${id}"><div>${locked?"":`<label class="chk" style="margin:0 0 6px;font-size:13px"><input type="checkbox" data-qs="${id}" ${F.qsel.has(q.id)?"checked":""}> Chọn bài này</label>`}<input id="qt_${id}" value="${esc(q.title)}" placeholder="Tiêu đề video" ${locked?"disabled":""}>
@@ -2430,7 +2484,7 @@ $("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Thời điể
   const csv="﻿"+[head.map(c).join(","),...rows.map(x=>[x.posted_at||x.created,x.page_name,x.file,x.status,x.created_by,x.url,x.error,x.caption].map(c).join(","))].join("\r\n");
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="lich_dang.csv";a.click()};
 // Giới hạn
-function renderLimits(d){F.limLoaded=true;const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
+function renderLimits(d){F.limLoaded=true;tgLoad();const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
   $("lm_trash").checked=!!s.trash_posted;$("lm_var").value=s.caption_variants||4;$("lm_jit").checked=s.gap_jitter!==false;$("lm_shuf").checked=s.shuffle_pages!==false;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false;$("lm_btn").checked=s.msg_button!==false;$("lm_fbs").checked=s.fb_schedule!==false;$("lm_story").checked=s.story!==false}
 $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_max").value,gap_sec:$("lm_gap").value,trash_posted:$("lm_trash").checked,
   browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,msg_button:$("lm_btn").checked,fb_schedule:$("lm_fbs").checked,story:$("lm_story").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};

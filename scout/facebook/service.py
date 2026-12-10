@@ -66,6 +66,19 @@ def append_row(tab, row: dict, cfg_path=None):
         backend.finalize()
 
 
+_tg = None
+
+
+def telegram():
+    """Bot Telegram báo bài lỗi + nút Đăng lại (1 bot / máy)."""
+    global _tg
+    if _tg is None:
+        from ..telegram import Telegram
+        _tg = Telegram(store(), poster)
+        store().hooks.append(_tg.notify)
+    return _tg
+
+
 def poster() -> Poster:
     global _poster
     if _poster is None:
