@@ -39,6 +39,17 @@ class FakeBrowser:
         self.posts.append((key, page_id, Path(video).name, caption, headless))
         return {"url": f"https://www.facebook.com/{page_id}/reels/", "video_id": ""}
 
+    stories_fail = 0
+
+    def post_story_api(self, key, page_id, video, page_token="", progress=None):
+        if progress:
+            progress("story", "doing", "", sub="Story: tải video lên")
+        if self.stories_fail:
+            self.stories_fail -= 1
+            raise fbb.BrowserError("Facebook từ chối Story: tạm lỗi")
+        self.__dict__.setdefault("stories", []).append((page_id, Path(video).name))
+        return {"post_id": f"S_{Path(video).stem}", "video_id": "1"}
+
 
 class Base(unittest.TestCase):
     def setUp(self):
@@ -173,6 +184,62 @@ class TestReelsFlow(Base):
         a = self.st.get_item(q[0]["id"])
         self.assertEqual((a["status"], a["steps"]["hen"]["st"]), (ST_APPROVED, "error"))
         self.assertTrue(a.get("fb_sched_fail"))
+
+    def test_story_always_with_post(self):
+        from datetime import timedelta
+        from scout.util import now_vn
+        d1 = self.root / "s"
+        d1.mkdir(parents=True)
+        for i in range(3):
+            make_video(d1, f"s{i}.mp4", f"s{i}".encode() * 900)
+        self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="reel")
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=9, trash_posted=True, fb_schedule=False)
+        fb = FakeBrowser()
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
+        poster.batch(["501"], 1, caption_mode="original", publish=True)
+        a = next(q for q in self.st.data["queue"] if q["status"] == ST_DONE)
+        self.assertEqual(fb.stories, [("501", a["file"])])                       # đăng xong bài → lên Story ngay
+        self.assertEqual((a["story"]["st"], a["steps"]["story"]["st"]), ("done", "done"))
+        self.assertFalse(Path(a["path"]).exists())                                # Story xong mới dọn file
+        # Story lỗi → bài vẫn "Đã đăng", file giữ lại, app tự thử lại sau 5 phút
+        fb.stories_fail = 1
+        poster.batch(["501"], 1, caption_mode="original", publish=True)
+        b = next(q for q in self.st.data["queue"] if q["status"] == ST_DONE and q["story"]["st"] == "error")
+        self.assertEqual(b["steps"]["story"]["st"], "error")
+        self.assertTrue(Path(b["path"]).exists())
+        self.assertEqual(poster.story_pending(), 0)                               # chưa tới lúc thử lại
+        self.st.update_item(b["id"], story={**b["story"], "next": 0})
+        self.assertEqual(poster.story_pending(), 1)
+        b = self.st.get_item(b["id"])
+        self.assertEqual((b["story"]["st"], b["story"]["tries"]), ("done", 2))
+        self.assertFalse(Path(b["path"]).exists())
+        # Bài hẹn trên Facebook: Story chờ tới giờ hẹn (Facebook không cho hẹn Story)
+        class SchedFB(FakeBrowser):
+            def post_reel_api(self, key, page_id, video, caption, page_token="", progress=None, schedule_ts=0):
+                return {"url": "u", "video_id": "R1"}
+
+            def post_video_cta(self, *a, **k):
+                return {"url": "u", "video_id": "V1"}
+        sb = SchedFB()
+        poster.browser = sb
+        self.st.data["settings"]["fb_schedule"] = True
+        t = now_vn() + timedelta(hours=1)
+        poster.batch(["501"], 1, caption_mode="original", publish=True, schedule_start=t.strftime("%Y-%m-%dT%H:%M"))
+        poster.fb_schedule_pending()                                              # (đợt đăng đã tự hẹn trên Facebook)
+        c = next(q for q in self.st.data["queue"] if q["status"] == "Đã hẹn trên Facebook")
+        self.assertEqual((c["story"]["st"], c["story"]["due"]), ("wait", t.strftime("%Y-%m-%d %H:%M")))
+        self.assertEqual(c["steps"]["story"]["st"], "wait")
+        self.assertEqual(poster.story_pending(), 0)                               # chưa tới giờ
+        self.assertEqual(poster.story_pending(t + timedelta(minutes=1)), 1)
+        self.assertEqual(sb.stories, [("501", c["file"])])
+        # app tắt quá 12 giờ → bỏ Story, không đăng muộn
+        self.st.update_item(c["id"], story={"st": "wait", "due": c["story"]["due"], "tries": 0})
+        self.assertEqual(poster.story_pending(t + timedelta(hours=13)), 0)
+        self.assertEqual(self.st.get_item(c["id"])["story"]["st"], "fail")
+        # tắt "Bắt buộc đăng kèm Story" → không đăng Story
+        self.st.data["settings"]["story"] = False
+        self.st.update_item(c["id"], story={"st": "wait", "due": c["story"]["due"], "tries": 0})
+        self.assertEqual(poster.story_pending(t + timedelta(minutes=2)), 0)
 
     def test_errors_and_missing_account(self):
         d = self.root / "x"
@@ -380,6 +447,14 @@ class FakeFB(http.server.BaseHTTPRequestHandler):
                                   "application/json")
             FakeFB.posted.append({"reel_finish": f})
             return self._send(json.dumps({"success": True}), "application/json")
+        if "/video_stories" in self.path:                  # Story API: start / finish
+            from urllib.parse import parse_qs
+            f = {k: v[0] for k, v in parse_qs(raw.decode()).items()}
+            if f.get("upload_phase") == "start":
+                return self._send(json.dumps({"video_id": "ST1", "upload_url": f"http://127.0.0.1:{self.server.server_port}/rupload/ST1"}),
+                                  "application/json")
+            FakeFB.posted.append({"story_finish": f})
+            return self._send(json.dumps({"success": True, "post_id": "501_STORY1"}), "application/json")
         if self.path.startswith("/rupload/"):
             FakeFB.posted.append({"rupload": len(raw), "auth": self.headers.get("Authorization")})
             return self._send(json.dumps({"success": True}), "application/json")
@@ -482,6 +557,13 @@ class TestRealBrowser(Base):
         self.assertEqual(FakeFB.posted[-2], {"rupload": vid.stat().st_size, "auth": "OAuth PAGETOK"})
         fin = FakeFB.posted[-1]["reel_finish"]
         self.assertEqual((fin["video_state"], fin["scheduled_publish_time"], fin["description"]), ("SCHEDULED", "1900000000", "Reels hẹn giờ"))
+        steps = []
+        out = w.post_story_api(f"fb_{UID}", "501", str(vid), page_token="PAGETOK",
+                               progress=lambda k, st, note="", sub=None: steps.append((k, st, sub)))
+        self.assertEqual(out["post_id"], "501_STORY1")
+        self.assertEqual(FakeFB.posted[-2], {"rupload": vid.stat().st_size, "auth": "OAuth PAGETOK"})
+        self.assertEqual(FakeFB.posted[-1]["story_finish"], {"upload_phase": "finish", "video_id": "ST1", "access_token": "PAGETOK"})
+        self.assertIn(("story", "done", "Story: đăng lên Story"), steps)
         out = w.post_video(f"fb_{UID}", "602", str(vid), "Video bài viết", headless=True)
         self.assertIn("/602/videos", out["url"])
         self.assertEqual(list(w._ctxs), [f"fb_{UID}"])                    # 1 Chrome cho tài khoản, dùng lại cho mọi việc

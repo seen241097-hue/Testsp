@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import threading
 import time
 import traceback
@@ -186,8 +187,10 @@ class Poster:
             self.store.set_step(item_id, "xacnhan", "done", "Đăng xong" + (f" · {url}" if url else ""))
             self._event(f"{page['name']}: đã đăng {item['file']} ({'Reels' if kind == 'reel' else 'video bài viết'}"
                         f"{', trình duyệt' if page.get('method') == 'browser' else ', API'})")
-            if self.store.data["settings"].get("trash_posted"):
-                self._trash(item["path"])
+            if self.story_on():
+                self.store.update_item(item_id, story={"st": "wait", "due": fmt_vn(now_vn())[:16], "tries": 0})
+                self.post_story(item_id)
+            self._maybe_trash(item_id)
         except (GraphError, OSError, KeyError) as e:
             self._fail_step(item_id, str(e))
             self.store.update_item(item_id, status=ST_ERROR, error=str(e))
@@ -335,6 +338,10 @@ class Poster:
                                         schedule_ts=int(t.timestamp()))
             self.store.mark_posted(item, res.get("video_id", ""), res.get("url", ""), self.user, status=ST_FBSCHED)
             self._event(f"{page['name']}: đã hẹn {item['file']} lúc {t:%H:%M %d/%m} trên Facebook (Facebook tự đăng)")
+            if self.story_on():
+                self.store.update_item(item["id"], story={"st": "wait", "due": f"{t:%Y-%m-%d %H:%M}", "tries": 0})
+                self.store.set_step(item["id"], "story", "wait",
+                                    f"Story đăng lúc {t:%H:%M} – Facebook không cho hẹn Story nên app tự đăng, cần mở app lúc đó")
             return 1
         except Exception as e:  # noqa: BLE001
             if sent["finish"]:
@@ -347,6 +354,100 @@ class Poster:
                                 f"{t:%H:%M}, cần để máy mở")
             self._event(f"{page['name']}: không hẹn được {item['file']} trên Facebook – {e}. App tự đăng đúng giờ.", "LỖI")
             return 0
+
+    # ---------------- Story (bắt buộc đăng kèm mỗi video)
+    STORY_TRIES = 3
+    STORY_LATE_H = 12
+
+    def story_on(self) -> bool:
+        return bool(self.store.data["settings"].get("story", True))
+
+    def post_story(self, item_id: str) -> bool:
+        """Đăng video của bài lên Story của Page. Lỗi không làm hỏng bài đã đăng – app thử lại sau 5 phút (tối đa 3 lần)."""
+        item = self.store.get_item(item_id)
+        if not item:
+            return False
+        page = self.store.data["pages"].get(item["page_id"]) or {}
+        st = dict(item.get("story") or {})
+        if st.get("st") == "done":
+            return True
+        st["tries"] = int(st.get("tries") or 0) + 1
+        st.update(st="doing", err="")
+        self.store.update_item(item_id, story=st)
+        n = f" (lần {st['tries']}/{self.STORY_TRIES})" if st["tries"] > 1 else ""
+        self.store.set_step(item_id, "story", "doing", "Đăng video lên Story" + n, sub="Đăng lên Story" + n)
+        try:
+            if not Path(item["path"]).exists():
+                raise FileNotFoundError("Không còn file video để đăng Story")
+            if page.get("method") == "browser":
+                from .browser import worker
+                acc = self.store.data["accounts"].get(page.get("browser_account") or "") or {}
+                if not acc:
+                    raise RuntimeError("Page chưa gắn tài khoản Facebook trình duyệt")
+                br = self.browser or worker()
+                res = br.post_story_api(acc.get("browser_key") or f"fb_{acc['id']}", page["id"], item["path"],
+                                        page_token=self.store.page_token(page["id"]) or "",
+                                        progress=lambda k, s_, note="", sub=None: self.store.set_step(item_id, "story", s_, note, sub))
+                sid = res.get("post_id", "")
+            else:
+                sid = self.graph.publish_story(page["id"], self.store.page_token(page["id"]), item["path"])
+            st.update(st="done", id=sid, at=fmt_vn(now_vn()), err="")
+            self.store.update_item(item_id, story=st)
+            self.store.set_step(item_id, "story", "done", "Đã đăng Story")
+            self._event(f"{page.get('name', '')}: đã đăng Story {item['file']}")
+            return True
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)[:250]
+            if re.search(r"(duration|too (short|long)|resolution|aspect|540|90 ?s)", msg, re.I):
+                msg += " – Story cần video 3–90 giây, dọc 9:16, tối thiểu 540×960"
+                st["tries"] = self.STORY_TRIES            # lỗi do video → không thử lại
+            give_up = st["tries"] >= self.STORY_TRIES or isinstance(e, FileNotFoundError)
+            st.update(st="fail" if give_up else "error", err=msg, next=time.time() + 300)
+            self.store.update_item(item_id, story=st)
+            self.store.set_step(item_id, "story", "error",
+                                f"Story lỗi: {msg}" + ("" if give_up else " – app tự thử lại sau 5 phút"))
+            self._event(f"{page.get('name', '')}: lỗi đăng Story {item['file']} – {msg}", "LỖI")
+            return False
+
+    def story_pending(self, now=None) -> int:
+        """Đăng Story cho bài đã lên (hẹn trên Facebook tới giờ, hoặc lần trước lỗi). Quá 12 giờ thì bỏ."""
+        from datetime import datetime, timedelta
+        from ..util import VN_TZ
+        if not self.story_on():
+            return 0
+        now = now or now_vn()
+        hm = now.strftime("%Y-%m-%d %H:%M")
+        n = 0
+        with self.busy:
+            for q in list(self.store.data["queue"]):
+                st = q.get("story") or {}
+                if st.get("st") not in ("wait", "error") or q["status"] not in (ST_DONE, ST_FBSCHED):
+                    continue
+                due = st.get("due") or q.get("scheduled_at") or ""
+                if not due or due > hm or (st.get("st") == "error" and time.time() < float(st.get("next") or 0)):
+                    continue
+                try:
+                    late = now - datetime.strptime(due, "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+                except ValueError:
+                    late = timedelta(0)
+                if late > timedelta(hours=self.STORY_LATE_H):
+                    self.store.update_item(q["id"], story={**st, "st": "fail", "err": "Quá 12 giờ sau giờ đăng (app tắt) – bỏ Story"})
+                    self.store.set_step(q["id"], "story", "error", "Không đăng Story: app tắt quá 12 giờ sau giờ đăng")
+                    self._maybe_trash(q["id"])
+                    continue
+                n += 1 if self.post_story(q["id"]) else 0
+                self._maybe_trash(q["id"])
+        return n
+
+    def _maybe_trash(self, item_id: str):
+        """Chuyển video đã đăng vào Thùng rác (nếu bật) – chỉ sau khi Story xong/bỏ, để Story còn file mà đăng."""
+        it = self.store.get_item(item_id) or {}
+        if not self.store.data["settings"].get("trash_posted") or it.get("status") != ST_DONE:
+            return
+        if self.story_on() and (it.get("story") or {}).get("st") in ("wait", "error", "doing"):
+            return
+        if Path(it.get("path") or "").exists():
+            self._trash(it["path"])
 
     def _batch(self, ids: list[str], kind: str):
         """Ghi 'đợt' đang chạy (để bảng nổi 'Đang đăng x/N' hiện đúng các bài) – không đè đợt khác còn đang chạy."""
@@ -519,6 +620,11 @@ class Poster:
                         self.publish_approved(due_only=True)
                 except Exception:  # noqa: BLE001
                     self._event("Đăng theo giờ hẹn lỗi: " + traceback.format_exc(limit=2), "LỖI")
+                try:
+                    if not self.busy.locked():
+                        self.story_pending()
+                except Exception:  # noqa: BLE001
+                    self._event("Đăng Story lỗi: " + traceback.format_exc(limit=2), "LỖI")
                 try:
                     self.plan.tick()
                 except Exception:  # noqa: BLE001

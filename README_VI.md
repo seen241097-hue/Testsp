@@ -365,3 +365,13 @@ tests/                       kiểm thử
 - Chủ: **👤 Tài khoản nhân viên** → *Tạo tài khoản chủ & bật đăng nhập* (cần nối Google Sheet). Danh sách tài khoản lưu ở tab `_TAI_KHOAN` của Google Sheet (mật khẩu chỉ lưu mã băm PBKDF2).
 - *+ Thêm nhân viên*: email, tên, mật khẩu, tick các mục được dùng (Đăng bài, Acc FB/Page, Nhân sự, Quảng cáo, Tìm video, Tìm sản phẩm, Tìm 1688, Chỉnh ảnh, Tải TikTok/Douyin, Cài đặt). Khoá / mở khoá / xoá / đặt lại mật khẩu bất cứ lúc nào – máy nhân viên nhận trong ~2 phút.
 - Nhân viên: cài app → Cài đặt → *Nhập cấu hình* (file chủ xuất) → màn hình đăng nhập email/mật khẩu → chỉ thấy các mục được cấp. Mỗi người tự đăng nhập Facebook/TikTok/Douyin/1688 của mình trên máy mình. Có *Ghi nhớ đăng nhập* 30 ngày, *Đổi mật khẩu*, *Đăng xuất* ở góc dưới trái.
+
+
+## Đăng kèm Story (1.3.60)
+
+- Cài đặt → **Bắt buộc đăng kèm Story** (mặc định bật): mỗi video đăng lên Page cũng được đăng lên Story của Page.
+- Đăng ngay / app tự đăng đúng giờ: Story lên ngay sau bài. Bước "Đăng Story" hiện trong thanh tiến trình, bảng nổi và lịch theo ngày (S✓ / S⏰ / S⚠).
+- Bài đã **hẹn trên Facebook**: Facebook không cho hẹn giờ Story, nên app tự đăng Story đúng giờ hẹn — cần mở app lúc đó. App tắt thì Story được đăng bù khi mở lại; quá 12 giờ thì bỏ.
+- Story lỗi không ảnh hưởng bài đã đăng; app tự thử lại sau 5 phút (tối đa 3 lần), hoặc bấm **Đăng lại Story**.
+- Yêu cầu của Facebook cho Story: video 3–90 giây, dọc 9:16, tối thiểu 540×960.
+- Nếu bật "chuyển video đã đăng vào Thùng rác", file chỉ được dọn sau khi Story xong (hoặc đã bỏ).

@@ -46,7 +46,7 @@ DEFAULT_PAGE_SETTINGS = {
 }
 DATE_DIR_RE = re.compile(r"(?<!\d)(\d{1,2})[-._ ](\d{1,2})[-._ ](\d{4}|\d{2})(?!\d)")
 DEFAULT_SETTINGS = {"caption_variants": 4, "gap_jitter": True, "shuffle_pages": True, "daily_all_pages": True, "daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
-                    "browser_visible": False, "msg_link": True, "msg_button": True, "fb_schedule": True}
+                    "browser_visible": False, "msg_link": True, "msg_button": True, "fb_schedule": True, "story": True}
 
 
 def fingerprint(path: str | Path) -> str:
@@ -396,7 +396,7 @@ class Store:
             return q
 
     def set_step(self, item_id: str, key: str, st: str, note: str = "", sub: str | None = None):
-        """Bước đăng: chon · lich · tai · hen · dang · xacnhan – st: done / doing / wait / skip / error.
+        """Bước đăng: chon · lich · tai · hen · dang · xacnhan · story – st: done / doing / wait / skip / error.
         Đồng thời ghi NHẬT KÝ CHI TIẾT (q["log"]): mỗi bước con có giờ bắt đầu/kết thúc → hiện như ReelHub
         (✓ Mở trình soạn · ✓ Tải video lên 28s · ⟳ Chờ Facebook xác nhận · đang chạy 30s)."""
         import time as _t

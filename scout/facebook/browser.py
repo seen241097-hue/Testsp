@@ -670,6 +670,55 @@ class BrowserWorker:
                 self._close(key, ctx, page)
         return self.call(f"Hẹn Reels · {Path(video).name}" if schedule_ts else f"Đăng Reels (API) · {Path(video).name}", run)
 
+    def post_story_api(self, key: str, page_id: str, video: str, page_token: str = "", progress=None) -> dict:
+        """Đăng video lên STORY của Page qua Graph API (/video_stories: start → rupload → finish) bằng phiên Chrome
+        của tài khoản. Facebook không cho hẹn giờ Story → gọi đúng lúc bài được đăng.
+        Yêu cầu của Facebook: 3–90 giây, dọc 9:16, tối thiểu 540×960."""
+        prog = _prog(progress)
+
+        def run():
+            ctx = self._open(key, headless=True)
+            page = self._tab(ctx)
+            try:
+                prog("story", "doing", "", sub="Story: lấy quyền đăng của Page")
+                tok = page_token
+                if not tok:
+                    utok = self._find_token(page)
+                    if not utok:
+                        raise BrowserError("Không lấy được quyền đăng của Page để đăng Story")
+                    tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
+                if not tok:
+                    raise BrowserError("Tài khoản không có quyền đăng Story cho Page này (thiếu mã Page)")
+                prog("story", "done", "", sub="Story: lấy quyền đăng của Page")
+
+                def call(url, form):
+                    r = page.request.post(url, form={**form, "access_token": tok}, timeout=600000)
+                    data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
+                    if not r.ok or "error" in data or data.get("success") is False:
+                        raise BrowserError(f"Facebook từ chối Story: {(data.get('error') or {}).get('message') or data or r.status}")
+                    return data
+                st = call(f"{GRAPH}/{page_id}/video_stories", {"upload_phase": "start"})
+                vid = st.get("video_id")
+                if not vid:
+                    raise BrowserError(f"Facebook không cấp mã tải Story: {st}")
+                size = Path(video).stat().st_size
+                prog("story", "doing", f"{size // 1048576} MB", sub="Story: tải video lên")
+                up_url = st.get("upload_url") or f"https://rupload.facebook.com/video-upload/{GRAPH.rsplit('/', 1)[-1]}/{vid}"
+                r = page.request.post(up_url, data=Path(video).read_bytes(), timeout=1800000,
+                                      headers={"Authorization": f"OAuth {tok}", "offset": "0", "file_size": str(size)})
+                data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
+                if not r.ok or data.get("success") is False:
+                    raise BrowserError(f"Tải video Story lên Facebook thất bại: {data or r.status}")
+                prog("story", "done", "100%", sub="Story: tải video lên")
+                prog("story", "doing", "", sub="Story: đăng lên Story")
+                fin = call(f"{GRAPH}/{page_id}/video_stories", {"upload_phase": "finish", "video_id": vid})
+                post_id = str(fin.get("post_id") or vid)
+                prog("story", "done", "Đã đăng Story", sub="Story: đăng lên Story")
+                return {"post_id": post_id, "video_id": vid, "url": f"https://www.facebook.com/stories/{page_id}"}
+            finally:
+                self._close(key, ctx, page)
+        return self.call(f"Đăng Story · {Path(video).name}", run)
+
     # ------------------------------------------------------------------ xem trực tiếp trong app
     def _snap(self, key: str, page, force: bool = False):
         """Chụp khung hình cho màn hình 'Trình duyệt' trong app (chỉ khi đang mở xem tài khoản đó)."""
