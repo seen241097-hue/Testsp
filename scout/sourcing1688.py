@@ -193,8 +193,11 @@ class Source1688:
     @staticmethod
     def _login_popup(page) -> bool:
         try:
-            return bool(page.evaluate("""() => [...document.querySelectorAll('iframe')].some(f => f.offsetParent && f.offsetWidth > 300
-                && /(flow-connect|login|passport|havanaone)/i.test(f.src || ''))"""))
+            # chỉ khung đăng nhập thật (login.1688.com / login.taobao.com / passport…), KHÔNG phải khung "flow-connect"
+            # luôn có sẵn trên trang chủ 1688
+            return bool(page.evaluate("""() => [...document.querySelectorAll('iframe')].some(f => f.offsetParent
+                && f.offsetWidth > 250 && f.offsetHeight > 250
+                && /(login\\.1688\\.com|login\\.taobao\\.com|passport\\.|havanaone|member\\/signin)/i.test(f.src || ''))"""))
         except Exception:  # noqa: BLE001
             return False
 
@@ -261,7 +264,7 @@ class Source1688:
                         if p.url != start and re.search(r"(youyuan|imageSearch|image_search|imgsearch|search)", p.url, re.I):
                             cur = p
                     self._check(cur)
-                    if cur is page and self._login_popup(page):
+                    if cur is page and page.url == start and self._logged_in(ctx) is not True and self._login_popup(page):
                         raise Need("1688 bật khung đăng nhập – cần đăng nhập 1688 trước. Bấm 'Mở cửa sổ 1688', đăng nhập, "
                                    "ĐÓNG cửa sổ đó rồi bấm Tìm lại.")
                     try:
