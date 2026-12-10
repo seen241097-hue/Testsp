@@ -1,0 +1,198 @@
+"""Tìm 1688 bằng ảnh (trang giả lập, Chrome thật của Playwright) + chỉnh ảnh ChatGPT (OpenAI giả lập)."""
+import base64
+import http.server
+import os as _os
+_os.environ.setdefault("SCOUT_1688_TEST_HOST", "127.0.0.1")
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from scout import imageedit as ie  # noqa: E402
+from scout import sourcing1688 as s8  # noqa: E402
+from scout.facebook import browser as fbb  # noqa: E402
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
+HOME = """<html><body><div class="search"><input id="kw"><span class="img-search" title="图片搜索">📷</span>
+<input type="file" id="f" accept="image/*" style="display:none"></div>
+<script>document.getElementById('f').onchange=()=>{fetch('/up',{method:'POST',body:document.getElementById('f').files[0]})
+ .then(()=>location.href='/youyuan/index.htm?tab=imageSearch&imageId=9')}</script></body></html>"""
+RESULTS = """<html><body>""" + "".join(
+    f"""<div class="card"><a href="https://detail.1688.com/offer/6900000000{i}.html" title="女包斜挎包 款{i}"><img src="//cbu01.alicdn.com/img/ibank/O1CN0{i}.jpg_220x220.jpg"></a>
+    <div>女包斜挎包 新款 款{i}</div><div class="price">¥{20 + i}.50</div><div>义乌市某某箱包厂</div><div>成交 1{i}00 件</div></div>"""
+    for i in range(10)) + "</body></html>"
+DETAIL = """<html><head><title>斜挎包女 - 阿里巴巴</title></head><body><h1>斜挎包女 2026新款 尼龙防水</h1>
+<div class="price">¥25.00 - ¥32.00</div><div class="company-name">义乌市某某箱包厂</div>
+<table><tr><td>材质: 尼龙</td></tr><tr><td>颜色: 黑色,米白</td></tr></table>
+<img src="https://cbu01.alicdn.com/img/ibank/O1CN01main.jpg_b.jpg" width="400" height="400">
+<div id="detailContentContainer">防水尼龙面料，大容量。<img src="https://cbu01.alicdn.com/img/ibank/O1CN01desc1.jpg"><img src="https://cbu01.alicdn.com/img/ibank/O1CN01desc2.png_.webp"></div>
+<script>var d={"detailUrl":"PORT/desc.html"}</script></body></html>"""
+DESC = '<p>详情</p><img src="https://cbu01.alicdn.com/img/ibank/O1CN01desc3.jpg">'
+
+
+class Fake1688(http.server.BaseHTTPRequestHandler):
+    uploads = 0
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, body, ctype="text/html; charset=utf-8"):
+        b = body.encode() if isinstance(body, str) else body
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        port = f"http://127.0.0.1:{self.server.server_port}"
+        if self.path.startswith("/youyuan"):
+            return self._send(RESULTS)
+        if self.path.startswith("/offer/"):
+            return self._send(DETAIL.replace("PORT", port))
+        if self.path.startswith("/desc"):
+            return self._send(DESC)
+        if self.path.startswith("/img/"):
+            return self._send(PNG, "image/png")
+        return self._send(HOME)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        Fake1688.uploads += 1
+        self._send("{}", "application/json")
+
+
+def _can_launch() -> bool:
+    if fbb.available():
+        return False
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            p.chromium.launch().close()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class TestHelpers(unittest.TestCase):
+    def test_clean_and_ids(self):
+        self.assertEqual(s8.clean_img("//cbu01.alicdn.com/img/ibank/O1CN01.jpg_220x220.jpg"), "https://cbu01.alicdn.com/img/ibank/O1CN01.jpg")
+        self.assertEqual(s8.clean_img("https://cbu01.alicdn.com/img/ibank/a.png_.webp"), "https://cbu01.alicdn.com/img/ibank/a.png")
+        self.assertEqual(s8.offer_id("https://detail.1688.com/offer/712345678901.html?spm=x"), "712345678901")
+        raw, ext = s8.decode_image("data:image/png;base64," + base64.b64encode(PNG).decode())
+        self.assertEqual((raw, ext), (PNG, "png"))
+        with self.assertRaises(ValueError):
+            s8.decode_image("xx")
+        with self.assertRaises(ValueError):
+            s8.Source1688.fetch("https://evil.example.com/a.jpg")     # chỉ tải ảnh từ 1688/alicdn
+
+
+class TestImageEdit(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        os.environ["PRODUCT_SCOUT_DATA"] = str(self.tmp)
+
+    def tearDown(self):
+        os.environ.pop("PRODUCT_SCOUT_DATA", None)
+
+    def test_model_fallback_and_errors(self):
+        calls = []
+
+        def post(url, body, headers):
+            calls.append(body)
+            if b'name="model"\r\n\r\ngpt-image-2.5-sunburst' in body:
+                return 400, {"error": {"message": "The model gpt-image-2.5-sunburst does not exist"}}
+            self.assertIn(b'name="image[]"; filename="anh1.png"', body)
+            self.assertIn("multipart/form-data", headers["Content-Type"])
+            return 200, {"data": [{"b64_json": base64.b64encode(b"OUT").decode()}]}
+        out, model = ie.edit([("a", PNG)], "nền trắng", size="1024x1024", post=post, key="sk-test")
+        self.assertEqual((out, model), ([b"OUT"], "gpt-image-2"))
+        self.assertIn(b"1024x1024", calls[-1])
+        with self.assertRaises(RuntimeError) as c:
+            ie.edit([("a", PNG)], "x", post=lambda *a: (401, {"error": {"message": "bad key"}}), key="sk")
+        self.assertIn("Khóa OpenAI sai", str(c.exception))
+        with self.assertRaises(RuntimeError) as c:
+            ie.edit([("a", PNG)], "x", post=lambda *a: (400, {"error": {"message": "Rejected by safety system"}}), key="sk")
+        self.assertIn("chính sách", str(c.exception))
+        with self.assertRaises(RuntimeError):
+            ie.edit([("a", PNG)], "x", key="")
+
+    def test_studio_job(self):
+        os.environ["OPENAI_API_KEY"] = "sk-test"
+        home = self.tmp / "home"
+        (home / "Pictures").mkdir(parents=True)
+        old = os.environ.get("HOME"), os.environ.get("USERPROFILE")
+        os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+        try:
+            st = ie.Studio(post=lambda *a: (200, {"data": [{"b64_json": base64.b64encode(PNG).decode()}] * 2}))
+            job = st.start([("a", PNG)], "xoá chữ", n=2)
+            for _ in range(50):
+                if st.public()[0]["status"] != "Đang chỉnh":
+                    break
+                threading.Event().wait(0.05)
+            j = st.public()[0]
+            self.assertEqual((j["status"], len(j["outputs"])), ("Xong", 2))
+            self.assertTrue(ie.Studio.safe_path(j["outputs"][0]))
+            self.assertIsNone(ie.Studio.safe_path(str(self.tmp / "khac.png")))  # ngoài thư mục ảnh → không cho đọc
+            st.delete(job["id"])
+            self.assertEqual(st.public(), [])
+        finally:
+            os.environ.pop("OPENAI_API_KEY", None)
+            for k, v in zip(("HOME", "USERPROFILE"), old):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
+@unittest.skipUnless(_can_launch(), "Không có Chromium cho Playwright trên máy kiểm thử")
+class TestFake1688(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake1688)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{cls.srv.server_port}"
+        cls.saved = (s8.HOME, s8.DETAIL)
+        s8.HOME, s8.DETAIL = base + "/", base + "/offer/{oid}.html"
+        cls.tmp = Path(tempfile.mkdtemp())
+        os.environ["PRODUCT_SCOUT_DATA"] = str(cls.tmp)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        s8.HOME, s8.DETAIL = cls.saved
+        os.environ.pop("PRODUCT_SCOUT_DATA", None)
+
+    def test_search_detail_download(self):
+        src = s8.Source1688(worker=fbb.BrowserWorker(channel="auto", headless_default=True))
+        res = src.search_image(PNG, "png")
+        self.assertEqual(Fake1688.uploads, 1)
+        self.assertEqual(len(res), 10)
+        r = res[0]
+        self.assertEqual(r["offer_id"], "69000000000")
+        self.assertEqual(r["price"], "20.50")
+        self.assertEqual(r["image"], "https://cbu01.alicdn.com/img/ibank/O1CN00.jpg")
+        self.assertIn("箱包厂", r["shop"])
+        d = src.detail(r["url"])
+        self.assertIn("尼龙防水", d["title"])
+        self.assertIn("https://cbu01.alicdn.com/img/ibank/O1CN01main.jpg", d["main_images"])
+        self.assertEqual(sorted(u.rsplit("/", 1)[-1] for u in d["desc_images"]), ["O1CN01desc1.jpg", "O1CN01desc2.png", "O1CN01desc3.jpg"])
+        self.assertTrue(any("材质" in a for a in d["attrs"]))
+        self.assertIn("大容量", d["desc"])
+        port = self.srv.server_port
+        out = src.download(d["offer_id"], [f"http://127.0.0.1:{port}/img/1.png", "https://evil.example.com/x.jpg"], d,
+                           folder=str(self.tmp / "dl"))
+        self.assertEqual(out["saved"], 1)
+        self.assertEqual(len(out["errors"]), 1)
+        self.assertIn("斜挎包女", (self.tmp / "dl" / "mo_ta.txt").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

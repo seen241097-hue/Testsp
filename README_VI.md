@@ -353,3 +353,8 @@ tests/                       kiểm thử
 - **Video dọc trong trình soạn bài viết**: Facebook tự chuyển sang *Tạo thước phim* (Tạo → Chỉnh sửa → Chia sẻ); app bấm *Tiếp* ở chân trang tới bước cuối rồi mới bấm *Chia sẻ*, tự tắt các cửa sổ gợi ý ("Xong").
 - **Nút Gửi tin nhắn (Messenger)**: Cài đặt đăng (Giới hạn đăng bài) → tick *Gắn nút Gửi tin nhắn*. Áp dụng cho *Video dạng bài viết* (Reels không có nút này). App đăng qua Graph API bằng phiên Chrome của tài khoản; không gắn được thì tự đăng thường và ghi chú.
 - **Trình duyệt trong app**: Acc FB → *🖥 Trình duyệt trong app*: xem và thao tác Chrome của tài khoản ngay trong app (lùi/tới/tải lại/trang chủ, ô địa chỉ, *Làm mới*, *Kiểm tra lại tài khoản*, *Đăng nhập lại*). Khi đang đăng, khung này hiện trực tiếp từng bước.
+
+## Tìm 1688 bằng ảnh & Chỉnh ảnh ChatGPT (1.3.48)
+- **🔎 Tìm 1688 bằng ảnh**: dán ảnh (Ctrl+V) → *Tìm trên 1688*. App dùng Google Chrome (hồ sơ riêng "1688") mở 1688.com, tìm bằng ảnh và hiện danh sách (ảnh, giá ¥, shop, đã bán). *Xem chi tiết & ảnh*: tiêu đề, giá, thuộc tính, mô tả, toàn bộ ảnh chính + ảnh mô tả của shop; *Dịch sang tiếng Việt*; tải từng ảnh (⬇) hoặc *Tải ảnh đã chọn* vào Ảnh/MKT-TALLC/1688/<mã>/ kèm mo_ta.txt. Lần đầu: *Mở cửa sổ 1688* để đăng nhập; nếu 1688 bắt kéo thanh xác minh, tự kéo trong cửa sổ đó (app không tự vượt).
+- **🎨 Chỉnh ảnh ChatGPT**: dán/kéo ảnh (tối đa 16), chọn mẫu yêu cầu hoặc tự gõ, khổ ảnh, số ảnh → *Chỉnh ảnh*. Kết quả lưu Ảnh/MKT-TALLC/ChatGPT/, có nút Tải và *Chỉnh tiếp*. Từ trang chi tiết 1688 bấm 🎨 để đưa ảnh shop sang chỉnh. Dùng khóa OpenAI trong Cài đặt (tính phí theo ảnh; tài khoản mới có thể phải *Verify Organization*).
+- Mục **Agent** đã được ẩn khỏi thanh bên.

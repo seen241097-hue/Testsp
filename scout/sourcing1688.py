@@ -1,0 +1,340 @@
+"""Tìm sản phẩm 1688 bằng hình ảnh – chạy trên Google Chrome của chính bạn (hồ sơ riêng "1688").
+
+* Dán ảnh → app mở 1688.com (chạy ẩn) → bấm nút tìm bằng ảnh (camera) → đưa ảnh lên → đọc danh sách sản phẩm.
+* Xem chi tiết: mở trang sản phẩm detail.1688.com → lấy tiêu đề, giá, thuộc tính, mô tả và toàn bộ ảnh shop cung cấp
+  (ảnh chính + ảnh trong phần mô tả).
+* Tải ảnh: lưu vào Ảnh/MKT-TALLC/1688/<mã sản phẩm>/ kèm file mo_ta.txt.
+* 1688 đôi khi bắt đăng nhập hoặc kéo thanh trượt xác minh: app KHÔNG tự vượt qua – bấm "Mở cửa sổ 1688"
+  để bạn tự đăng nhập / kéo thanh trượt một lần, sau đó tìm tiếp bình thường.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from .util import fmt_vn, now_vn
+
+HOME = os.environ.get("SCOUT_1688_HOME", "https://www.1688.com/")
+DETAIL = os.environ.get("SCOUT_1688_DETAIL", "https://detail.1688.com/offer/{oid}.html")
+KEY = "site_1688"
+IMG_HOSTS = re.compile(r"^https?://([\w-]+\.)*(alicdn\.com|1688\.com|taobaocdn\.com|tbcdn\.cn"
+                       + ("|" + re.escape(os.environ["SCOUT_1688_TEST_HOST"]) if os.environ.get("SCOUT_1688_TEST_HOST") else "")
+                       + r")(:\d+)?/", re.I)
+CAMERA_RE = re.compile(r"(图片搜索|以图搜|拍照搜|搜图|图搜|上传图片|Tìm bằng hình|Image search|Search by image)", re.I)
+CAPTCHA_RE = re.compile(r"(punish|_____tmd_____|x5secdata|captcha)", re.I)
+LOGIN_RE = re.compile(r"(login\.1688\.com|login\.taobao\.com|passport\.)", re.I)
+
+
+class Need(RuntimeError):
+    """1688 cần bạn tự thao tác (đăng nhập / kéo thanh xác minh)."""
+
+
+def out_root() -> Path:
+    base = Path.home() / "Pictures"
+    if not base.is_dir():
+        base = Path.home()
+    return base / "MKT-TALLC"
+
+
+RESULTS_JS = r"""() => {
+  const seen = new Map();
+  const num = s => { const m = (s || '').replace(/,/g, '').match(/[¥￥]\s*([0-9]+(?:\.[0-9]+)?)/) || (s || '').match(/([0-9]+\.[0-9]{1,2})/); return m ? m[1] : ''; };
+  for (const a of document.querySelectorAll('a[href*="offer/"], a[href*="offerId="], a[data-offer-id], [data-offerid] a')) {
+    const href = a.href || '';
+    const m = href.match(/offer\/(\d{6,})/) || href.match(/offerId=(\d{6,})/) || [null, a.getAttribute('data-offer-id') || (a.closest('[data-offerid]') || {getAttribute(){return ''}}).getAttribute('data-offerid')];
+    const oid = m && m[1];
+    if (!oid || seen.has(oid)) continue;
+    let card = a;
+    for (let i = 0; i < 7 && card.parentElement; i++) {
+      if (card.querySelector('img') && /[¥￥]|\d+\.\d/.test(card.innerText || '')) break;
+      card = card.parentElement;
+    }
+    const img = card.querySelector('img');
+    let src = img ? (img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || '') : '';
+    if (src.startsWith('//')) src = 'https:' + src;
+    const txt = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const title = (a.getAttribute('title') || (img && img.getAttribute('alt')) || txt.find(t => t.length > 8 && !/[¥￥]/.test(t)) || '').trim();
+    const shop = txt.find(t => /(公司|商行|厂|店|批发|工厂|贸易)/.test(t) && t.length < 40) || '';
+    const sold = (txt.find(t => /(成交|已售|销量|件)/.test(t) && /\d/.test(t)) || '').slice(0, 30);
+    seen.set(oid, {offer_id: oid, url: 'https://detail.1688.com/offer/' + oid + '.html', title: title.slice(0, 160),
+                   price: num(card.innerText), image: src, shop: shop.slice(0, 60), sold});
+    if (seen.size >= 60) break;
+  }
+  return [...seen.values()];
+}"""
+
+DETAIL_JS = r"""() => {
+  const q = s => document.querySelector(s);
+  const title = ((q('h1') || q('.title-text') || q('[class*=title] h1') || {}).innerText || document.title || '').trim();
+  const attrs = [];
+  for (const row of document.querySelectorAll('table tr, .offer-attr-item, [class*=attribute] li, [class*=attr] .item, dl')) {
+    const t = (row.innerText || '').replace(/\s+/g, ' ').trim();
+    if (t && t.length < 120 && /[:：]|\s/.test(t)) attrs.push(t);
+    if (attrs.length > 60) break;
+  }
+  const priceTxt = ((q('[class*=price]') || {}).innerText || '').replace(/\s+/g, ' ').slice(0, 200);
+  const shop = ((q('[class*=company-name]') || q('[class*=shop-name]') || q('[class*=companyName]') || {}).innerText || '').trim().slice(0, 80);
+  const desc = ((q('#detailContentContainer') || q('[class*=detail-desc]') || q('[class*=description]') || q('.content-detail') || {}).innerText || '').trim().slice(0, 4000);
+  const imgs = [];
+  const add = (u, kind) => { if (!u) return; if (u.startsWith('//')) u = 'https:' + u; if (!/^https?:/.test(u)) return; imgs.push([u, kind]); };
+  for (const im of document.querySelectorAll('img')) {
+    const u = im.getAttribute('src') || im.getAttribute('data-src') || im.getAttribute('data-lazyload-src') || im.getAttribute('data-lazy-src') || '';
+    const inDesc = !!im.closest('#detailContentContainer, [class*=detail-desc], [class*=description], .content-detail, [class*=desc]');
+    const r = im.getBoundingClientRect();
+    if ((im.naturalWidth && im.naturalWidth < 120) && !inDesc) continue;
+    add(u, inDesc ? 'desc' : (r.top < 900 ? 'main' : 'other'));
+  }
+  return {title, attrs, price: priceTxt, shop, desc, imgs, html_len: document.documentElement.outerHTML.length};
+}"""
+
+
+def clean_img(u: str) -> str:
+    """Ảnh gốc khổ lớn: bỏ đuôi thu nhỏ kiểu .220x220.jpg / _b.jpg / _.webp của alicdn."""
+    u = (u or "").strip().replace("\\/", "/")
+    if u.startswith("//"):
+        u = "https:" + u
+    u = re.sub(r"(\.(?:jpe?g|png|webp|gif))(?:_[^/?#]*|\.\d+x\d+[^/?#]*)$", r"\1", u, flags=re.I)
+    u = re.sub(r"\.(?:\d+x\d+|search|summ)\.(jpe?g|png)$", r".\1", u, flags=re.I)
+    return u
+
+
+def offer_id(text: str) -> str:
+    m = re.search(r"offer/(\d{6,})", text or "") or re.search(r"offerId=(\d{6,})", text or "") or re.fullmatch(r"\s*(\d{6,})\s*", text or "")
+    return m.group(1) if m else ""
+
+
+def decode_image(data_url: str) -> tuple[bytes, str]:
+    m = re.match(r"data:image/(\w+);base64,(.*)$", data_url or "", re.S)
+    if not m:
+        raise ValueError("Ảnh không hợp lệ – dán (Ctrl+V) hoặc chọn file ảnh JPG/PNG/WEBP")
+    ext = {"jpeg": "jpg"}.get(m.group(1).lower(), m.group(1).lower())
+    raw = base64.b64decode(m.group(2))
+    if len(raw) > 15 * 1024 * 1024:
+        raise ValueError("Ảnh lớn quá 15MB")
+    return raw, ext
+
+
+class Source1688:
+    def __init__(self, worker=None):
+        self._w = worker
+        self.lock = threading.Lock()
+        self.last: dict = {"results": [], "at": "", "error": ""}
+
+    @property
+    def w(self):
+        if self._w is None:
+            from .facebook.browser import BrowserWorker
+            self._w = BrowserWorker()
+        return self._w
+
+    # ------------------------------------------------------------ tiện ích
+    def _check(self, page):
+        url = page.url
+        if LOGIN_RE.search(url):
+            raise Need("1688 yêu cầu đăng nhập – bấm 'Mở cửa sổ 1688', đăng nhập tài khoản 1688 của bạn rồi tìm lại")
+        txt = ""
+        try:
+            txt = page.locator("body").inner_text(timeout=3000)[:3000]
+        except Exception:  # noqa: BLE001
+            pass
+        if CAPTCHA_RE.search(url) or page.locator("#nc_1_n1z, .nc_iconfont, #nocaptcha, .baxia-dialog").count() \
+                or re.search(r"(请按住滑块|拖动到最右边|访问验证|安全验证|unusual traffic)", txt):
+            raise Need("1688 bắt xác minh (kéo thanh trượt) – bấm 'Mở cửa sổ 1688', tự kéo thanh trượt rồi tìm lại. "
+                       "App không tự vượt xác minh.")
+
+    def show(self):
+        """Mở cửa sổ Chrome thật của hồ sơ 1688 để bạn đăng nhập / xác minh (đóng cửa sổ khi xong)."""
+        threading.Thread(target=lambda: self._safe_show(), daemon=True).start()
+
+    def _safe_show(self):
+        try:
+            self.w.show(KEY, HOME)
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ------------------------------------------------------------ tìm bằng ảnh
+    def search_image(self, img: bytes, ext: str = "jpg", visible: bool = False) -> list[dict]:
+        tmp = Path(tempfile.gettempdir()) / f"mkt1688_{int(time.time() * 1000)}.{ext}"
+        tmp.write_bytes(img)
+        w = self.w
+
+        def run():
+            ctx = w._open(KEY, headless=not visible)
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            try:
+                page.goto(HOME, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(2500)
+                self._check(page)
+                start = page.url
+                inp = page.locator("input[type=file]")
+                if not inp.count():
+                    for loc in (page.get_by_text(CAMERA_RE), page.locator("[class*=camera], [class*=img-search], [class*=imgSearch], "
+                                                                          "[class*=image-search], [title*=图片], [aria-label*=图片]")):
+                        if loc.count():
+                            try:
+                                with page.expect_file_chooser(timeout=6000) as fc:
+                                    loc.first.click()
+                                fc.value.set_files(str(tmp))
+                                break
+                            except Exception:  # noqa: BLE001
+                                page.wait_for_timeout(1000)
+                                if inp.count():
+                                    break
+                    else:
+                        raise RuntimeError("Không thấy nút tìm bằng ảnh (camera) trên 1688.com" + w._where(page))
+                if inp.count():
+                    inp.first.set_input_files(str(tmp))
+                # 1688 mở trang kết quả (cùng tab hoặc tab mới)
+                end = time.time() + 60
+                res, cur = [], page
+                while time.time() < end:
+                    page.wait_for_timeout(1500)
+                    for p in ctx.pages:
+                        if p.url != start and re.search(r"(youyuan|imageSearch|image_search|imgsearch|search)", p.url, re.I):
+                            cur = p
+                    self._check(cur)
+                    try:
+                        cur.mouse.wheel(0, 1500)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    res = cur.evaluate(RESULTS_JS)
+                    if len(res) >= 8 or (res and time.time() > end - 40):
+                        cur.wait_for_timeout(1500)
+                        res = cur.evaluate(RESULTS_JS)
+                        break
+                if not res:
+                    raise RuntimeError("1688 chưa trả kết quả cho ảnh này" + w._where(cur))
+                for r in res:
+                    r["image"] = clean_img(r.get("image", ""))
+                return res
+            finally:
+                w._close(KEY, ctx)
+        try:
+            res = w.call("Tìm 1688 bằng ảnh", run, timeout=180)
+        finally:
+            tmp.unlink(missing_ok=True)
+        with self.lock:
+            self.last = {"results": res, "at": fmt_vn(now_vn()), "error": ""}
+        return res
+
+    # ------------------------------------------------------------ chi tiết sản phẩm
+    def detail(self, oid: str, visible: bool = False) -> dict:
+        oid = offer_id(oid) or oid
+        if not re.fullmatch(r"\d{6,}", oid or ""):
+            raise ValueError("Mã/đường dẫn sản phẩm 1688 không hợp lệ")
+        w = self.w
+
+        def run():
+            ctx = w._open(KEY, headless=not visible)
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            try:
+                page.goto(DETAIL.format(oid=oid), wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(2500)
+                self._check(page)
+                for _ in range(14):                         # cuộn để tải ảnh phần mô tả (tải lười)
+                    page.mouse.wheel(0, 1600)
+                    page.wait_for_timeout(450)
+                page.wait_for_timeout(1200)
+                info = page.evaluate(DETAIL_JS)
+                html = page.content()
+                # ảnh trong dữ liệu trang (ảnh chính đủ khổ) + trang mô tả riêng nếu có
+                extra = [(u, "main") for u in re.findall(r"https?:(?:\\?/){2}cbu01\.alicdn\.com(?:\\?/)img(?:\\?/)ibank(?:\\?/)[^\"'\s<>]+?\.(?:jpe?g|png|webp)", html)]
+                desc_url = ""
+                m = re.search(r'"(?:detailUrl|descUrl|detail_url)"\s*:\s*"([^"]+)"', html)
+                if m:
+                    desc_url = m.group(1).replace("\\/", "/")
+                    desc_url = ("https:" + desc_url) if desc_url.startswith("//") else desc_url
+                if desc_url:
+                    try:
+                        r = page.request.get(desc_url, timeout=30000)
+                        body = r.text()
+                        for u in re.findall(r"(?:https?:)?//[\w.-]*alicdn\.com/[^\"'\s<>\\]+?\.(?:jpe?g|png|webp)", body):
+                            extra.append((u, "desc"))
+                        if not info.get("desc"):
+                            txt = re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(script|style).*?</\1>", " ", body))
+                            info["desc"] = re.sub(r"\s+", " ", txt).strip()[:4000]
+                    except Exception:  # noqa: BLE001
+                        pass
+                return info, extra
+            finally:
+                w._close(KEY, ctx)
+        info, extra = w.call("Xem chi tiết 1688", run, timeout=180)
+        main, desc, seen = [], [], set()
+        for u, kind in list(info.get("imgs") or []) + extra:
+            u = clean_img(u.replace("\\/", "/"))
+            if not IMG_HOSTS.match(u) or u in seen or re.search(r"(sprite|icon|logo|avatar|\.gif$|/tps/|lazyload|blank)", u, re.I):
+                continue
+            seen.add(u)
+            (desc if kind == "desc" else main).append(u)
+        attrs = list(dict.fromkeys(a for a in info.get("attrs") or [] if a))[:40]
+        return {"offer_id": oid, "url": DETAIL.format(oid=oid), "title": info.get("title", "").replace(" - 阿里巴巴", "").strip(),
+                "price": info.get("price", ""), "shop": info.get("shop", ""), "attrs": attrs, "desc": info.get("desc", ""),
+                "main_images": main[:40], "desc_images": desc[:80], "at": fmt_vn(now_vn())}
+
+    # ------------------------------------------------------------ tải ảnh
+    @staticmethod
+    def fetch(url: str, timeout: int = 40) -> tuple[bytes, str]:
+        if not IMG_HOSTS.match(url or ""):
+            raise ValueError("Chỉ tải ảnh từ 1688/alicdn")
+        req = urllib.request.Request(url, headers={"Referer": "https://detail.1688.com/",
+                                                   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131 Safari/537.36"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 – chỉ host ảnh 1688 (kiểm tra ở trên)
+            return r.read(), r.headers.get("Content-Type", "image/jpeg")
+
+    def download(self, oid: str, urls: list[str], meta: dict | None = None, folder: str = "") -> dict:
+        oid = offer_id(oid) or re.sub(r"\D", "", oid or "") or "anh"
+        dest = Path(folder) if folder else out_root() / "1688" / oid
+        dest.mkdir(parents=True, exist_ok=True)
+        ok, errors = 0, []
+        for i, u in enumerate(urls, start=1):
+            try:
+                data, ctype = self.fetch(u)
+                ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
+                (dest / f"{i:02d}{ext}").write_bytes(data)
+                ok += 1
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"{i}: {e}")
+        if meta:
+            lines = [meta.get("title", ""), meta.get("url", ""), "", "Giá: " + (meta.get("price") or ""), "Shop: " + (meta.get("shop") or ""),
+                     "", "Thuộc tính:", *meta.get("attrs", []), "", "Mô tả:", meta.get("desc", "")]
+            if meta.get("vi"):
+                lines += ["", "— Bản dịch tiếng Việt —", meta["vi"]]
+            (dest / "mo_ta.txt").write_text("\n".join(lines), encoding="utf-8")
+        return {"folder": str(dest), "saved": ok, "errors": errors[:10]}
+
+
+def translate_vi(meta: dict) -> str:
+    """Dịch tiêu đề + thuộc tính + mô tả sang tiếng Việt bằng ChatGPT (gọn, giữ số đo/chất liệu)."""
+    from .agents.openai_client import OpenAIChat
+    chat = OpenAIChat()
+    text = "\n".join([meta.get("title", ""), *meta.get("attrs", [])[:30], meta.get("desc", "")[:3000]])
+    msg = chat.chat([{"role": "system", "content": "Bạn dịch thông tin sản phẩm bán sỉ 1688 sang tiếng Việt tự nhiên cho người bán hàng online. "
+                                                   "Giữ nguyên số đo, chất liệu, mã, màu. Trình bày: Tên sản phẩm, Thông số (gạch đầu dòng), Mô tả ngắn."},
+                     {"role": "user", "content": text}])
+    return (msg.get("content") or "").strip()
+
+
+_src: Source1688 | None = None
+
+
+def source() -> Source1688:
+    global _src
+    if _src is None:
+        _src = Source1688()
+    return _src
+
+
+def results_json(res) -> str:
+    return json.dumps(res, ensure_ascii=False)
+
+
+def img_query(url: str) -> str:
+    return "/api/1688/img?u=" + urllib.parse.quote(url, safe="")
