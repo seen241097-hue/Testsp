@@ -404,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
                 from . import sourcing1688 as _s8
                 return self._send(200, {"jobs": ie.studio().public(), "presets": ie.PRESETS, "groups": ie.PRESET_GROUPS, "folder": str(ie.out_dir()),
                                         "root": str(_s8.out_root()), "default_root": str(_s8.default_root()),
-                                        "openai": bool(os.environ.get("OPENAI_API_KEY")), "provider": ie.provider()})
+                                        "provider": ie.provider()})
             if self.path.startswith("/api/img/file"):
                 from . import imageedit as ie
                 fp = ie.Studio.safe_path((qs.get("p") or [""])[0])
@@ -1281,7 +1281,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <a data-nav="ads"><i>📊</i>Trình quản lý QC</a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
-  <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh AI <span id="nimg" class="cnt"></span></a>
+  <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh Gemini <span id="nimg" class="cnt"></span></a>
   <a data-nav="dltt"><i>⬇</i>Tải TikTok <span id="ndltt" class="cnt"></span></a><a data-nav="dldy"><i>⬇</i>Tải Douyin <span id="ndldy" class="cnt"></span></a>
  </nav>
  <div class="sidefoot"><a data-nav="set"><i>⚙</i>Cài đặt</a>
@@ -1605,12 +1605,12 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 </div>
 <div id="v_imged" class="hide">
  <div class="card">
-  <h2>Chỉnh ảnh bằng AI <span class="badge" id="ie_prov"></span></h2>
-  <div class="muted">Thêm 1 hoặc nhiều ảnh, gõ yêu cầu bằng tiếng Việt, bấm <b>Chỉnh ảnh</b>. Dùng ChatGPT nếu có khóa OpenAI, không thì Gemini (khóa trong Cài đặt; tính phí theo ảnh).</div>
+  <h2>Chỉnh ảnh bằng Gemini <span class="badge" id="ie_prov"></span></h2>
+  <div class="muted">Thêm 1 hoặc nhiều ảnh, chọn yêu cầu, bấm <b>Chỉnh ảnh</b>. Dùng Google Gemini (Nano Banana) với khóa Gemini trong Cài đặt.</div>
   <div class="frow"><span class="flab">📁 Lưu ảnh vào</span><input id="ie_root" style="max-width:460px" readonly>
    <button class="ghost sm imgpick" style="width:auto;margin:0;padding:6px 12px">Chọn thư mục…</button>
    <button class="ghost sm imgopen" style="width:auto;margin:0;padding:6px 12px">📂 Mở</button>
-   <span class="muted" style="font-size:12px">Ảnh chỉnh lưu ở thư mục con <b>ChatGPT</b>, ảnh tải từ 1688 ở <b>1688\&lt;mã&gt;</b>.</span></div>
+   <span class="muted" style="font-size:12px">Ảnh chỉnh lưu ở thư mục con <b>Anh_da_chinh</b>, ảnh tải từ 1688 ở <b>1688\&lt;mã&gt;</b>.</span></div>
   <div id="ie_warn" class="note hide"></div>
   <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">
    <div id="ie_drop" class="drop" tabindex="0">📋 Dán ảnh (Ctrl+V)<br><span class="muted">hoặc kéo thả / bấm để chọn nhiều file</span><input type="file" id="ie_file" accept="image/*" multiple style="display:none"></div>
@@ -1625,7 +1625,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
    <span class="muted" id="ie_cnt" style="font-size:12.5px"></span></div>
   <details style="margin-top:6px"><summary class="muted" style="cursor:pointer;font-size:13px">Xem yêu cầu sẽ gửi cho AI</summary><div id="ie_preview" style="white-space:pre-wrap;font-size:12.5px;border:1px solid #2e3136;border-radius:8px;padding:8px;margin-top:4px"></div></details>
   <div class="frow"><span class="flab">Khổ ảnh</span><select id="ie_size" class="sm" style="width:auto"><option value="auto">Tự động</option><option value="1024x1024">Vuông 1:1</option><option value="1024x1536">Dọc 2:3</option><option value="1536x1024">Ngang 3:2</option></select>
-   <span class="flab">Chất lượng</span><select id="ie_q" class="sm" style="width:auto"><option value="auto">Tự động</option><option value="medium">Vừa (rẻ, nhanh)</option><option value="high">Cao</option></select>
+<select id="ie_q" class="hide"><option value="auto">auto</option></select>
    <span class="flab">Số ảnh</span><select id="ie_n" class="sm" style="width:auto"><option>1</option><option>2</option><option>3</option><option>4</option></select>
    <button id="ie_go" style="width:auto;margin:0 0 0 auto;padding:10px 24px">🎨 Chỉnh ảnh</button></div>
   <label class="chk"><input type="checkbox" id="ie_keep" checked> <b>Giữ nguyên sản phẩm 100%</b> – chỉ được đổi phông nền, ánh sáng, bối cảnh (màu túi, kiểu dáng, chi tiết, kích thước giữ y hệt)</label>
@@ -1704,7 +1704,7 @@ const NAV={
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
  vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
- s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},imged:{t:"Chỉnh ảnh bằng AI (ChatGPT / Gemini)",v:"imged"}};
+ s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},imged:{t:"Chỉnh ảnh bằng Gemini",v:"imged"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
 function nav(key,sub){const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
@@ -2265,20 +2265,20 @@ function s8DetRender(){const d=S8.det,all=[...d.main_images.map(u=>[u,"Ảnh ch�
    <button class="ghost" style="width:auto;margin:0" onclick="$('s8_detail').classList.add('hide')">Đóng</button></div>
    <details open style="margin-top:8px"><summary><b>Mô tả & thuộc tính</b></summary>${d.attrs.length?`<ul style="margin:6px 0;columns:2;font-size:13px">${d.attrs.map(a=>`<li>${esc(a)}</li>`).join("")}</ul>`:""}
     ${d.desc?`<div style="white-space:pre-wrap;font-size:13px;max-height:220px;overflow:auto;border:1px solid #2e3136;border-radius:8px;padding:8px">${esc(d.desc)}</div>`:'<div class="muted">Shop không ghi mô tả chữ (mô tả nằm trong ảnh bên dưới).</div>'}
-    <div style="margin-top:8px"><button class="ghost sm" style="width:auto" id="s8_tr">🌐 Dịch sang tiếng Việt (ChatGPT)</button></div><div id="s8_vi" style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(d.vi||"")}</div></details>
+    <div style="margin-top:8px"><button class="ghost sm" style="width:auto" id="s8_tr">🌐 Dịch sang tiếng Việt (Gemini)</button></div><div id="s8_vi" style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(d.vi||"")}</div></details>
    <div class="frow"><b>${all.length} ảnh</b> <span class="muted">(${d.main_images.length} ảnh chính · ${d.desc_images.length} ảnh mô tả)</span>
     <label class="chk" style="margin:0"><input type="checkbox" id="s8_all" checked> Chọn tất cả</label>
-    <button class="ghost" style="width:auto;margin:0 0 0 auto" id="s8_ai">🎨 Chuyển ảnh đã chọn sang chỉnh ảnh AI</button>
+    <button class="ghost" style="width:auto;margin:0 0 0 auto" id="s8_ai">🎨 Chuyển ảnh đã chọn sang chỉnh ảnh Gemini</button>
     <button style="width:auto;margin:0" id="s8_dl">⬇ Tải ảnh đã chọn về máy</button></div>
    <div class="frow" style="margin-top:4px"><span class="flab">📁 Lưu vào</span><input class="s8root" style="max-width:420px" readonly value="${esc(S8.root||"")}">
     <button class="ghost sm imgpick" style="width:auto;margin:0;padding:6px 12px">Chọn thư mục…</button><button class="ghost sm imgopen" style="width:auto;margin:0;padding:6px 12px">📂 Mở</button></div>
    <div class="igrid">${all.map(([u,k],i)=>`<div class="ic"><input type="checkbox" class="s8c" data-u="${esc(u)}" checked><img src="${esc(s8img(u))}" loading="lazy" onclick="window.open(this.src)" title="${k}">
-    <div class="ia"><span class="muted" style="font-size:11px">${i+1}·${k}</span><a class="ghost" href="${esc(s8img(u))}&dl=1" title="Tải ảnh này">⬇</a><button class="ghost" onclick="ieFromUrl('${esc(u)}')" title="Chỉnh ảnh này bằng ChatGPT">🎨</button></div></div>`).join("")}</div>`;
+    <div class="ia"><span class="muted" style="font-size:11px">${i+1}·${k}</span><a class="ghost" href="${esc(s8img(u))}&dl=1" title="Tải ảnh này">⬇</a><button class="ghost" onclick="ieFromUrl('${esc(u)}')" title="Chỉnh ảnh này bằng Gemini">🎨</button></div></div>`).join("")}</div>`;
   $("s8_ai").onclick=()=>{const urls=[...document.querySelectorAll(".s8c:checked")].map(c=>c.dataset.u);if(!urls.length){alert("Chưa chọn ảnh nào");return}
     IE.imgs=urls.slice(0,30);nav("imged");$("ie_sep").checked=true;$("ie_prompt").focus()};
   imgRootUI();
   $("s8_all").onchange=e=>document.querySelectorAll(".s8c").forEach(c=>c.checked=e.target.checked);
-  $("s8_tr").onclick=async()=>{$("s8_vi").textContent="⟳ ChatGPT đang dịch…";try{const j=await s8post("translate",{meta:d});d.vi=j.vi;$("s8_vi").textContent=j.vi}catch(e){$("s8_vi").textContent="Lỗi: "+e.message}};
+  $("s8_tr").onclick=async()=>{$("s8_vi").textContent="⟳ Gemini đang dịch…";try{const j=await s8post("translate",{meta:d});d.vi=j.vi;$("s8_vi").textContent=j.vi}catch(e){$("s8_vi").textContent="Lỗi: "+e.message}};
   $("s8_dl").onclick=async()=>{const urls=[...document.querySelectorAll(".s8c:checked")].map(c=>c.dataset.u);if(!urls.length){alert("Chưa chọn ảnh nào");return}
     $("s8_dl").disabled=true;$("s8_dl").textContent="⟳ Đang tải…";
     try{const j=await s8post("download",{offer:d.offer_id,urls,meta:d,open:true});alert(`Đã tải ${j.saved}/${urls.length} ảnh + file mo_ta.txt vào:\n${j.folder}`+(j.errors.length?`\nLỗi: ${j.errors.join("; ")}`:""))}
@@ -2296,9 +2296,9 @@ document.addEventListener("click",async e=>{if(e.target.classList.contains("imgp
   if(!r.ok){alert(j.error||"Lỗi");return}if(j.cancel)return;S8.root=j.root;document.querySelectorAll(".s8root,#ie_root").forEach(i=>i.value=j.root)}
   if(e.target.classList.contains("imgopen"))post("/api/img/open",{path:S8.root||""})});
 async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();IE.presets=d.presets;S8.root=d.root;$("ie_root").value=d.root;
-  $("ie_prov").textContent=d.provider==="openai"?"Đang dùng ChatGPT":d.provider==="gemini"?"Đang dùng Gemini (Nano Banana)":"Chưa có khóa AI";
+  $("ie_prov").textContent=d.provider?"Gemini (Nano Banana)":"Chưa có khóa Gemini";
   $("ie_prov").className="badge"+(d.provider?"":" bad");
-  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa AI – vào <b>Cài đặt</b> nhập <b>OpenAI (ChatGPT) API key</b> hoặc <b>Google Gemini API key</b> để chỉnh ảnh.";
+  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa Gemini – vào <b>Cài đặt</b> nhập <b>Google Gemini API key</b> để chỉnh ảnh.";
   IE.groups=d.groups||[];if(!IE.sel)IE.sel=new Set();ieChips();
   ieThumbs();
   const fu=p=>"/api/img/file?p="+encodeURIComponent(p);

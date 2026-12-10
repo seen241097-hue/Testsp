@@ -1,9 +1,9 @@
-"""Chỉnh ảnh bằng AI ngay trong app: ChatGPT (OpenAI Images API) nếu có khóa OpenAI, không thì Gemini (Nano Banana).
+"""Chỉnh ảnh bằng Google Gemini (Nano Banana) ngay trong app – dùng khóa Gemini trong Cài đặt.
 
 * Mặc định giữ nguyên sản phẩm 100% – chỉ được đổi phông nền / ánh sáng / bối cảnh.
 * Sau khi chỉnh, AI đối chiếu ảnh mới với ảnh gốc (màu, kiểu dáng, chi tiết, kích thước) và chấm điểm giống;
   dưới ngưỡng thì tự chỉnh lại (tối đa 2 lần) kèm danh sách điểm sai, giữ bản giống nhất.
-* Kết quả lưu vào thư mục ảnh bạn chọn (mặc định Ảnh/MKT-TALLC/ChatGPT).
+* Kết quả lưu vào thư mục ảnh bạn chọn (thư mục con 'Anh_da_chinh').
 """
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from pathlib import Path
 
 from .util import fmt_vn, now_vn
 
-EDIT_URL = os.environ.get("SCOUT_OPENAI_IMAGE_URL", "https://api.openai.com/v1/images/edits")
 GEMINI_URL = os.environ.get("SCOUT_GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
 GEMINI_IMAGE_MODELS = [m for m in [os.environ.get("SCOUT_GEMINI_IMAGE_MODEL", "")] if m] + [
     "gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"]
@@ -30,8 +29,6 @@ KEEP_PRODUCT = ("IMPORTANT – keep the product 100% identical to the original p
                 "and every small detail. Do not redraw, restyle, recolor, resize, crop or add/remove any part of the product. "
                 "Only the background, surroundings, lighting and scene may change.")
 PASS_SCORE = 90
-MODELS = [m for m in [os.environ.get("SCOUT_IMAGE_MODEL", "")] if m] + [
-    "gpt-image-2.5-sunburst", "gpt-image-2", "gpt-image-1.5", "chatgpt-image-latest"]
 SIZES = {"auto", "1024x1024", "1024x1536", "1536x1024"}
 # Mẫu yêu cầu, chia nhóm. one=True: trong nhóm chỉ chọn 1 (vd chỉ 1 kiểu nền). size: gợi ý khổ ảnh.
 PRESET_GROUPS = [
@@ -84,25 +81,15 @@ PRESETS = [(i["l"], i["t"]) for g in PRESET_GROUPS for i in g["items"]]       # 
 
 def out_dir() -> Path:
     from .sourcing1688 import out_root
-    d = out_root() / "ChatGPT"
+    d = out_root() / "Anh_da_chinh"
     d.mkdir(parents=True, exist_ok=True)
     return d
-
-
-def _multipart(fields: dict, files: list[tuple[str, str, bytes, str]]) -> tuple[bytes, str]:
-    b = uuid.uuid4().hex
-    parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
-    for field, name, data, ctype in files:
-        parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: {ctype}\r\n\r\n'.encode()
-                     + data + b"\r\n")
-    parts.append(f"--{b}--\r\n".encode())
-    return b"".join(parts), f"multipart/form-data; boundary={b}"
 
 
 def _post(url: str, body: bytes, headers: dict, timeout: int = 360) -> tuple[int, dict]:
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 – URL cố định của OpenAI
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 – URL cố định của Google
             return r.status, json.loads(r.read().decode() or "{}")
     except urllib.error.HTTPError as e:
         try:
@@ -110,7 +97,7 @@ def _post(url: str, body: bytes, headers: dict, timeout: int = 360) -> tuple[int
         except json.JSONDecodeError:
             return e.code, {"error": {"message": str(e)}}
     except (TimeoutError, OSError) as e:
-        return 599, {"error": {"message": f"OpenAI trả lời quá lâu hoặc mất mạng ({e})"}}
+        return 599, {"error": {"message": f"Gemini trả lời quá lâu hoặc mất mạng ({e})"}}
 
 
 def _ctype(name: str, data: bytes) -> str:
@@ -126,64 +113,16 @@ def _post_json(url: str, body: dict, headers: dict, timeout: int = 360) -> tuple
 
 
 def provider() -> str:
-    """'openai' nếu có khóa OpenAI, không thì 'gemini' nếu có khóa Gemini, '' nếu chưa có khóa nào."""
-    if os.environ.get("OPENAI_API_KEY"):
-        return "openai"
-    if os.environ.get("GEMINI_API_KEY"):
-        return "gemini"
-    return ""
+    """'gemini' nếu có khóa Gemini, '' nếu chưa có."""
+    return "gemini" if os.environ.get("GEMINI_API_KEY") else ""
 
 
 def edit(images: list[tuple[str, bytes]], prompt: str, size: str = "auto", quality: str = "auto", n: int = 1,
-         post=None, key: str | None = None, prov: str | None = None) -> tuple[list[bytes], str]:
-    """Trả về (danh sách ảnh, tên mẫu đã dùng). prov: openai / gemini / None = tự chọn theo khóa có sẵn."""
-    prov = prov or ("openai" if key else provider())
-    if prov == "gemini":
-        return edit_gemini(images, prompt, size, n, post=post)
-    key = key or os.environ.get("OPENAI_API_KEY", "")
-    if not key:
-        raise RuntimeError("Chưa có khóa OpenAI hay Gemini – vào Cài đặt nhập khóa OpenAI (ChatGPT) hoặc Google Gemini")
-    if not images:
-        raise ValueError("Chưa có ảnh nào")
+         post=None, key: str | None = None) -> tuple[list[bytes], str]:
+    """Chỉnh ảnh bằng Gemini. Trả về (danh sách ảnh, tên mẫu đã dùng)."""
     if not (prompt or "").strip():
-        raise ValueError("Hãy gõ yêu cầu chỉnh ảnh")
-    post = post or _post
-    files = [("image[]", f"anh{i}.{'png' if _ctype(nm, d) == 'image/png' else 'webp' if _ctype(nm, d) == 'image/webp' else 'jpg'}",
-              d, _ctype(nm, d)) for i, (nm, d) in enumerate(images[:16], start=1)]
-    last = ""
-    for model in MODELS:
-        fields = {"model": model, "prompt": prompt.strip()[:4000], "n": str(max(1, min(int(n or 1), 4)))}
-        if size in SIZES and size != "auto":
-            fields["size"] = size
-        if quality in ("low", "medium", "high"):
-            fields["quality"] = quality
-        body, ctype = _multipart(fields, files)
-        for attempt in range(2):
-            status, data = post(EDIT_URL, body, {"Authorization": f"Bearer {key}", "Content-Type": ctype})
-            if status == 200:
-                out = [base64.b64decode(x["b64_json"]) for x in data.get("data") or [] if x.get("b64_json")]
-                if not out:
-                    raise RuntimeError("OpenAI không trả về ảnh")
-                return out, model
-            msg = (data.get("error") or {}).get("message", "") or f"HTTP {status}"
-            last = msg
-            if status in (429, 500, 502, 503, 599) and "quota" not in msg.lower() and attempt == 0:
-                continue
-            break
-        if status in (400, 404) and re.search(r"model|not (found|exist|supported)|does not have access", last, re.I) \
-                and not re.search(r"safety|moderation|content policy", last, re.I):
-            continue                     # mẫu chưa mở cho tài khoản → thử mẫu khác
-        if status == 401:
-            raise RuntimeError("Khóa OpenAI sai hoặc đã bị thu hồi – vào Cài đặt nhập lại")
-        if "quota" in last.lower() or "billing" in last.lower():
-            raise RuntimeError("Tài khoản OpenAI API hết tiền – nạp thêm tại platform.openai.com → Billing")
-        if re.search(r"verif", last, re.I):
-            raise RuntimeError("OpenAI yêu cầu xác minh tổ chức (Verify Organization) trước khi dùng mẫu ảnh – "
-                               "platform.openai.com → Settings → Organization → Verify. " + last)
-        if re.search(r"safety|moderation|content policy", last, re.I):
-            raise RuntimeError("OpenAI từ chối yêu cầu này vì chính sách nội dung – thử diễn đạt khác. " + last)
-        raise RuntimeError(f"OpenAI báo lỗi: {last}")
-    raise RuntimeError(f"Tài khoản OpenAI chưa dùng được mẫu chỉnh ảnh nào ({last})")
+        raise ValueError("Hãy chọn hoặc gõ yêu cầu chỉnh ảnh")
+    return edit_gemini(images, prompt, size, n, post=post, key=key)
 
 
 def _gem_err(status: int, data: dict) -> str:
@@ -261,7 +200,7 @@ COMPARE_PROMPT = (
 def compare(orig: bytes, new: bytes, post=None) -> dict:
     """AI đối chiếu sản phẩm giữa ảnh gốc và ảnh mới. {"score", "differences", "model"} – score None nếu không chấm được."""
     post = post or _post_json
-    gk, ok = os.environ.get("GEMINI_API_KEY", ""), os.environ.get("OPENAI_API_KEY", "")
+    gk = os.environ.get("GEMINI_API_KEY", "")
     if gk:
         body = {"contents": [{"role": "user", "parts": [
             {"text": "Ảnh 1 (GỐC):"}, {"inlineData": {"mimeType": _ctype("a", orig), "data": base64.b64encode(orig).decode()}},
@@ -277,18 +216,7 @@ def compare(orig: bytes, new: bytes, post=None) -> dict:
                     continue
             if st not in (400, 404):
                 break
-    if ok:
-        from .agents.openai_client import OpenAIChat
-        try:
-            u = lambda b: f"data:{_ctype('x', b)};base64,{base64.b64encode(b).decode()}"  # noqa: E731
-            msg = OpenAIChat().chat([{"role": "user", "content": [
-                {"type": "text", "text": "Ảnh 1 (GỐC):"}, {"type": "image_url", "image_url": {"url": u(orig)}},
-                {"type": "text", "text": "Ảnh 2 (ĐÃ CHỈNH):"}, {"type": "image_url", "image_url": {"url": u(new)}},
-                {"type": "text", "text": COMPARE_PROMPT}]}], None, response_format={"type": "json_object"})
-            return _parse_cmp(msg.get("content") or "", "ChatGPT")
-        except Exception as e:  # noqa: BLE001
-            return {"score": None, "differences": [f"Không đối chiếu được: {e}"], "model": ""}
-    return {"score": None, "differences": ["Chưa có khóa AI để đối chiếu"], "model": ""}
+    return {"score": None, "differences": ["Chưa có khóa Gemini để đối chiếu"], "model": ""}
 
 
 def _parse_cmp(txt: str, model: str) -> dict:
@@ -341,7 +269,7 @@ class Studio:
         if not (prompt or "").strip():
             raise ValueError("Hãy gõ yêu cầu chỉnh ảnh")
         if not provider() and not self._custom:
-            raise ValueError("Chưa có khóa AI – vào Cài đặt nhập khóa OpenAI (ChatGPT) hoặc Google Gemini")
+            raise ValueError("Chưa có khóa Gemini – vào Cài đặt nhập Google Gemini API key")
         groups = [[im] for im in images[:30]] if separate and len(images) > 1 else [images[:16]]
         jobs = []
         for g in groups:

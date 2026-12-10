@@ -342,14 +342,28 @@ class Source1688:
 
 
 def translate_vi(meta: dict) -> str:
-    """Dịch tiêu đề + thuộc tính + mô tả sang tiếng Việt bằng ChatGPT (gọn, giữ số đo/chất liệu)."""
-    from .agents.openai_client import OpenAIChat
-    chat = OpenAIChat()
+    """Dịch tiêu đề + thuộc tính + mô tả sang tiếng Việt bằng Gemini (gọn, giữ số đo/chất liệu)."""
+    from .imageedit import GEMINI_URL, GEMINI_VISION_MODELS, _post_json
+    key = os.environ.get("GEMINI_API_KEY", "")
+    if not key:
+        raise RuntimeError("Chưa có khóa Gemini – vào Cài đặt nhập Google Gemini API key")
     text = "\n".join([meta.get("title", ""), *meta.get("attrs", [])[:30], meta.get("desc", "")[:3000]])
-    msg = chat.chat([{"role": "system", "content": "Bạn dịch thông tin sản phẩm bán sỉ 1688 sang tiếng Việt tự nhiên cho người bán hàng online. "
-                                                   "Giữ nguyên số đo, chất liệu, mã, màu. Trình bày: Tên sản phẩm, Thông số (gạch đầu dòng), Mô tả ngắn."},
-                     {"role": "user", "content": text}])
-    return (msg.get("content") or "").strip()
+    sys_ = ("Dịch thông tin sản phẩm bán sỉ 1688 sau sang tiếng Việt tự nhiên cho người bán hàng online. Giữ nguyên số đo, "
+            "chất liệu, mã, màu. Trình bày: Tên sản phẩm, Thông số (gạch đầu dòng), Mô tả ngắn. Chỉ trả về bản dịch.\n\n")
+    body = {"contents": [{"role": "user", "parts": [{"text": sys_ + text}]}], "generationConfig": {"temperature": 0.2}}
+    last = ""
+    for model in GEMINI_VISION_MODELS:
+        st, data = _post_json(GEMINI_URL.format(model=model), body, {"x-goog-api-key": key}, timeout=120)
+        if st == 200:
+            try:
+                return "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"]).strip()
+            except (KeyError, IndexError, TypeError):
+                last = "Gemini không trả bản dịch"
+                continue
+        last = (data.get("error") or {}).get("message", f"HTTP {st}")
+        if st not in (400, 404):
+            break
+    raise RuntimeError(f"Gemini chưa dịch được: {last}")
 
 
 _src: Source1688 | None = None

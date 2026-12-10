@@ -148,36 +148,25 @@ class TestImageEdit(unittest.TestCase):
     def tearDown(self):
         os.environ.pop("PRODUCT_SCOUT_DATA", None)
 
-    def test_model_fallback_and_errors(self):
-        calls = []
-
-        def post(url, body, headers):
-            calls.append(body)
-            if b'name="model"\r\n\r\ngpt-image-2.5-sunburst' in body:
-                return 400, {"error": {"message": "The model gpt-image-2.5-sunburst does not exist"}}
-            self.assertIn(b'name="image[]"; filename="anh1.png"', body)
-            self.assertIn("multipart/form-data", headers["Content-Type"])
-            return 200, {"data": [{"b64_json": base64.b64encode(b"OUT").decode()}]}
-        out, model = ie.edit([("a", PNG)], "nền trắng", size="1024x1024", post=post, key="sk-test")
-        self.assertEqual((out, model), ([b"OUT"], "gpt-image-2"))
-        self.assertIn(b"1024x1024", calls[-1])
-        with self.assertRaises(RuntimeError) as c:
-            ie.edit([("a", PNG)], "x", post=lambda *a: (401, {"error": {"message": "bad key"}}), key="sk")
-        self.assertIn("Khóa OpenAI sai", str(c.exception))
-        with self.assertRaises(RuntimeError) as c:
-            ie.edit([("a", PNG)], "x", post=lambda *a: (400, {"error": {"message": "Rejected by safety system"}}), key="sk")
-        self.assertIn("chính sách", str(c.exception))
-        with self.assertRaises(RuntimeError):
-            ie.edit([("a", PNG)], "x", key="")
+    def test_only_gemini(self):
+        self.assertFalse(hasattr(ie, "EDIT_URL"))                          # không còn đường chỉnh ảnh bằng ChatGPT
+        os.environ.pop("GEMINI_API_KEY", None)
+        os.environ["OPENAI_API_KEY"] = "sk-x"
+        try:
+            self.assertEqual(ie.provider(), "")                            # khóa OpenAI không được dùng cho chỉnh ảnh
+            with self.assertRaises(RuntimeError) as c:
+                ie.edit([("a", PNG)], "nền trắng")
+            self.assertIn("Gemini", str(c.exception))
+        finally:
+            os.environ.pop("OPENAI_API_KEY", None)
 
     def test_studio_job(self):
-        os.environ["OPENAI_API_KEY"] = "sk-test"
         home = self.tmp / "home"
         (home / "Pictures").mkdir(parents=True)
         old = os.environ.get("HOME"), os.environ.get("USERPROFILE")
         os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
         try:
-            st = ie.Studio(post=lambda *a: (200, {"data": [{"b64_json": base64.b64encode(PNG).decode()}] * 2}),
+            st = ie.Studio(edit_fn=lambda imgs, p, size, q, n: ([PNG] * n, "gemini-3-pro-image"),
                            compare_fn=lambda o, n: {"score": 97, "differences": [], "model": "fake"})
             job = st.start([("a", PNG)], "xoá chữ", n=2)
             for _ in range(50):
@@ -192,7 +181,6 @@ class TestImageEdit(unittest.TestCase):
             st.delete(job["id"])
             self.assertEqual(st.public(), [])
         finally:
-            os.environ.pop("OPENAI_API_KEY", None)
             for k, v in zip(("HOME", "USERPROFILE"), old):
                 if v is None:
                     os.environ.pop(k, None)
