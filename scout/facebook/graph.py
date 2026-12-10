@@ -101,7 +101,7 @@ class Graph:
         p = Path(path)
         size = p.stat().st_size
         sess = self.t("POST", f"{BASE}/{app_id}/uploads", params={
-            "file_name": p.name, "file_length": size, "file_type": "video/mp4", "access_token": user_token})
+            "file_name": p.name, "file_length": size, "file_type": "video/quicktime" if p.suffix.lower() == ".mov" else "video/mp4", "access_token": user_token})
         sid = sess["id"]
         with open(p, "rb") as f:
             res = self.t("POST", f"{BASE}/{sid}", data=f, timeout=1800, headers={

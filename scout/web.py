@@ -1237,7 +1237,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
     <span class="muted">Bấm "📁 Tạo thư mục" để mỗi Page đã chọn có thư mục &lt;thư mục gốc&gt;\&lt;Tên Page&gt;, rồi bỏ video vào.</span></div></div>
   <div class="card" style="margin-top:14px">
    <div class="frow" style="margin-top:0"><h2 style="margin:0">Chọn Page (<span id="rp_n">0</span>/<span id="rp_tot">0</span>)</h2>
-    <span class="flab" style="margin-left:auto">Số video mỗi Page</span><input id="rp_per" type="number" min="1" max="20" value="1" class="sm" style="width:64px">
+    <span class="flab" style="margin-left:auto">Số video mỗi Page</span><input id="rp_per" type="number" min="1" max="20" value="1" class="sm" style="width:64px" oninput="F.perTouched=true" title="Đăng trùng theo thư mục ngày: tự đặt = số video trong thư mục hôm nay">
     <span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select>
     <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">ChatGPT xem video và viết kịch bản mô tả</option></select></div>
    <div class="frow" id="rp_groups"></div>
@@ -1842,6 +1842,7 @@ function renderDaily(d){const S=d.settings;if(document.activeElement&&document.a
   $("dy_on").checked=!!S.daily_on;if(!S.daily_root&&S.root_folder)S.daily_root=S.root_folder;$("dy_all").checked=S.daily_all_pages!==false;$("dy_root").value=S.daily_root||"";$("dy_rights").checked=!!S.daily_rights_ok;
   $("rp_rootrow").style.opacity=S.daily_on?.45:1;
   const ds=d.daily||{};
+  if(S.daily_on&&S.daily_all_pages!==false&&ds.videos&&!F.perTouched)$("rp_per").value=Math.min(20,ds.videos);
   $("dy_status").innerHTML=!S.daily_on?"Đang tắt – mỗi Page lấy video trong thư mục riêng của Page.":
    ds.state==="no_root"?'<span class="LỖI">⚠ Chưa chọn thư mục tổng – bấm <b>Chọn…</b> (hoặc dán đường dẫn vào ô rồi bấm <b>Lưu</b>).</span>':
    ds.state==="root_missing"?`<span class="LỖI">⚠ Không tìm thấy thư mục tổng <b>${esc(ds.root)}</b> trên máy – kiểm tra lại đường dẫn hoặc bấm Chọn….</span>`:

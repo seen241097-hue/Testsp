@@ -11,6 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from ..facebook.store import VIDEO_EXT
 from ..util import now_vn
 from .core import Agent, Tool, parse_times
 
@@ -155,11 +156,11 @@ class PosterAgent(Agent):
                 for f in sorted(p.iterdir())[:400]:
                     if f.is_dir() and not f.name.startswith((".", "$")):
                         try:
-                            cnt = sum(1 for x in f.iterdir() if x.suffix.lower() == ".mp4")
+                            cnt = sum(1 for x in f.iterdir() if x.suffix.lower() in VIDEO_EXT)
                         except OSError:
                             cnt = None
                         subs.append({"ten": f.name, "duong_dan": str(f), "so_mp4": cnt})
-                    elif f.suffix.lower() == ".mp4":
+                    elif f.suffix.lower() in VIDEO_EXT:
                         n_mp4 += 1
             except OSError as e:
                 return {"loi": str(e)}

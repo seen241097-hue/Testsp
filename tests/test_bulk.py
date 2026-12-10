@@ -38,3 +38,25 @@ class BulkTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MovTest(unittest.TestCase):
+    def test_uppercase_mov_counted(self):
+        from scout.facebook.store import VIDEO_EXT
+        self.assertIn(Path("TDC13.MOV").suffix.lower(), VIDEO_EXT)
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            d = tmp / "10-12-2026"
+            d.mkdir()
+            for n in ("BL01.mp4", "TDC13.MOV", "x.txt"):
+                (d / n).write_bytes(b"x" * 100)
+            st = Store(tmp / "fb.json")
+            st.data["settings"].update(daily_on=True, daily_root=str(tmp))
+            from datetime import datetime
+            from scout.util import VN_TZ
+            day = datetime(2026, 12, 10, 9, 0, tzinfo=VN_TZ)
+            dd = st.daily_dir(day)
+            self.assertEqual(dd, d)
+            self.assertEqual(sorted(f.name for f in dd.iterdir() if f.suffix.lower() in VIDEO_EXT), ["BL01.mp4", "TDC13.MOV"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

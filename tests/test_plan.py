@@ -33,9 +33,10 @@ class TestPlan(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         os.environ["PRODUCT_SCOUT_DATA"] = str(self.tmp)
-        self.day = datetime(2026, 12, 9, 8, 30, tzinfo=VN_TZ)
+        from scout.util import now_vn
+        self.day = now_vn().replace(hour=8, minute=30, second=0, microsecond=0)   # thư mục ngày = hôm nay
         root = self.tmp / "Video"
-        self.dd = root / "09-12-2026"
+        self.dd = root / f"{self.day:%d-%m-%Y}"
         self.dd.mkdir(parents=True)
         for i in range(5):
             v = make_video(self.dd, f"video_{i}.mp4", f"v{i}".encode() * 900)
@@ -80,7 +81,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(sorted(p[1] for p in self.fb.posts), ["P0", "P1", "P2"])
         self.assertTrue(len(gaps) == 2 and all(60 <= g <= 160 for g in gaps))      # chờ ngẫu nhiên quanh 100 giây
         self.assertEqual(pl.due(self.day), [])                          # khung giờ đã chạy
-        later = datetime(2026, 12, 9, 20, 5, tzinfo=VN_TZ)
+        later = self.day.replace(hour=20, minute=5)
         self.assertEqual(pl.due(later), ["11:00", "14:00", "17:00", "20:00"])
         self.assertEqual(pl.queue_slot("08:00", later), 0)              # chạy lại không đăng trùng cùng Page
         self.assertEqual(pl.tick(later), 12)

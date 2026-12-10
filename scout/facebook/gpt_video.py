@@ -45,7 +45,7 @@ def extract_frames(path: str | Path, n: int = 8, worker=None) -> dict:
     from .browser import BrowserWorker
     w = worker or _media_worker()
     p = Path(path)
-    ctype = mimetypes.guess_type(p.name)[0] or "video/mp4"
+    ctype = "video/mp4"   # MOV/M4V thường cũng là H.264 – Chrome phát được khi gọi là mp4
 
     def run():
         browser = None
@@ -88,7 +88,7 @@ def _multipart(fields: dict, file_field: str, path: Path) -> tuple[bytes, str]:
     for k, v in fields.items():
         parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
     parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{path.name}"\r\n'
-                 f'Content-Type: video/mp4\r\n\r\n'.encode() + path.read_bytes() + b"\r\n")
+                 f'Content-Type: {"video/quicktime" if path.suffix.lower() == ".mov" else "video/mp4"}\r\n\r\n'.encode() + path.read_bytes() + b"\r\n")
     parts.append(f"--{b}--\r\n".encode())
     return b"".join(parts), f"multipart/form-data; boundary={b}"
 

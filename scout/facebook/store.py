@@ -17,7 +17,7 @@ from ..secretstore import protect, unprotect
 from ..util import fmt_vn, now_vn
 
 FILE_NAME = "facebook.json"
-VIDEO_EXT = {".mp4"}            # Facebook Video API nhận video/mp4
+VIDEO_EXT = {".mp4", ".mov", ".m4v"}   # Facebook nhận cả MP4 lẫn MOV (đuôi viết hoa .MOV cũng được)
 
 ST_WRITING, ST_REVIEW, ST_APPROVED, ST_POSTING, ST_DONE, ST_ERROR = (
     "Đang viết nội dung", "Chờ duyệt", "Đã duyệt – chờ đăng", "Đang đăng", "Đã đăng", "Lỗi")
