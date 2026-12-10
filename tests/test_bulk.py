@@ -62,3 +62,31 @@ class MovTest(unittest.TestCase):
             self.assertEqual(video_mime("x.MOV"), "video/quicktime")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class SlotTest(unittest.TestCase):
+    def test_same_slots_every_page(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            st = Store(tmp / "fb.json")
+            q = []
+            for pid in ("P1", "P2"):
+                for f in ("TT07.mp4", "BL01.mp4", "TDC09.mp4", "TT05.mp4", "TDC13.MOV", "X99.mp4"):
+                    q.append({"id": pid + f, "page_id": pid, "file": f, "status": ST_REVIEW, "created": "2026-12-10 09:00"})
+            q.append({"id": "done", "page_id": "P1", "file": "A.mp4", "status": ST_DONE})
+            st.data["queue"] = q
+            r = st.schedule_slots([x["id"] for x in q], "2026-12-11", ["20:00", "11:30", "12:00", "13:00", "19:00", "bad"])
+            self.assertEqual((r["done"], r["pages"], r["times"]), (12, 2, ["11:30", "12:00", "13:00", "19:00", "20:00"]))
+            for pid in ("P1", "P2"):
+                got = {x["file"]: x["scheduled_at"] for x in st.data["queue"] if x["page_id"] == pid and x["id"] != "done"}
+                self.assertEqual(got["BL01.mp4"], "2026-12-11 11:30")      # cùng thứ tự video, cùng khung trên mọi Page
+                self.assertEqual(got["TT07.mp4"], "2026-12-11 20:00")
+                self.assertEqual(got["X99.mp4"], "2026-12-12 11:30")       # dư → hôm sau
+            self.assertEqual(st.get_item("P1BL01.mp4")["status"], ST_APPROVED)
+            self.assertEqual(st.get_item("done").get("scheduled_at"), None)
+            r = st.schedule_slots(["P1X99.mp4"], "2026-12-11", ["08:00"], next_day=True)
+            self.assertEqual(r["done"], 1)
+            with self.assertRaises(ValueError):
+                st.schedule_slots(["P1X99.mp4"], "2026-12-11", ["x"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

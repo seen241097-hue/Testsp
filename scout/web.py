@@ -858,6 +858,15 @@ class Handler(BaseHTTPRequestHandler):
                     st.data["accounts"][aid].update(check_state=r["state"], checked=_fmt(_nv()))
                     st.save()
                 return self._send(200, r)
+            if action == "items/slots":
+                try:
+                    r = st.schedule_slots(body.get("ids") or [], str(body.get("day") or ""), list(body.get("times") or []),
+                                          bool(body.get("next_day", True)))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                if st.data["settings"].get("fb_schedule", True):
+                    _fb_bg("Hẹn giờ trên Facebook", fbs.poster().fb_schedule_pending)
+                return self._send(200, r)
             if action == "items/schedule":
                 n = st.set_schedule(body.get("ids") or [], str(body.get("start") or ""), int(body.get("every") or 0))
                 if body.get("approve"):
@@ -1268,6 +1277,9 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 .chip{display:inline-block;line-height:1.3;height:auto;border:1px solid #3a3d43;background:#1b1d21;color:#d6d9dd;border-radius:16px;padding:5px 11px;font-size:13px;cursor:pointer;user-select:none;width:auto;margin:0}
 .chip:hover{border-color:#5a5e66}.chip.on{background:#173528;border-color:#2f8f5d;color:#7ee2ac}.chip.on::before{content:"✓ "}
 .chip .x{margin-left:6px;opacity:.6}
+.slotbox{border:1px solid #2e3136;border-radius:10px;padding:10px 12px;margin:6px 0 4px;background:#17181c}
+.tslot{display:inline-flex;align-items:center;gap:2px;border:1px solid #3a3d43;border-radius:8px;padding:2px 4px 2px 8px;background:#1b1d21}
+.tslot input{width:auto;margin:0;padding:3px 4px;border:0;background:transparent}.tslot b{cursor:pointer;opacity:.6;padding:0 4px}
 .thumb{position:relative}.thumb img{height:90px;border-radius:8px;border:1px solid #2e3136}.thumb b{position:absolute;top:-6px;right:-6px;background:#3a1d1d;color:#ff8a80;border-radius:50%;width:20px;height:20px;text-align:center;line-height:20px;cursor:pointer;font-size:12px}
 </style></head><body>
 <aside class="side">
@@ -1383,10 +1395,20 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
     <button class="ghost sm" id="qb_unap" style="width:auto;margin:0">↩ Không duyệt (huỷ đăng) đã chọn</button>
     <button class="ghost sm" id="qb_ap" style="width:auto;margin:0">✓ Duyệt đã chọn</button>
     <button class="ghost sm" id="qb_del" style="width:auto;margin:0">🗑 Xoá khỏi hàng chờ đã chọn</button>
-    <span style="display:inline-flex;gap:6px;align-items:center">⏰ <input type="datetime-local" id="qb_t" class="sm" style="width:auto;margin:0">
-     cách <input type="number" id="qb_ev" value="30" min="0" class="sm" style="width:64px;margin:0"> phút
-     <button class="ghost sm" id="qb_sch" style="width:auto;margin:0">Hẹn giờ & duyệt đã chọn</button></span>
     <button class="ghost sm" id="qb_cancel" style="width:auto;margin:0 0 0 auto">⛔ Huỷ đăng TẤT CẢ bài đã duyệt</button></div>
+   <div class="slotbox">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+     <b>⏰ Khung giờ đăng</b><span class="muted">ngày</span><input type="date" id="qs_day" class="sm" style="width:auto;margin:0">
+     <span id="qs_times" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center"></span>
+     <button class="ghost sm" id="qs_add" style="width:auto;margin:0;padding:5px 10px">+ Thêm khung giờ</button>
+     <select id="qs_tpl" class="sm" style="width:auto;margin:0"><option value="">Mẫu nhanh…</option><option>08:00,11:00,14:00,17:00,20:00</option>
+      <option>11:30,12:00,13:00,19:00,20:00</option><option>07:00,12:00,18:00,21:00</option><option>09:00,12:00,15:00,18:00,21:00</option><option>12:00,20:00</option></select></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">
+     <label class="chk" style="margin:0"><input type="checkbox" id="qs_next" checked> Page nhiều bài hơn số khung → sang <b>ngày hôm sau</b> cùng khung giờ</label>
+     <select id="qs_scope" class="sm" style="width:auto;margin:0"></select>
+     <button id="qs_go" style="width:auto;margin:0 0 0 auto;padding:8px 16px">Áp dụng khung giờ cho các Page đã chọn</button></div>
+    <div class="muted" style="font-size:12.5px;margin-top:6px">Mỗi Page: video thứ 1 → khung 1, video 2 → khung 2… (xếp theo tên video nên mọi Page cùng thứ tự). Bài được duyệt luôn; Video dạng bài viết hẹn ≥ 12 phút sẽ được đặt lịch thẳng trên Facebook (tắt máy được).</div>
+   </div>
   <div id="qlist" style="margin-top:12px"></div>
  </section>
  <section id="fb_staff" class="card fbsec hide">
@@ -1884,7 +1906,7 @@ function renderFb(){const d=F.data;if(!d)return;
   if(vis("fb_queue")){const focused=document.activeElement&&document.activeElement.closest(".qi");if(!focused){
     const q=d.queue.filter(x=>!F.qf||x.status===F.qf);const live=new Set(d.queue.map(x=>x.id));[...F.qsel].forEach(i=>live.has(i)||F.qsel.delete(i));
     const sel=q.filter(x=>F.qsel.has(x.id)).length,can=q.filter(x=>!["Đã đăng","Đang đăng","Đang viết nội dung","Đã hẹn trên Facebook"].includes(x.status)).length;
-    $("qb_lbl").textContent=sel?`Đã chọn ${sel}/${can} bài`:`Chọn tất cả (${can} bài)`;$("qb_all").checked=!!can&&sel===can;
+    qsScopes();$("qb_lbl").textContent=sel?`Đã chọn ${sel}/${can} bài`:`Chọn tất cả (${can} bài)`;$("qb_all").checked=!!can&&sel===can;
     $("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
   $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
   fillSelects(d);if(vis("fb_mgr"))renderMgr(d);if(vis("fb_groups"))renderGroups(d);if(vis("fb_staff"))renderStaff(d);if(vis("fb_post"))renderPost(d);
@@ -1957,10 +1979,28 @@ async function qBulk(op,ids,msg,empty){if(!ids.length){alert(empty||"Chưa chọ
   if(!confirm(msg.replace("{n}",ids.length)))return;const j=await fbpost("items/bulk",{ids,op});ids.forEach(i=>F.qsel.delete(i));
   alert(`Xong ${j.done} bài`+(j.skipped?` · bỏ qua ${j.skipped} bài đang đăng/đã đăng`:""));loadFb()}
 $("qb_unap").onclick=()=>qBulk("unapprove",[...F.qsel],"Không duyệt {n} bài đã chọn? Bài chuyển về 'Chờ duyệt' và sẽ KHÔNG được đăng.");
-$("qb_sch").onclick=async()=>{const ids=[...F.qsel];if(!ids.length){alert("Chưa chọn bài nào");return}
-  const t=$("qb_t").value;if(!t){alert("Chọn ngày giờ đăng bài đầu tiên");return}
-  const ev=+$("qb_ev").value||0;if(!confirm(`Hẹn đăng ${ids.length} bài: bài đầu lúc ${t.replace("T"," ")}, mỗi bài cách nhau ${ev} phút? App tự đăng khi tới giờ (app phải đang mở hoặc chạy ở khay).`))return;
-  const j=await fbpost("items/schedule",{ids,start:t,every:ev,approve:true});ids.forEach(i=>F.qsel.delete(i));alert(`Đã hẹn giờ ${j.done} bài`);loadFb()};
+// ---- Khung giờ đăng (áp dụng cho nhiều Page)
+const QS={times:(()=>{try{return JSON.parse(localStorage.getItem("mkt_slots")||"null")}catch(e){return null}})()||["08:00","11:00","14:00","17:00","20:00"]};
+const qsSave=()=>{try{localStorage.setItem("mkt_slots",JSON.stringify(QS.times))}catch(e){}};
+function qsRender(){$("qs_times").innerHTML=QS.times.map((t,i)=>`<span class="tslot"><span class="muted" style="font-size:11px">${i+1}</span><input type="time" value="${t}" onchange="QS.times[${i}]=this.value;qsSave()"><b title="Bỏ khung này" onclick="QS.times.splice(${i},1);qsSave();qsRender()">✕</b></span>`).join("")}
+$("qs_add").onclick=()=>{const last=QS.times[QS.times.length-1]||"08:00";const [h,m]=last.split(":").map(Number);QS.times.push(`${String(Math.min(23,h+1)).padStart(2,"0")}:${String(m).padStart(2,"0")}`);qsSave();qsRender()};
+$("qs_tpl").onchange=e=>{if(e.target.value){QS.times=e.target.value.split(",");qsSave();qsRender()}e.target.value=""};
+(()=>{const d=new Date(Date.now()-new Date().getTimezoneOffset()*60000);$("qs_day").value=d.toISOString().slice(0,10);qsRender()})();
+function qsScopes(){const d=F.data;if(!d)return;const cur=$("qs_scope").value;const open=d.queue.filter(x=>!["Đã đăng","Đang đăng","Đang viết nội dung","Đã hẹn trên Facebook"].includes(x.status));
+  const byPage={};open.forEach(x=>{(byPage[x.page_id]=byPage[x.page_id]||[]).push(x)});
+  const grp={};d.pages.forEach(p=>{if(p.group&&byPage[p.id])(grp[p.group]=grp[p.group]||[]).push(...byPage[p.id])});
+  $("qs_scope").innerHTML=`<option value="sel">Áp dụng cho: các bài đã tick (${F.qsel.size})</option><option value="all">Tất cả bài chưa đăng (${open.length} bài · ${Object.keys(byPage).length} Page)</option>`
+   +Object.entries(grp).map(([g,a])=>`<option value="g:${esc(g)}">Nhóm ${esc(g)} (${a.length} bài)</option>`).join("");
+  if([...$("qs_scope").options].some(o=>o.value===cur))$("qs_scope").value=cur}
+$("qs_go").onclick=async()=>{const d=F.data,sc=$("qs_scope").value;const open=d.queue.filter(x=>!["Đã đăng","Đang đăng","Đang viết nội dung","Đã hẹn trên Facebook"].includes(x.status));
+  let ids=sc==="sel"?[...F.qsel]:sc==="all"?open.map(x=>x.id):open.filter(x=>(d.pages.find(p=>p.id===x.page_id)||{}).group===sc.slice(2)).map(x=>x.id);
+  if(!ids.length){alert("Chưa có bài nào – tick bài hoặc chọn 'Tất cả bài chưa đăng' / một nhóm");return}
+  const times=QS.times.filter(Boolean);if(!times.length){alert("Thêm ít nhất 1 khung giờ");return}const day=$("qs_day").value;if(!day){alert("Chọn ngày");return}
+  const np=new Set(d.queue.filter(x=>ids.includes(x.id)).map(x=>x.page_id)).size;
+  if(!confirm(`Áp dụng ${times.length} khung giờ (${times.join(", ")}) ngày ${day.split("-").reverse().join("/")} cho ${ids.length} bài của ${np} Page?\nMỗi Page: video 1 → ${times[0]}, video 2 → ${times[1]||times[0]}…`))return;
+  const r=await post("/api/fb/items/slots",{ids,day,times,next_day:$("qs_next").checked});const j=await r.json().catch(()=>({}));
+  if(!r.ok){alert(j.error||"Lỗi");return}ids.forEach(i=>F.qsel.delete(i));
+  alert(`Đã hẹn giờ ${j.done} bài cho ${j.pages} Page theo khung ${j.times.join(", ")}`+(j.skipped?`\n${j.skipped} bài dư (nhiều hơn số khung) chưa được hẹn.`:"")+"\nVideo dạng bài viết sẽ được tải lên và đặt lịch trên Facebook ngay.");loadFb()};
 $("qb_ap").onclick=()=>qBulk("approve",[...F.qsel],"Duyệt {n} bài đã chọn?");
 $("qb_del").onclick=()=>qBulk("delete",[...F.qsel],"Xoá {n} bài đã chọn khỏi hàng chờ? (video trong thư mục vẫn giữ nguyên)");
 $("qb_cancel").onclick=()=>qBulk("unapprove",F.data.queue.filter(x=>x.status.startsWith("Đã duyệt")).map(x=>x.id),"Huỷ đăng tất cả {n} bài đã duyệt? Các bài chuyển về 'Chờ duyệt'. Bài đang đăng dở (nếu có) vẫn đăng xong.",

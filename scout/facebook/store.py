@@ -425,6 +425,40 @@ class Store:
             self.save()
         return n
 
+    def schedule_slots(self, ids, day: str, times: list[str], next_day: bool = True) -> dict:
+        """Xếp giờ theo KHUNG GIỜ cho từng Page: trong mỗi Page, bài thứ 1 → khung 1, bài 2 → khung 2…
+        (xếp theo tên video để mọi Page cùng thứ tự). Nhiều bài hơn số khung: sang ngày hôm sau cùng các khung
+        (next_day) hoặc bỏ qua bài dư."""
+        from datetime import datetime, timedelta
+        hm = sorted({t.strip()[:5] for t in times if re.fullmatch(r"\s*\d{1,2}:\d{2}\s*", t or "")},
+                    key=lambda t: (int(t.split(":")[0]), t))
+        hm = [f"{int(t.split(':')[0]):02d}:{t.split(':')[1]}" for t in hm]
+        if not hm:
+            raise ValueError("Chưa có khung giờ nào (dạng 08:00)")
+        base = datetime.strptime((day or "")[:10], "%Y-%m-%d")
+        want = set(ids or [])
+        n, skipped, pages = 0, 0, {}
+        with self.lock:
+            for q in self.data["queue"]:
+                if q["id"] in want and q["status"] not in (ST_POSTING, ST_DONE, ST_FBSCHED, ST_WRITING):
+                    pages.setdefault(q["page_id"], []).append(q)
+            for pid, items in pages.items():
+                items.sort(key=lambda q: (q.get("file", "").lower(), q.get("created", "")))
+                for k, q in enumerate(items):
+                    d, slot = divmod(k, len(hm))
+                    if d and not next_day:
+                        skipped += 1
+                        continue
+                    when = f"{(base + timedelta(days=d)):%Y-%m-%d} {hm[slot]}"
+                    q["scheduled_at"] = when
+                    q.pop("fb_sched_fail", None)
+                    q["status"] = ST_APPROVED
+                    q.setdefault("steps", {})["lich"] = {"st": "done", "note": f"Khung {slot + 1}/{len(hm)}: {hm[slot]} ngày "
+                                                         f"{when[8:10]}/{when[5:7]}", "at": fmt_vn(now_vn())}
+                    n += 1
+            self.save()
+        return {"ok": True, "done": n, "pages": len(pages), "skipped": skipped, "times": hm}
+
     def remove_item(self, item_id: str):
         with self.lock:
             self.data["queue"] = [q for q in self.data["queue"] if q["id"] != item_id or q["status"] == ST_POSTING]
