@@ -21,12 +21,28 @@ from scout.facebook import browser as fbb  # noqa: E402
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 HOME = """<html><body><div class="search"><input id="kw"><span class="img-search" title="图片搜索">📷</span>
-<input type="file" id="f" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="以图搜款" style="display:none"></div>
-<script>document.getElementById('f').onchange=()=>{fetch('/up',{method:'POST',body:document.getElementById('f').files[0]})
- .then(()=>location.href='/youyuan/index.htm?tab=imageSearch&imageId=9')}</script></body></html>"""
+<input type="file" id="f" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="以图搜款" style="display:none">
+<button class="searchBtn--x">搜索</button></div>
+<div class="imageSearchPopover--x" id="pop" style="display:none"><div class="previewList--x"><img id="pv"></div>
+<button class="action--x actionPrimary--x" id="go">搜索</button></div>
+<script>
+// giống trang chủ 1688 bản 2025: đưa ảnh vào chỉ hiện ảnh xem trước, phải bấm 搜索 mới mở trang kết quả (tab mới)
+document.getElementById('f').onchange=()=>{const r=new FileReader();r.onload=()=>{document.getElementById('pv').src=r.result;
+ document.getElementById('pop').style.display='block'};r.readAsDataURL(document.getElementById('f').files[0])};
+document.getElementById('go').onclick=()=>{fetch('/up',{method:'POST',body:document.getElementById('f').files[0]})
+ .then(()=>window.open('/kapp/1688-search/pc-image-search/?tab=imageSearch&imageId=9'))};
+</script></body></html>"""
 RESULTS = """<html><body>""" + "".join(
     f"""<div class="card"><a href="https://detail.1688.com/offer/6900000000{i}.html" title="女包斜挎包 款{i}"><img src="//cbu01.alicdn.com/img/ibank/O1CN0{i}.jpg_220x220.jpg"></a>
     <div>女包斜挎包 新款 款{i}</div><div class="price">¥{20 + i}.50</div><div>义乌市某某箱包厂</div><div>成交 1{i}00 件</div></div>"""
+    for i in range(10)) + "</body></html>"
+RESULTS_2025 = """<html><body>""" + "".join(
+    f"""<div data-renderkey="1_{i}_normal_b2b-2216x_7900000000{i}" class="searchOfferWrapper--x">
+    <a href="https://air.1688.com/app/im/index.html?uid=x&offerId=7900000000{i}">聊</a>
+    <img src="https://img.alicdn.com/imgextra/i4/O1CN01tag!!6000-2-tps-60-36.png">
+    <img src="https://cbu01.alicdn.com/img/ibank/O1CN0{i}x.jpg_460x460q100.jpg_.webp">
+    <div class="offerTitleRow--x"><span class="titleText--x">女包斜挎包 2026 款{i}</span></div>
+    <div>¥</div><div>5{i}</div><div>.2</div><div>6.7万+件</div><div>2件起批</div><div>广州某某皮具商行</div></div>"""
     for i in range(10)) + "</body></html>"
 DETAIL = """<html><head><title>斜挎包女 - 阿里巴巴</title></head><body><h1>斜挎包女 2026新款 尼龙防水</h1>
 <div class="price">¥25.00 - ¥32.00</div><div class="company-name">义乌市某某箱包厂</div>
@@ -55,6 +71,8 @@ class Fake1688(http.server.BaseHTTPRequestHandler):
         port = f"http://127.0.0.1:{self.server.server_port}"
         if self.path.startswith("/youyuan"):
             return self._send(RESULTS)
+        if self.path.startswith("/kapp/"):
+            return self._send(RESULTS_2025)
         if self.path.startswith("/offer/"):
             return self._send(DETAIL.replace("PORT", port))
         if self.path.startswith("/desc"):
@@ -225,10 +243,13 @@ class TestFake1688(unittest.TestCase):
         self.assertEqual(Fake1688.uploads, 1)
         self.assertEqual(len(res), 10)
         r = res[0]
-        self.assertEqual(r["offer_id"], "69000000000")
-        self.assertEqual(r["price"], "20.50")
-        self.assertEqual(r["image"], "https://cbu01.alicdn.com/img/ibank/O1CN00.jpg")
-        self.assertIn("箱包厂", r["shop"])
+        self.assertEqual(r["offer_id"], "79000000000")
+        self.assertEqual(r["price"], "50.2")                     # "¥ / 50 / .2" tách dòng
+        self.assertEqual(r["image"], "https://cbu01.alicdn.com/img/ibank/O1CN00x.jpg")
+        self.assertIn("女包斜挎包", r["title"])
+        self.assertIn("商行", r["shop"])
+        self.assertEqual(r["sold"], "6.7万+件")
+        self.assertEqual(r["moq"], "2件起批")
         d = src.detail(r["url"])
         self.assertIn("尼龙防水", d["title"])
         self.assertIn("https://cbu01.alicdn.com/img/ibank/O1CN01main.jpg", d["main_images"])

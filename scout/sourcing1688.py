@@ -75,8 +75,40 @@ def out_root() -> Path:
 
 RESULTS_JS = r"""() => {
   const seen = new Map();
-  const num = s => { const m = (s || '').replace(/,/g, '').match(/[¥￥]\s*([0-9]+(?:\.[0-9]+)?)/) || (s || '').match(/([0-9]+\.[0-9]{1,2})/); return m ? m[1] : ''; };
-  for (const a of document.querySelectorAll('a[href*="offer/"], a[href*="offerId="], a[data-offer-id], [data-offerid] a')) {
+  // giá trên 1688 hay bị tách dòng: "¥\n53\n.2" -> 53.2
+  const flat = s => (s || '').replace(/,/g, '').replace(/([¥￥])\s+/g, '$1').replace(/(\d)\s*\n\s*(\.\d)/g, '$1$2');
+  const num = s => { s = flat(s); const m = s.match(/[¥￥]\s*([0-9]+(?:\.[0-9]+)?)/) || s.match(/([0-9]+\.[0-9]{1,2})/); return m ? m[1] : ''; };
+  const pickImg = card => {
+    const imgs = [...card.querySelectorAll('img')];
+    const img = imgs.find(i => /ibank|O1CN/.test(i.currentSrc || i.src || i.getAttribute('data-src') || '') && !/-tps-\d+-\d+/.test(i.src || ''))
+             || imgs.find(i => (i.naturalWidth || i.width || 0) >= 100) || imgs[0];
+    let src = img ? (img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || '') : '';
+    if (src.startsWith('//')) src = 'https:' + src;
+    return [img, src];
+  };
+  const add = (oid, card, a) => {
+    if (!oid || seen.has(oid)) return;
+    const [img, src] = pickImg(card);
+    const txt = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
+    const tEl = card.querySelector('[class*=titleText], [class*=offerTitle], [class*=title]');
+    const title = ((a && a.getAttribute('title')) || (tEl && tEl.innerText) || (img && img.getAttribute('alt'))
+                   || txt.find(t => t.length > 8 && !/[¥￥]/.test(t)) || '').trim();
+    const attrs = txt.filter(t => /[:：]/.test(t) && t.length < 30).slice(0, 3).join(' · ');
+    const shop = txt.find(t => /(公司|商行|厂|店|批发|工厂|贸易|经营部)/.test(t) && t.length < 40) || '';
+    const sold = (txt.find(t => /(成交|已售|销量|\+件|万件)/.test(t) && /\d/.test(t) && !/起批/.test(t))
+                  || txt.find(t => /件/.test(t) && /\d/.test(t) && !/起批/.test(t)) || '').slice(0, 30);
+    const moq = (txt.find(t => /起批/.test(t)) || '').slice(0, 20);
+    seen.set(oid, {offer_id: oid, url: 'https://detail.1688.com/offer/' + oid + '.html',
+                   title: ((title.length < 6 && attrs) ? (title + ' ' + attrs).trim() : title).slice(0, 160),
+                   price: num(card.innerText), image: src, shop: shop.slice(0, 60), sold, moq});
+  };
+  // trang tìm bằng ảnh 2025+: mỗi thẻ là [data-renderkey="..._<offerId>"]
+  for (const card of document.querySelectorAll('[data-renderkey]')) {
+    const m = (card.getAttribute('data-renderkey') || '').match(/(\d{6,})$/);
+    if (m) add(m[1], card, null);
+    if (seen.size >= 60) break;
+  }
+  if (!seen.size) for (const a of document.querySelectorAll('a[href*="offer/"], a[href*="offerId="], a[data-offer-id], [data-offerid] a')) {
     const href = a.href || '';
     const m = href.match(/offer\/(\d{6,})/) || href.match(/offerId=(\d{6,})/) || [null, a.getAttribute('data-offer-id') || (a.closest('[data-offerid]') || {getAttribute(){return ''}}).getAttribute('data-offerid')];
     const oid = m && m[1];
@@ -86,18 +118,23 @@ RESULTS_JS = r"""() => {
       if (card.querySelector('img') && /[¥￥]|\d+\.\d/.test(card.innerText || '')) break;
       card = card.parentElement;
     }
-    const img = card.querySelector('img');
-    let src = img ? (img.getAttribute('src') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || '') : '';
-    if (src.startsWith('//')) src = 'https:' + src;
-    const txt = (card.innerText || '').split('\n').map(s => s.trim()).filter(Boolean);
-    const title = (a.getAttribute('title') || (img && img.getAttribute('alt')) || txt.find(t => t.length > 8 && !/[¥￥]/.test(t)) || '').trim();
-    const shop = txt.find(t => /(公司|商行|厂|店|批发|工厂|贸易)/.test(t) && t.length < 40) || '';
-    const sold = (txt.find(t => /(成交|已售|销量|件)/.test(t) && /\d/.test(t)) || '').slice(0, 30);
-    seen.set(oid, {offer_id: oid, url: 'https://detail.1688.com/offer/' + oid + '.html', title: title.slice(0, 160),
-                   price: num(card.innerText), image: src, shop: shop.slice(0, 60), sold});
+    add(oid, card, a);
     if (seen.size >= 60) break;
   }
   return [...seen.values()];
+}"""
+
+# nút "搜索" trong khung "以图搜款" (hiện sau khi đưa ảnh vào) – trang chủ 1688 bản 2025 không tự chuyển trang nữa
+IMG_READY_JS = r"""() => [...document.querySelectorAll('[class*=previewList] img, [class*=imageSearchPopover] img, [class*=preview] img')]
+  .some(i => i.offsetParent && /^(data:|blob:|https?:)/.test(i.src || ''))"""
+IMG_SEARCH_BTN_JS = r"""() => {
+  const vis = b => b.offsetParent && b.offsetWidth > 20 && !b.disabled;
+  const all = [...document.querySelectorAll('button, [role=button], a')].filter(b => vis(b) && /^\s*搜\s*索\s*$/.test(b.innerText || ''));
+  const pop = all.find(b => b.closest('[class*=imageSearch], [class*=popover], [class*=Popover], [class*=image-search]'))
+           || all.find(b => /actionPrimary|primary/i.test(b.className || ''));
+  const b = pop || null;
+  if (!b) return false;
+  b.scrollIntoView({block: 'center'}); b.click(); return true;
 }"""
 
 DETAIL_JS = r"""() => {
@@ -225,9 +262,6 @@ class Source1688:
                 page.goto(HOME, wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(2500)
                 self._check(page)
-                if self._logged_in(ctx) is False:
-                    raise Need("Chưa đăng nhập 1688 – tìm bằng ảnh trên 1688 bắt buộc đăng nhập. Bấm 'Mở cửa sổ 1688', "
-                               "đăng nhập (quét QR bằng app 1688/Taobao), ĐÓNG cửa sổ đó rồi bấm Tìm lại.")
                 start = page.url
                 # ô tải ảnh của nút "以图搜款" – chờ trang chạy xong (React gắn sự kiện) rồi mới đưa ảnh vào
                 inp = page.locator('input[type=file][aria-label*="图"], input[type=file][accept*="jpg"]')
@@ -253,15 +287,43 @@ class Source1688:
                     else:
                         raise RuntimeError("Không thấy nút tìm bằng ảnh (camera) trên 1688.com" + w._where(page))
                 before = set(ctx.pages)
-                if inp.count():
-                    inp.first.set_input_files(str(tmp))
+
+                def give():
+                    """Đưa ảnh vào ô 以图搜款 rồi bấm 搜索 trong khung ảnh (1688 bản 2025 chỉ hiện ảnh xem trước,
+                    phải bấm 搜索 mới mở trang kết quả – thường ở tab mới)."""
+                    if inp.count():
+                        inp.first.set_input_files(str(tmp))
+                    for _ in range(20):                       # chờ ảnh xem trước (tối đa ~10s) hoặc trang tự chuyển
+                        page.wait_for_timeout(500)
+                        if page.url != start or [x for x in ctx.pages if x not in before]:
+                            return
+                        try:
+                            if page.evaluate(IMG_READY_JS):
+                                break
+                        except Exception:  # noqa: BLE001
+                            pass
+                    page.wait_for_timeout(600)
+                    try:
+                        if page.evaluate(IMG_SEARCH_BTN_JS):
+                            return
+                    except Exception:  # noqa: BLE001
+                        pass
+                    # không thấy nút trong khung ảnh: bấm nút 搜索 chính cạnh ô tìm kiếm
+                    try:
+                        btn = page.locator("button[class*=searchBtn], button:has-text('搜索')")
+                        if btn.count() and page.evaluate(IMG_READY_JS):
+                            btn.first.click(timeout=5000)
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                give()
                 # 1688 mở trang kết quả (cùng tab hoặc tab mới)
                 end = time.time() + 60
                 res, cur = [], page
                 while time.time() < end:
                     page.wait_for_timeout(1500)
                     for p in [page] + [x for x in ctx.pages if x not in before]:
-                        if p.url != start and re.search(r"(youyuan|imageSearch|image_search|imgsearch|search)", p.url, re.I):
+                        if p.url != start and re.search(r"(youyuan|imageSearch|image_search|image-search|imgsearch|search)", p.url, re.I):
                             cur = p
                     self._check(cur)
                     if cur is page and page.url == start and self._logged_in(ctx) is not True and self._login_popup(page):
@@ -274,7 +336,7 @@ class Source1688:
                     if cur is page and page.url == start and not getattr(page, "_retried", False) and time.time() > end - 45:
                         page._retried = True                       # chưa chuyển trang: đưa ảnh lại 1 lần
                         try:
-                            inp.first.set_input_files(str(tmp))
+                            give()
                         except Exception:  # noqa: BLE001
                             pass
                         continue

@@ -2571,7 +2571,7 @@ $("s8_go").onclick=async()=>{if(!S8.img){alert("Dán hoặc chọn ảnh trướ
 function s8Render(){$("s8_sum").textContent=S8.res.length?`${S8.res.length} sản phẩm`:"";
   $("s8_res").innerHTML=S8.res.map((r,i)=>`<div class="pc"><img src="${esc(s8img(r.image))}" loading="lazy" onerror="this.style.opacity=.2"><div class="b">
    <div style="font-weight:600;max-height:3.6em;overflow:hidden">${esc(r.title||"(không có tiêu đề)")}</div><div class="pr">${r.price?"¥"+esc(r.price):""}</div>
-   <div class="muted" style="font-size:12px">${esc(r.shop||"")}${r.sold?" · "+esc(r.sold):""}</div>
+   <div class="muted" style="font-size:12px">${esc(r.shop||"")}${r.sold?" · "+esc(r.sold):""}${r.moq?" · "+esc(r.moq):""}</div>
    <div style="display:flex;gap:6px;margin-top:auto"><button onclick="s8Detail('${esc(r.offer_id)}')">Xem chi tiết & ảnh</button><a class="ghost" href="${esc(r.url)}" target="_blank" rel="noopener" style="padding:5px 8px">1688 ↗</a></div></div></div>`).join("")||'<div class="muted">Không có kết quả.</div>'}
 $("s8_open").onclick=()=>{const v=$("s8_link").value.trim();if(v)s8Detail(v)};
 window.s8Detail=async oid=>{const box=$("s8_detail");box.classList.remove("hide");box.innerHTML='<div class="muted">⟳ Đang mở trang sản phẩm trên 1688 và lấy mô tả + ảnh (20–60 giây)…</div>';box.scrollIntoView({behavior:"smooth"});
