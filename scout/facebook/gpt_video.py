@@ -28,7 +28,13 @@ FRAMES_JS = """async (n) => {
   const v = document.getElementById('v');
   await new Promise((ok, bad) => { if (v.readyState >= 1) ok(); v.onloadedmetadata = ok;
     v.onerror = () => bad(new Error('Chrome không phát được video này (định dạng/mã hóa không hỗ trợ)')); });
-  const d = v.duration || 0, W = v.videoWidth, H = v.videoHeight, k = Math.min(1, 512 / Math.max(W, H));
+  let d = v.duration;
+  if (!isFinite(d)) {                     // một số file (MOV/WebM) chưa biết thời lượng → tua tới cuối để Chrome tính
+    await new Promise(ok => { v.ondurationchange = ok; try { v.currentTime = 1e7; } catch (e) {} setTimeout(ok, 3000); });
+    d = isFinite(v.duration) ? v.duration : (v.seekable && v.seekable.length ? v.seekable.end(0) : 0);
+  }
+  d = isFinite(d) && d > 0 ? d : 0;
+  const W = v.videoWidth, H = v.videoHeight, k = Math.min(1, 512 / Math.max(W, H));
   const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k);
   const g = c.getContext('2d'), out = [];
   for (let i = 0; i < n; i++) {

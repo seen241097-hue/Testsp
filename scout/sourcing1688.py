@@ -179,6 +179,25 @@ class Source1688:
             raise Need("1688 bắt xác minh (kéo thanh trượt) – bấm 'Mở cửa sổ 1688', tự kéo thanh trượt rồi tìm lại. "
                        "App không tự vượt xác minh.")
 
+    @staticmethod
+    def _logged_in(ctx) -> bool | None:
+        """Đã đăng nhập 1688 chưa (cookie __cn_logon__=true). None nếu không đọc được."""
+        try:
+            ck = {c["name"]: c["value"] for c in ctx.cookies(["https://www.1688.com", "https://login.1688.com"])}
+        except Exception:  # noqa: BLE001
+            return None
+        if "__cn_logon__" in ck:
+            return ck["__cn_logon__"] == "true"
+        return bool(ck.get("cookie2") and ck.get("_tb_token_")) or None
+
+    @staticmethod
+    def _login_popup(page) -> bool:
+        try:
+            return bool(page.evaluate("""() => [...document.querySelectorAll('iframe')].some(f => f.offsetParent && f.offsetWidth > 300
+                && /(flow-connect|login|passport|havanaone)/i.test(f.src || ''))"""))
+        except Exception:  # noqa: BLE001
+            return False
+
     def show(self):
         """Mở Google Chrome bình thường (không bị app điều khiển) để bạn đăng nhập 1688 / kéo thanh xác minh.
         Trang đăng nhập 1688/Taobao chặn trình duyệt tự động nên phải đăng nhập theo cách này. Đóng cửa sổ khi xong."""
@@ -198,12 +217,23 @@ class Source1688:
         def run():
             ctx = w._open(KEY, headless=not visible)
             page = w._tab(ctx)
+            before = set(ctx.pages)
             try:
                 page.goto(HOME, wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(2500)
                 self._check(page)
+                if self._logged_in(ctx) is False:
+                    raise Need("Chưa đăng nhập 1688 – tìm bằng ảnh trên 1688 bắt buộc đăng nhập. Bấm 'Mở cửa sổ 1688', "
+                               "đăng nhập (quét QR bằng app 1688/Taobao), ĐÓNG cửa sổ đó rồi bấm Tìm lại.")
                 start = page.url
-                inp = page.locator("input[type=file]")
+                # ô tải ảnh của nút "以图搜款" – chờ trang chạy xong (React gắn sự kiện) rồi mới đưa ảnh vào
+                inp = page.locator('input[type=file][aria-label*="图"], input[type=file][accept*="jpg"]')
+                try:
+                    inp.first.wait_for(state="attached", timeout=20000)
+                    page.wait_for_load_state("networkidle", timeout=15000)
+                except Exception:  # noqa: BLE001
+                    inp = page.locator("input[type=file]")
+                page.wait_for_timeout(1500)
                 if not inp.count():
                     for loc in (page.get_by_text(CAMERA_RE), page.locator("[class*=camera], [class*=img-search], [class*=imgSearch], "
                                                                           "[class*=image-search], [title*=图片], [aria-label*=图片]")):
@@ -219,6 +249,7 @@ class Source1688:
                                     break
                     else:
                         raise RuntimeError("Không thấy nút tìm bằng ảnh (camera) trên 1688.com" + w._where(page))
+                before = set(ctx.pages)
                 if inp.count():
                     inp.first.set_input_files(str(tmp))
                 # 1688 mở trang kết quả (cùng tab hoặc tab mới)
@@ -226,25 +257,45 @@ class Source1688:
                 res, cur = [], page
                 while time.time() < end:
                     page.wait_for_timeout(1500)
-                    for p in ctx.pages:
+                    for p in [page] + [x for x in ctx.pages if x not in before]:
                         if p.url != start and re.search(r"(youyuan|imageSearch|image_search|imgsearch|search)", p.url, re.I):
                             cur = p
                     self._check(cur)
+                    if cur is page and self._login_popup(page):
+                        raise Need("1688 bật khung đăng nhập – cần đăng nhập 1688 trước. Bấm 'Mở cửa sổ 1688', đăng nhập, "
+                                   "ĐÓNG cửa sổ đó rồi bấm Tìm lại.")
                     try:
                         cur.mouse.wheel(0, 1500)
                     except Exception:  # noqa: BLE001
                         pass
-                    res = cur.evaluate(RESULTS_JS)
+                    if cur is page and page.url == start and not getattr(page, "_retried", False) and time.time() > end - 45:
+                        page._retried = True                       # chưa chuyển trang: đưa ảnh lại 1 lần
+                        try:
+                            inp.first.set_input_files(str(tmp))
+                        except Exception:  # noqa: BLE001
+                            pass
+                        continue
+                    res = cur.evaluate(RESULTS_JS) if cur is not page or page.url != start else []
                     if len(res) >= 8 or (res and time.time() > end - 40):
                         cur.wait_for_timeout(1500)
                         res = cur.evaluate(RESULTS_JS)
                         break
                 if not res:
+                    if cur is page and page.url == start:
+                        if self._logged_in(ctx) is not True:
+                            raise Need("1688 chưa nhận ảnh vì chưa đăng nhập – bấm 'Mở cửa sổ 1688', đăng nhập, ĐÓNG cửa sổ đó rồi tìm lại.")
+                        raise RuntimeError("1688 không mở trang kết quả sau khi đưa ảnh lên – thử lại, hoặc tick 'Hiện cửa sổ Chrome khi tìm' để xem"
+                                           + w._where(cur))
                     raise RuntimeError("1688 chưa trả kết quả cho ảnh này" + w._where(cur))
                 for r in res:
                     r["image"] = clean_img(r.get("image", ""))
                 return res
             finally:
+                for x in [x for x in ctx.pages if x not in before and x is not page]:
+                    try:
+                        x.close()
+                    except Exception:  # noqa: BLE001
+                        pass
                 w._close(KEY, ctx, page)
         try:
             res = w.call("Tìm 1688 bằng ảnh", run, timeout=180)

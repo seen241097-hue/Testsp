@@ -21,7 +21,7 @@ from scout.facebook import browser as fbb  # noqa: E402
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 HOME = """<html><body><div class="search"><input id="kw"><span class="img-search" title="图片搜索">📷</span>
-<input type="file" id="f" accept="image/*" style="display:none"></div>
+<input type="file" id="f" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="以图搜款" style="display:none"></div>
 <script>document.getElementById('f').onchange=()=>{fetch('/up',{method:'POST',body:document.getElementById('f').files[0]})
  .then(()=>location.href='/youyuan/index.htm?tab=imageSearch&imageId=9')}</script></body></html>"""
 RESULTS = """<html><body>""" + "".join(
@@ -92,6 +92,19 @@ class TestHelpers(unittest.TestCase):
             s8.decode_image("xx")
         with self.assertRaises(ValueError):
             s8.Source1688.fetch("https://evil.example.com/a.jpg")     # chỉ tải ảnh từ 1688/alicdn
+
+
+class TestLogin(unittest.TestCase):
+    def test_logged_in_cookie(self):
+        class Ctx:
+            def __init__(self, ck):
+                self.ck = ck
+
+            def cookies(self, urls):
+                return [{"name": k, "value": v} for k, v in self.ck.items()]
+        self.assertIs(s8.Source1688._logged_in(Ctx({"__cn_logon__": "false"})), False)
+        self.assertIs(s8.Source1688._logged_in(Ctx({"__cn_logon__": "true"})), True)
+        self.assertIsNone(s8.Source1688._logged_in(Ctx({})))
 
 
 class TestImageEdit(unittest.TestCase):
