@@ -17,7 +17,19 @@ from ..secretstore import protect, unprotect
 from ..util import fmt_vn, now_vn
 
 FILE_NAME = "facebook.json"
-VIDEO_EXT = {".mp4", ".mov", ".m4v"}   # Facebook nhận cả MP4 lẫn MOV (đuôi viết hoa .MOV cũng được)
+# Mọi định dạng video Facebook cho đăng (so sánh không phân biệt hoa/thường: .MOV = .mov)
+VIDEO_EXT = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".wmv", ".flv", ".webm", ".3gp", ".3g2", ".mpeg", ".mpg",
+             ".mpe", ".mpeg4", ".ts", ".mts", ".m2ts", ".vob", ".ogv", ".ogm", ".asf", ".dv", ".f4v", ".mod", ".tod",
+             ".divx", ".qt", ".nsv", ".dat"}
+VIDEO_MIME = {".mov": "video/quicktime", ".qt": "video/quicktime", ".avi": "video/x-msvideo", ".mkv": "video/x-matroska",
+              ".wmv": "video/x-ms-wmv", ".asf": "video/x-ms-asf", ".flv": "video/x-flv", ".f4v": "video/x-f4v",
+              ".webm": "video/webm", ".3gp": "video/3gpp", ".3g2": "video/3gpp2", ".mpeg": "video/mpeg", ".mpg": "video/mpeg",
+              ".mpe": "video/mpeg", ".ts": "video/mp2t", ".mts": "video/mp2t", ".m2ts": "video/mp2t", ".ogv": "video/ogg",
+              ".ogm": "video/ogg", ".vob": "video/mpeg", ".dat": "video/mpeg"}
+
+
+def video_mime(path) -> str:
+    return VIDEO_MIME.get(Path(path).suffix.lower(), "video/mp4")
 
 ST_WRITING, ST_REVIEW, ST_APPROVED, ST_POSTING, ST_DONE, ST_ERROR = (
     "Đang viết nội dung", "Chờ duyệt", "Đã duyệt – chờ đăng", "Đang đăng", "Đã đăng", "Lỗi")

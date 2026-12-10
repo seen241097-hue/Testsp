@@ -91,7 +91,7 @@ App dùng **API chính thức của Facebook (Graph API)**, không đăng nhập
 - Token được mã hóa bằng tài khoản Windows của bạn.
 
 **2. Page & thư mục:** với mỗi Page, bạn cài đặt:
-- **Thư mục video nguồn** (file .mp4; có thể lấy cả thư mục con);
+- **Thư mục video nguồn** (mọi định dạng video: mp4, mov/MOV, m4v, avi, mkv, wmv, webm, 3gp, mpeg, ts…; có thể lấy cả thư mục con);
 - **giờ tự đăng mỗi ngày** (ví dụ `09:00, 20:30`) và **số video mỗi lần**;
 - khi tự đăng: **chờ duyệt** hoặc **đăng luôn**;
 - **giọng văn cho AI**, **dòng thêm cuối bài**, **hashtag cố định**.

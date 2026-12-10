@@ -48,7 +48,7 @@ class MovTest(unittest.TestCase):
         try:
             d = tmp / "10-12-2026"
             d.mkdir()
-            for n in ("BL01.mp4", "TDC13.MOV", "x.txt"):
+            for n in ("BL01.mp4", "TDC13.MOV", "a.AVI", "b.mkv", "c.WMV", "d.3gp", "e.webm", "x.txt", "y.jpg"):
                 (d / n).write_bytes(b"x" * 100)
             st = Store(tmp / "fb.json")
             st.data["settings"].update(daily_on=True, daily_root=str(tmp))
@@ -57,6 +57,8 @@ class MovTest(unittest.TestCase):
             day = datetime(2026, 12, 10, 9, 0, tzinfo=VN_TZ)
             dd = st.daily_dir(day)
             self.assertEqual(dd, d)
-            self.assertEqual(sorted(f.name for f in dd.iterdir() if f.suffix.lower() in VIDEO_EXT), ["BL01.mp4", "TDC13.MOV"])
+            self.assertEqual(sorted((f.name for f in dd.iterdir() if f.suffix.lower() in VIDEO_EXT), key=lambda n: ["BL01.mp4", "TDC13.MOV", "a.AVI", "b.mkv", "c.WMV", "d.3gp", "e.webm"].index(n)), ["BL01.mp4", "TDC13.MOV", "a.AVI", "b.mkv", "c.WMV", "d.3gp", "e.webm"])
+            from scout.facebook.store import video_mime
+            self.assertEqual(video_mime("x.MOV"), "video/quicktime")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

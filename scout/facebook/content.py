@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import ai
+from .store import video_mime
 
 UPLOAD_URL = "https://generativelanguage.googleapis.com/upload/v1beta/files"
 API = "https://generativelanguage.googleapis.com/v1beta"
@@ -38,7 +39,7 @@ class GeminiVideo:
         _, headers = self.t("POST", UPLOAD_URL, data=json.dumps({"file": {"display_name": path.name[:100]}}).encode(),
                             headers={"x-goog-api-key": self.key, "X-Goog-Upload-Protocol": "resumable",
                                      "X-Goog-Upload-Command": "start", "X-Goog-Upload-Header-Content-Length": str(size),
-                                     "X-Goog-Upload-Header-Content-Type": "video/mp4", "Content-Type": "application/json"},
+                                     "X-Goog-Upload-Header-Content-Type": video_mime(path), "Content-Type": "application/json"},
                             want_headers=True)
         up_url = headers.get("x-goog-upload-url") or headers.get("X-Goog-Upload-URL")
         if not up_url:
@@ -66,7 +67,7 @@ class GeminiVideo:
         file = self.upload(path)
         try:
             body = {"contents": [{"role": "user", "parts": [
-                {"file_data": {"mime_type": "video/mp4", "file_uri": file["uri"]}},
+                {"file_data": {"mime_type": file.get("mimeType") or "video/mp4", "file_uri": file["uri"]}},
                 {"text": prompt(page, product_hint)}]}],
                     "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}}
             res, last = None, None

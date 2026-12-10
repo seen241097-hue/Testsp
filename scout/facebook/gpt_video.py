@@ -21,6 +21,7 @@ from ..agents.openai_client import OpenAIChat, OpenAIError
 TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions"
 TRANSCRIBE_MODELS = ["gpt-4o-mini-transcribe", "whisper-1"]
 MAX_AUDIO_BYTES = 24 * 1024 * 1024
+AUDIO_OK = {".mp4", ".m4v", ".mov", ".mpeg", ".mpg", ".webm"}   # định dạng OpenAI chép lời được
 MEDIA_ORIGIN = "http://scout.media"
 
 FRAMES_JS = """async (n) => {
@@ -82,13 +83,18 @@ def _media_worker():
     return _mw
 
 
+def _up_name(path: Path) -> str:
+    """OpenAI chỉ nhận vài đuôi: MOV/M4V cùng khuôn MP4 nên gửi với tên .mp4."""
+    return path.stem + (".mp4" if path.suffix.lower() in (".mov", ".m4v") else path.suffix.lower())
+
+
 def _multipart(fields: dict, file_field: str, path: Path) -> tuple[bytes, str]:
     b = uuid.uuid4().hex
     parts = []
     for k, v in fields.items():
         parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
-    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{path.name}"\r\n'
-                 f'Content-Type: {"video/quicktime" if path.suffix.lower() == ".mov" else "video/mp4"}\r\n\r\n'.encode() + path.read_bytes() + b"\r\n")
+    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{_up_name(path)}"\r\n'
+                 f'Content-Type: {"video/webm" if path.suffix.lower() == ".webm" else "video/mpeg" if path.suffix.lower() in (".mpeg", ".mpg") else "video/mp4"}\r\n\r\n'.encode() + path.read_bytes() + b"\r\n")
     parts.append(f"--{b}--\r\n".encode())
     return b"".join(parts), f"multipart/form-data; boundary={b}"
 
@@ -159,6 +165,8 @@ class ChatGPTVideo:
     def transcribe(self, path: Path) -> str:
         if path.stat().st_size > MAX_AUDIO_BYTES:
             return ""                                   # quá 25MB: bỏ qua lời thoại, vẫn xem khung hình
+        if path.suffix.lower() not in AUDIO_OK:
+            return ""                                   # OpenAI không nhận định dạng này: chỉ xem khung hình
         last = ""
         for model in TRANSCRIBE_MODELS:
             body, ctype = _multipart({"model": model, "response_format": "json"}, "file", path)

@@ -15,6 +15,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .store import video_mime
+
 VERSION = os.environ.get("SCOUT_GRAPH_VERSION", "v25.0")
 BASE = f"https://graph.facebook.com/{VERSION}"
 REQUIRED_PERMS = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"]
@@ -101,7 +103,7 @@ class Graph:
         p = Path(path)
         size = p.stat().st_size
         sess = self.t("POST", f"{BASE}/{app_id}/uploads", params={
-            "file_name": p.name, "file_length": size, "file_type": "video/quicktime" if p.suffix.lower() == ".mov" else "video/mp4", "access_token": user_token})
+            "file_name": p.name, "file_length": size, "file_type": video_mime(p), "access_token": user_token})
         sid = sess["id"]
         with open(p, "rb") as f:
             res = self.t("POST", f"{BASE}/{sid}", data=f, timeout=1800, headers={

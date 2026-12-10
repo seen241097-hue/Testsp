@@ -1655,9 +1655,9 @@ function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">
  <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token||p.method==="browser"?"":'<span class="badge no">Mất token</span>'}</h3>
   <div class="muted" style="font-size:12px">ID ${id} · nút nhắn tin: <a href="${esc(p.messenger)}" target="_blank" rel="noopener">${esc(p.messenger)}</a></div>
   <div class="row2">
-   <div style="grid-column:1/-1"><label>Thư mục video nguồn (.mp4)</label><div class="two"><input id="pf_${id}" value="${esc(p.folder||"")}" placeholder="vd D:\\Video\\TuiXach">
+   <div style="grid-column:1/-1"><label>Thư mục video nguồn (mp4, mov, avi, mkv… mọi đuôi video)</label><div class="two"><input id="pf_${id}" value="${esc(p.folder||"")}" placeholder="vd D:\\Video\\TuiXach">
     <button class="ghost" style="width:auto;margin:0;padding:6px 12px;font-size:13px" onclick="fbPick('${id}')">Chọn…</button></div>
-    <div class="muted" style="font-size:12px;margin-top:3px">${p.folder?(p.exists?`${p.videos} video .mp4 trong thư mục`:"⚠ Không tìm thấy thư mục"):"Chưa chọn thư mục"}
+    <div class="muted" style="font-size:12px;margin-top:3px">${p.folder?(p.exists?`${p.videos} video trong thư mục`:"⚠ Không tìm thấy thư mục"):"Chưa chọn thư mục"}
      · <label class="chk" style="display:inline-flex;font-size:12px"><input type="checkbox" id="pr_${id}" ${p.recursive?"checked":""}> lấy cả thư mục con</label></div></div>
    <div><label>Giờ tự đăng mỗi ngày</label><input id="pt_${id}" value="${esc((p.times||[]).join(", "))}" placeholder="vd 09:00, 20:30 (trống = không tự đăng)"></div>
    <div><label>Số video mỗi lần</label><select id="pn_${id}">${[1,2,3,4,5].map(n=>`<option ${+p.per_run===n?"selected":""}>${n}</option>`).join("")}</select></div>

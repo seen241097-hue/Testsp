@@ -110,7 +110,7 @@ def rescan(acc_id: str, graph: Graph | None = None) -> dict:
 
 
 def folder_stats(folder: str, recursive: bool = False, skip: set | None = None) -> dict:
-    """Số video .mp4 trong thư mục; 'new' = chưa đăng/chưa vào hàng chờ (ước tính nhanh theo tên file)."""
+    """Số video (mọi định dạng) trong thư mục; 'new' = chưa đăng/chưa vào hàng chờ (ước tính nhanh theo tên file)."""
     p = Path(folder or "")
     if not folder or not p.is_dir():
         return {"exists": False, "videos": 0, "new": 0}
