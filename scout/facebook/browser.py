@@ -107,7 +107,10 @@ class BrowserWorker:
         self._thread: threading.Thread | None = None
         self.stop_login = threading.Event()
         self.last_scan: dict = {}
-        self._views: dict = {}            # key → context chạy ẩn đang được xem trong app
+        self._ctxs: dict = {}             # key → Chrome của tài khoản (mở sẵn, mỗi việc 1 tab mới)
+        self._hl: dict = {}               # key → đang chạy ẩn?
+        self._used: dict = {}             # key → lần dùng gần nhất
+        self._views: set = set()          # tài khoản đang xem trong app
         self._frames: dict = {}           # key → {"img": jpeg, "url", "title", "at"}
         self._live_key = ""               # tài khoản đang đăng (để chụp khung hình trực tiếp)
         self._last_snap = 0.0
@@ -119,9 +122,27 @@ class BrowserWorker:
         self._thread = threading.Thread(target=self._loop, daemon=True, name="fb-browser")
         self._thread.start()
 
+    IDLE_CLOSE_SEC = 15 * 60
+
+    def _idle(self):
+        """Đóng Chrome chạy ẩn của tài khoản không dùng quá 15 phút (cửa sổ đang hiện thì để bạn tự đóng)."""
+        now = time.time()
+        for k in list(self._ctxs):
+            if self._hl.get(k) and k not in self._views and now - self._used.get(k, now) > self.IDLE_CLOSE_SEC:
+                ctx = self._ctxs.pop(k, None)
+                try:
+                    ctx.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
     def _loop(self):
         while True:
-            label, fn, args, fut = self.q.get()
+            try:
+                label, fn, args, fut = self.q.get(timeout=60)
+            except queue.Empty:
+                if self._pw is not None:
+                    self._idle()
+                continue
             self.current = label
             try:
                 if self._pw is None:
@@ -146,21 +167,58 @@ class BrowserWorker:
         return self.q.qsize() + (1 if self.current else 0)
 
     def _open(self, key: str, headless: bool):
-        v = self._views.get(key)
-        if v is not None:
-            if headless:
-                return v                   # dùng chung trình duyệt đang xem trong app (1 hồ sơ chỉ mở được 1 lần)
-            self._views.pop(key, None)     # cần cửa sổ thật (đăng nhập/hiện trình duyệt) → đóng bản xem trong app
+        """Chrome của tài khoản: dùng lại nếu đang mở (mỗi việc mở tab mới trong đó), chưa có thì mở.
+        Cần cửa sổ hiện (đăng nhập / xem) mà Chrome đang chạy ẩn → mở lại dạng cửa sổ."""
+        ctx = self._ctxs.get(key)
+        if ctx is not None:
+            if headless or not self._hl.get(key):
+                self._used[key] = time.time()
+                return ctx
+            self._ctxs.pop(key, None)
             try:
-                v.close()
+                ctx.close()
             except Exception:  # noqa: BLE001
                 pass
-        return self._launch(key, headless)
+        ctx = self._launch(key, headless)
+        self._ctxs[key], self._hl[key], self._used[key] = ctx, headless, time.time()
+        ctx.on("close", lambda *_: self._ctxs.pop(key, None) if self._ctxs.get(key) is ctx else None)
+        return ctx
 
-    def _close(self, key: str, ctx):
-        if self._views.get(key) is ctx:
-            return                         # đang xem trong app → giữ lại
-        ctx.close()
+    def close_profile(self, key: str):
+        """Đóng hẳn Chrome của 1 hồ sơ (vd trước khi đổi tên thư mục hồ sơ)."""
+        def run():
+            ctx = self._ctxs.pop(key, None)
+            self._views.discard(key)
+            if ctx is not None:
+                try:
+                    ctx.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        if self._thread and self._thread.is_alive():
+            self.call("Đóng Chrome", run, timeout=60)
+
+    @staticmethod
+    def _tab(ctx):
+        """Tab mới cho việc này (dùng tab trống sẵn có nếu có)."""
+        for p in ctx.pages:
+            if p.url in ("about:blank", "", "chrome://newtab/") and not getattr(p, "_scout_busy", False):
+                p._scout_busy = True
+                return p
+        p = ctx.new_page()
+        p._scout_busy = True
+        return p
+
+    def _close(self, key: str, ctx, page=None):
+        """Xong việc: đóng tab của việc đó, Chrome của tài khoản vẫn mở cho việc sau."""
+        self._used[key] = time.time()
+        if page is None:
+            return
+        try:
+            page._scout_busy = False
+            if len(ctx.pages) > 1:
+                page.close()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _launch(self, key: str, headless: bool):
         prof = profiles_dir() / re.sub(r"[^\w.-]", "_", key)
@@ -201,8 +259,8 @@ class BrowserWorker:
 
         def run():
             ctx = self._open(key, headless=False)
+            page = self._tab(ctx)
             try:
-                page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 page.goto(HOME_URL, wait_until="domcontentloaded")
                 end = time.time() + wait_sec
                 while time.time() < end and not self.stop_login.is_set():
@@ -213,7 +271,7 @@ class BrowserWorker:
                     page.wait_for_timeout(1500)
                 raise BrowserError("Hết thời gian chờ đăng nhập (10 phút) hoặc cửa sổ đã bị đóng")
             finally:
-                self._close(key, ctx)
+                self._close(key, ctx, page)
         return self.call("Đăng nhập Facebook", run)
 
     @staticmethod
@@ -228,16 +286,18 @@ class BrowserWorker:
             return uid
 
     def show(self, key: str, url: str = HOME_URL) -> None:
-        """'Hiện trình duyệt': mở cửa sổ của tài khoản cho bạn tự xem/xử lý checkpoint; chờ đến khi bạn đóng."""
+        """'Mở cửa sổ Chrome': hiện Chrome của tài khoản (1 cửa sổ), mở trang trong TAB MỚI. Không chặn các việc khác –
+        việc đăng bài tiếp theo cũng chạy thành tab mới trong chính cửa sổ này. Đóng cửa sổ khi xong."""
         def run():
             ctx = self._open(key, headless=False)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
-            page.goto(url, wait_until="domcontentloaded")
+            page = self._tab(ctx)
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            page._scout_busy = False
             try:
-                ctx.wait_for_event("close", timeout=0)
+                page.bring_to_front()
             except Exception:  # noqa: BLE001
                 pass
-        return self.call("Hiện trình duyệt", run)
+        return self.call("Hiện trình duyệt", run, timeout=90)
 
     # ------------------------------------------------------------------ quét Page
     def scan_pages(self, key: str, headless: bool = True) -> list[dict]:
@@ -249,7 +309,7 @@ class BrowserWorker:
         """
         def run():
             ctx = self._open(key, headless=headless)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page = self._tab(ctx)
             try:
                 if not self._uid(ctx):
                     raise BrowserError("Tài khoản chưa đăng nhập – bấm 'Đăng nhập lại'")
@@ -285,7 +345,7 @@ class BrowserWorker:
                     raise BrowserError("Không đọc được danh sách Page", self._shot(page, "scan"))
                 return list(pages.values())
             finally:
-                self._close(key, ctx)
+                self._close(key, ctx, page)
         return self.call("Quét Page bằng trình duyệt", run)
 
     def _find_token(self, page) -> str:
@@ -312,7 +372,7 @@ class BrowserWorker:
         Mã của Ads Manager gắn với phiên trình duyệt → mọi lời gọi sau phải gửi kèm cookie phiên đó."""
         def run():
             ctx = self._open(key, headless=headless)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page = self._tab(ctx)
             try:
                 if not self._uid(ctx):
                     raise BrowserError("Tài khoản chưa đăng nhập – bấm 'Đăng nhập lại' ở Acc FB")
@@ -335,7 +395,7 @@ class BrowserWorker:
                 raise BrowserError("Không lấy được quyền đọc quảng cáo – mở Trình quản lý quảng cáo một lần bằng "
                                    "'Hiện trình duyệt' ở Acc FB rồi thử lại", self._shot(page, "ads"))
             finally:
-                self._close(key, ctx)
+                self._close(key, ctx, page)
         return self.call("Kết nối Trình quản lý quảng cáo", run)
 
     @staticmethod
@@ -440,7 +500,7 @@ class BrowserWorker:
 
         def run():
             ctx = self._open(key, headless=True)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page = self._tab(ctx)
             self._live_key = key
             try:
                 prog("tai", "doing", "Lấy quyền đăng của Page từ phiên đăng nhập")
@@ -498,7 +558,7 @@ class BrowserWorker:
                         f"https://www.facebook.com/{page_id}/videos/", "video_id": vid}
             finally:
                 self._live_key = ""
-                self._close(key, ctx)
+                self._close(key, ctx, page)
         return self.call(f"Đăng bài viết có nút Gửi tin nhắn · {Path(video).name}", run)
 
     # ------------------------------------------------------------------ xem trực tiếp trong app
@@ -510,7 +570,8 @@ class BrowserWorker:
             return
         try:
             img = page.screenshot(type="jpeg", quality=55, timeout=5000)
-            self._frames[key] = {"img": img, "url": page.url, "title": page.title(), "at": time.time()}
+            self._frames[key] = {"img": img, "url": page.url, "title": page.title(), "at": time.time(),
+                                 "logged_in": bool(self._uid(page.context))}
             self._last_snap = time.time()
         except Exception:  # noqa: BLE001
             pass
@@ -527,17 +588,18 @@ class BrowserWorker:
                 self._snap(self._live_key, page)
 
     def _vpage(self, key: str):
-        ctx = self._views.get(key)
-        if ctx is None:
-            raise BrowserError("Trình duyệt của tài khoản này chưa mở – bấm 'Mở trình duyệt'")
-        return ctx.pages[0] if ctx.pages else ctx.new_page()
+        ctx = self._ctxs.get(key)
+        if ctx is None or key not in self._views:
+            raise BrowserError("Trình duyệt của tài khoản này chưa mở – bấm 'Trình duyệt trong app'")
+        pages = [p for p in ctx.pages if not p.url.startswith("devtools")]
+        return pages[-1] if pages else ctx.new_page()
 
     def view_open(self, key: str, url: str = HOME_URL) -> dict:
         def run():
-            if key not in self._views:
-                self._views[key] = self._launch(key, headless=True)
+            ctx = self._open(key, headless=True)          # dùng lại Chrome đang mở của tài khoản (ẩn hoặc cửa sổ)
+            self._views.add(key)
             page = self._vpage(key)
-            if not page.url or page.url == "about:blank":
+            if not page.url or page.url in ("about:blank", "chrome://newtab/"):
                 page.goto(url, wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(1200)
             self._snap(key, page, force=True)
@@ -545,18 +607,15 @@ class BrowserWorker:
         return self.call("Mở trình duyệt trong app", run, timeout=90)
 
     def view_close(self, key: str):
-        def run():
-            ctx = self._views.pop(key, None)
-            self._frames.pop(key, None)
-            if ctx is not None:
-                ctx.close()
-        return self.call("Đóng trình duyệt trong app", run, timeout=30)
+        self._views.discard(key)
+        self._frames.pop(key, None)
 
     def _view_state(self, key: str) -> dict:
-        ctx = self._views.get(key)
+        """Chỉ đọc dữ liệu đã lưu (gọi từ luồng khác được – không đụng vào Playwright)."""
         f = self._frames.get(key) or {}
-        return {"open": ctx is not None, "url": f.get("url", ""), "title": f.get("title", ""), "at": f.get("at", 0),
-                "logged_in": bool(ctx and self._uid(ctx)), "busy": self.current}
+        return {"open": key in self._views and key in self._ctxs, "url": f.get("url", ""), "title": f.get("title", ""),
+                "at": f.get("at", 0), "logged_in": bool(f.get("logged_in")), "busy": self.current,
+                "window": key in self._ctxs and not self._hl.get(key, True)}
 
     def view_frame(self, key: str) -> dict:
         """Khung hình mới nhất; nếu trình duyệt đang rảnh thì chụp mới (nhanh), đang đăng bài thì trả khung gần nhất."""
@@ -601,7 +660,7 @@ class BrowserWorker:
         def run():
             ctx = self._open(key, headless=True)
             try:
-                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                page = self._tab(ctx)
                 page.goto(HOME_URL, wait_until="domcontentloaded", timeout=45000)
                 page.wait_for_timeout(2500)
                 self._snap(key, page, force=True)
@@ -614,7 +673,7 @@ class BrowserWorker:
                     state = "ok"
                 return {"state": state, "uid": uid, "url": page.url}
             finally:
-                self._close(key, ctx)
+                self._close(key, ctx, page)
         return self.call("Kiểm tra lại tài khoản", run, timeout=120)
 
     # ------------------------------------------------------------------ đăng bài
@@ -647,7 +706,7 @@ class BrowserWorker:
 
         def run():
             ctx = self._open(key, headless=headless)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page = self._tab(ctx)
             self._live_key = key
             step = f"mở trình soạn {label}"
             try:
@@ -719,7 +778,7 @@ class BrowserWorker:
             finally:
                 self._snap(key, page, force=True)
                 self._live_key = ""
-                self._close(key, ctx)
+                self._close(key, ctx, page)
         return self.call(f"Đăng {label} · {Path(video).name}", run)
 
 

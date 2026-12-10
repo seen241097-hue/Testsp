@@ -465,6 +465,8 @@ class TestRealBrowser(Base):
         self.assertIn(("hen", "done"), steps)
         out = w.post_video(f"fb_{UID}", "602", str(vid), "Video bài viết", headless=True)
         self.assertIn("/602/videos", out["url"])
+        self.assertEqual(list(w._ctxs), [f"fb_{UID}"])                    # 1 Chrome cho tài khoản, dùng lại cho mọi việc
+        self.assertLessEqual(len(w._ctxs[f"fb_{UID}"].pages), 2)             # mỗi việc 1 tab, xong tự đóng
         self.assertEqual(FakeFB.posted[-1], {"kind": "video", "file": "reel_test.mp4", "caption": "Video bài viết"})
 
 

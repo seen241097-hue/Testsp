@@ -211,19 +211,9 @@ class Downloader:
     def _download(self, job: dict):
         """Chạy trong luồng Playwright của worker."""
         w = self.worker
-        browser = None
-        for ch in ([w.channel] if w.channel not in ("auto", "") else ["chrome", None]):
-            try:
-                kw = {"headless": not self.visible}
-                browser = w._pw.chromium.launch(**({**kw, "channel": ch} if ch else kw))
-                break
-            except Exception as e:  # noqa: BLE001
-                last = e
-        if browser is None:
-            raise RuntimeError(f"Không mở được Google Chrome: {last}")
+        ctx = self._ctx_for(w)
+        page = ctx.new_page()                    # mỗi video 1 tab mới trong cùng 1 cửa sổ Chrome
         try:
-            ctx = browser.new_context(locale="vi-VN", accept_downloads=True)
-            page = ctx.new_page()
             try:
                 video, title, headers = HANDLERS[job["site"]](page, job["url"], 60000)
                 r = ctx.request.get(video, headers=headers, timeout=300000)
@@ -246,7 +236,34 @@ class Downloader:
                                             "at": fmt_vn(now_vn()), "url": job["url"]}
                 self._save()
         finally:
-            browser.close()
+            try:
+                page.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _ctx_for(self, w):
+        """Một Chrome cho việc tải (giữ mở, mỗi video 1 tab). Đổi chế độ hiện/ẩn thì mở lại."""
+        cur = getattr(self, "_br", None)
+        if cur and cur[1] == self.visible and cur[0].is_connected():
+            return cur[2]
+        if cur:
+            try:
+                cur[0].close()
+            except Exception:  # noqa: BLE001
+                pass
+        browser, last = None, None
+        for ch in ([w.channel] if w.channel not in ("auto", "") else ["chrome", None]):
+            try:
+                kw = {"headless": not self.visible}
+                browser = w._pw.chromium.launch(**({**kw, "channel": ch} if ch else kw))
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+        if browser is None:
+            raise RuntimeError(f"Không mở được Google Chrome: {last}")
+        ctx = browser.new_context(locale="vi-VN", accept_downloads=True)
+        self._br = (browser, self.visible, ctx)
+        return ctx
 
     def public(self) -> dict:
         with self.lock:

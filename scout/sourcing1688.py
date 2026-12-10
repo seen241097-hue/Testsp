@@ -168,7 +168,7 @@ class Source1688:
 
         def run():
             ctx = w._open(KEY, headless=not visible)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page = w._tab(ctx)
             try:
                 page.goto(HOME, wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(2500)
@@ -216,7 +216,7 @@ class Source1688:
                     r["image"] = clean_img(r.get("image", ""))
                 return res
             finally:
-                w._close(KEY, ctx)
+                w._close(KEY, ctx, page)
         try:
             res = w.call("Tìm 1688 bằng ảnh", run, timeout=180)
         finally:
@@ -234,7 +234,7 @@ class Source1688:
 
         def run():
             ctx = w._open(KEY, headless=not visible)
-            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page = w._tab(ctx)
             try:
                 page.goto(DETAIL.format(oid=oid), wait_until="domcontentloaded", timeout=60000)
                 page.wait_for_timeout(2500)
@@ -265,7 +265,7 @@ class Source1688:
                         pass
                 return info, extra
             finally:
-                w._close(KEY, ctx)
+                w._close(KEY, ctx, page)
         info, extra = w.call("Xem chi tiết 1688", run, timeout=180)
         main, desc, seen = [], [], set()
         for u, kind in list(info.get("imgs") or []) + extra:

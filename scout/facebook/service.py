@@ -149,6 +149,9 @@ def browser_add_account(worker=None) -> dict:
     tmp = f"new_{int(time.time())}"
     info = w.login(tmp)
     uid = info["uid"]
+    if hasattr(w, "close_profile"):
+        w.close_profile(tmp)            # đóng Chrome của hồ sơ tạm trước khi đổi tên thư mục
+        w.close_profile(f"fb_{uid}")
     src, dst = profiles_dir() / tmp, profiles_dir() / f"fb_{uid}"
     if dst.exists():
         shutil.rmtree(dst, ignore_errors=True)

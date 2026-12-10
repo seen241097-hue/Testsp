@@ -2028,7 +2028,7 @@ window.bvClose=async keep=>{const acc=F.bv.acc;F.bv.acc="";clearTimeout(F.bv.tim
 window.brCheck=async acc=>{const r=await post("/api/fb/account/check",{account_id:acc});const j=await r.json().catch(()=>({}));
   if(!r.ok){alert(j.error||"Không kiểm tra được");return}
   alert(j.state==="ok"?"✅ Tài khoản vẫn đăng nhập bình thường.":j.state==="checkpoint"?"⚠ Facebook đang yêu cầu xác minh (checkpoint). Bấm 'Mở cửa sổ Chrome' để xử lý.":"⚠ Tài khoản đã bị đăng xuất. Bấm 'Đăng nhập lại'.");loadFb()};
-window.brShow=async id=>{await fbpost("browser/show",{account_id:id});alert("Đã mở cửa sổ trình duyệt của tài khoản này. Đóng cửa sổ khi xong – trong lúc mở, việc đăng bằng trình duyệt sẽ chờ.")};
+window.brShow=async id=>{await fbpost("browser/show",{account_id:id});alert("Đã mở trang trong TAB MỚI của cửa sổ Chrome của tài khoản này (mỗi tài khoản chỉ 1 cửa sổ). Việc đăng bài vẫn chạy bình thường – mỗi bài mở 1 tab mới trong chính cửa sổ đó, xong tự đóng tab.")};
 window.brRelogin=async id=>{await fbpost("browser/relogin",{account_id:id});alert("Đã mở cửa sổ đăng nhập. Đăng nhập đúng tài khoản này, app tự nhận khi xong.");loadFb()};
 $("br_add").onclick=async()=>{await fbpost("browser/add",{});alert("Đã mở cửa sổ Google Chrome. Hãy đăng nhập Facebook trong cửa sổ đó (có thể cần mã 2FA). App tự nhận và quét Page khi bạn đăng nhập xong – không cần đóng cửa sổ.");loadFb()};
 // Quản lý Page
@@ -2212,7 +2212,7 @@ async function s8Set(f){S8.img=await shrink(await toData(f));$("s8_prev").src=S8
 dropZone($("s8_drop"),$("s8_file"),fs=>fs[0]&&s8Set(fs[0]));
 const s8img=u=>u?"/api/1688/img?u="+encodeURIComponent(u):"";
 async function s8post(a,b){const r=await post("/api/1688/"+a,b);const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(j.error||"Lỗi");e.need=j.need;throw e}return j}
-$("s8_show").onclick=async()=>{await s8post("show",{});alert("Đã mở cửa sổ Chrome 1688. Đăng nhập tài khoản 1688 (hoặc kéo thanh xác minh nếu có), xong thì ĐÓNG cửa sổ đó rồi quay lại tìm.")};
+$("s8_show").onclick=async()=>{await s8post("show",{});alert("Đã mở 1688 trong tab mới của cửa sổ Chrome 1688. Đăng nhập tài khoản 1688 (hoặc kéo thanh xác minh nếu có) rồi quay lại tìm – các lần tìm sau cũng mở tab mới trong cửa sổ đó.")};
 $("s8_go").onclick=async()=>{if(!S8.img){alert("Dán hoặc chọn ảnh trước");return}const b=$("s8_go");b.disabled=true;
   $("s8_msg").innerHTML="⟳ Đang tìm trên 1688 (20–60 giây)…";$("s8_res").innerHTML='<div class="muted">Đang tìm…</div>';
   try{const j=await s8post("search",{image:S8.img,visible:$("s8_vis").checked});S8.res=j.results;s8Render();$("s8_msg").textContent=`Tìm thấy ${j.results.length} sản phẩm.`}
