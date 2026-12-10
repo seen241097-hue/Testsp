@@ -1,0 +1,124 @@
+[
+ {
+  "id": "6a83424529",
+  "prompt": "nền trắng",
+  "size": "auto",
+  "quality": "auto",
+  "n": 1,
+  "status": "Xong",
+  "created": "2026-12-10 11:53",
+  "sources": [
+   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/_goc/6a83424529_1.png"
+  ],
+  "outputs": [
+   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/20261210-115333_6a83424529_1.jpg"
+  ],
+  "checks": [
+   {
+    "score": 95,
+    "differences": [
+     "màu quai đậm hơn"
+    ],
+    "model": "f",
+    "retries": 2,
+    "ok": true
+   }
+  ],
+  "error": "",
+  "model": "fake-model",
+  "keep": true,
+  "check": true,
+  "note": "",
+  "done": "2026-12-10 11:53"
+ },
+ {
+  "id": "755fa96eec",
+  "prompt": "đổi nền",
+  "size": "auto",
+  "quality": "auto",
+  "n": 1,
+  "status": "Xong",
+  "created": "2026-12-10 11:53",
+  "sources": [
+   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/_goc/755fa96eec_1.png"
+  ],
+  "outputs": [
+   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/20261210-115333_755fa96eec_1.jpg"
+  ],
+  "checks": [
+   {
+    "score": null,
+    "differences": [],
+    "model": "",
+    "retries": 0,
+    "ok": true
+   }
+  ],
+  "error": "",
+  "model": "fake-model",
+  "keep": true,
+  "check": true,
+  "note": "",
+  "done": "2026-12-10 11:53"
+ },
+ {
+  "id": "1810d8648a",
+  "prompt": "đổi nền",
+  "size": "auto",
+  "quality": "auto",
+  "n": 1,
+  "status": "Xong",
+  "created": "2026-12-10 11:53",
+  "sources": [
+   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/_goc/1810d8648a_1.png"
+  ],
+  "outputs": [
+   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/20261210-115333_1810d8648a_1.jpg"
+  ],
+  "checks": [
+   {
+    "score": null,
+    "differences": [],
+    "model": "",
+    "retries": 0,
+    "ok": true
+   }
+  ],
+  "error": "",
+  "model": "fake-model",
+  "keep": true,
+  "check": true,
+  "note": "",
+  "done": "2026-12-10 11:53"
+ },
+ {
+  "id": "e14f3ae3c1",
+  "prompt": "đổi nền",
+  "size": "auto",
+  "quality": "auto",
+  "n": 1,
+  "status": "Xong",
+  "created": "2026-12-10 11:53",
+  "sources": [
+   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/_goc/e14f3ae3c1_1.png"
+  ],
+  "outputs": [
+   "/root/MKT-TALLC/ChatGPT/20261210-115333_e14f3ae3c1_1.jpg"
+  ],
+  "checks": [
+   {
+    "score": null,
+    "differences": [],
+    "model": "",
+    "retries": 0,
+    "ok": true
+   }
+  ],
+  "error": "",
+  "model": "fake-model",
+  "keep": true,
+  "check": true,
+  "note": "",
+  "done": "2026-12-10 11:53"
+ }
+]

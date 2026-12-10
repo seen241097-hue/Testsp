@@ -1,7 +1,9 @@
-"""Chỉnh ảnh bằng ChatGPT (OpenAI Images API – /v1/images/edits) ngay trong app.
+"""Chỉnh ảnh bằng AI ngay trong app: ChatGPT (OpenAI Images API) nếu có khóa OpenAI, không thì Gemini (Nano Banana).
 
-Dùng chung khóa OpenAI trong Cài đặt. Mỗi lần chỉnh chạy nền (30 giây – 3 phút), kết quả lưu vào
-Ảnh/MKT-TALLC/ChatGPT/ và hiện trong app để tải về hoặc chỉnh tiếp.
+* Mặc định giữ nguyên sản phẩm 100% – chỉ được đổi phông nền / ánh sáng / bối cảnh.
+* Sau khi chỉnh, AI đối chiếu ảnh mới với ảnh gốc (màu, kiểu dáng, chi tiết, kích thước) và chấm điểm giống;
+  dưới ngưỡng thì tự chỉnh lại (tối đa 2 lần) kèm danh sách điểm sai, giữ bản giống nhất.
+* Kết quả lưu vào thư mục ảnh bạn chọn (mặc định Ảnh/MKT-TALLC/ChatGPT).
 """
 from __future__ import annotations
 
@@ -18,6 +20,16 @@ from pathlib import Path
 from .util import fmt_vn, now_vn
 
 EDIT_URL = os.environ.get("SCOUT_OPENAI_IMAGE_URL", "https://api.openai.com/v1/images/edits")
+GEMINI_URL = os.environ.get("SCOUT_GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+GEMINI_IMAGE_MODELS = [m for m in [os.environ.get("SCOUT_GEMINI_IMAGE_MODEL", "")] if m] + [
+    "gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"]
+GEMINI_VISION_MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"]
+ASPECT = {"1024x1024": "1:1", "1024x1536": "2:3", "1536x1024": "3:2"}
+KEEP_PRODUCT = ("IMPORTANT – keep the product 100% identical to the original photo: exact same shape, silhouette, proportions "
+                "and size, same colors and color tones, same material texture, stitching, hardware, straps, zippers, logos, prints "
+                "and every small detail. Do not redraw, restyle, recolor, resize, crop or add/remove any part of the product. "
+                "Only the background, surroundings, lighting and scene may change.")
+PASS_SCORE = 90
 MODELS = [m for m in [os.environ.get("SCOUT_IMAGE_MODEL", "")] if m] + [
     "gpt-image-2.5-sunburst", "gpt-image-2", "gpt-image-1.5", "chatgpt-image-latest"]
 SIZES = {"auto", "1024x1024", "1024x1536", "1536x1024"}
@@ -70,12 +82,28 @@ def _ctype(name: str, data: bytes) -> str:
     return "image/jpeg"
 
 
+def _post_json(url: str, body: dict, headers: dict, timeout: int = 360) -> tuple[int, dict]:
+    return _post(url, json.dumps(body).encode(), {**headers, "Content-Type": "application/json"}, timeout)
+
+
+def provider() -> str:
+    """'openai' nếu có khóa OpenAI, không thì 'gemini' nếu có khóa Gemini, '' nếu chưa có khóa nào."""
+    if os.environ.get("OPENAI_API_KEY"):
+        return "openai"
+    if os.environ.get("GEMINI_API_KEY"):
+        return "gemini"
+    return ""
+
+
 def edit(images: list[tuple[str, bytes]], prompt: str, size: str = "auto", quality: str = "auto", n: int = 1,
-         post=None, key: str | None = None) -> tuple[list[bytes], str]:
-    """Trả về (danh sách ảnh PNG/JPG, tên mẫu đã dùng)."""
+         post=None, key: str | None = None, prov: str | None = None) -> tuple[list[bytes], str]:
+    """Trả về (danh sách ảnh, tên mẫu đã dùng). prov: openai / gemini / None = tự chọn theo khóa có sẵn."""
+    prov = prov or ("openai" if key else provider())
+    if prov == "gemini":
+        return edit_gemini(images, prompt, size, n, post=post)
     key = key or os.environ.get("OPENAI_API_KEY", "")
     if not key:
-        raise RuntimeError("Chưa có khóa OpenAI – vào Cài đặt → OpenAI (ChatGPT) API key")
+        raise RuntimeError("Chưa có khóa OpenAI hay Gemini – vào Cài đặt nhập khóa OpenAI (ChatGPT) hoặc Google Gemini")
     if not images:
         raise ValueError("Chưa có ảnh nào")
     if not (prompt or "").strip():
@@ -119,11 +147,133 @@ def edit(images: list[tuple[str, bytes]], prompt: str, size: str = "auto", quali
     raise RuntimeError(f"Tài khoản OpenAI chưa dùng được mẫu chỉnh ảnh nào ({last})")
 
 
+def _gem_err(status: int, data: dict) -> str:
+    msg = (data.get("error") or {}).get("message", "") or f"HTTP {status}"
+    if status in (401, 403) and "API key" in msg:
+        return "Khóa Gemini sai hoặc hết hạn – vào Cài đặt nhập lại"
+    if status == 429 and re.search(r"free|limit: 0|quota", msg, re.I):
+        return ("Khóa Gemini đang ở gói miễn phí / hết hạn mức – mẫu tạo ảnh cần bật thanh toán (Billing) tại "
+                "aistudio.google.com → Get API key → Set up billing. " + msg[:200])
+    return msg
+
+
+def edit_gemini(images, prompt: str, size: str = "auto", n: int = 1, post=None, key: str | None = None) -> tuple[list[bytes], str]:
+    """Gemini (Nano Banana) – mỗi lần gọi trả 1 ảnh; gọi n lần."""
+    key = key or os.environ.get("GEMINI_API_KEY", "")
+    if not key:
+        raise RuntimeError("Chưa có khóa Gemini – vào Cài đặt nhập khóa Google Gemini")
+    if not images:
+        raise ValueError("Chưa có ảnh nào")
+    post = post or _post_json
+    parts = [{"inlineData": {"mimeType": _ctype(nm, d), "data": base64.b64encode(d).decode()}} for nm, d in images[:14]]
+    parts.append({"text": prompt.strip()[:4000]})
+    gen = {"responseModalities": ["TEXT", "IMAGE"]}
+    if size in ASPECT:
+        gen["imageConfig"] = {"aspectRatio": ASPECT[size]}
+    body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": gen}
+    last = ""
+    for model in GEMINI_IMAGE_MODELS:
+        outs = []
+        for _ in range(max(1, min(int(n or 1), 4))):
+            status, data = 0, {}
+            for attempt in range(2):
+                status, data = post(GEMINI_URL.format(model=model), body, {"x-goog-api-key": key})
+                if status in (500, 502, 503, 599) and attempt == 0:
+                    continue
+                break
+            if status != 200:
+                last = _gem_err(status, data)
+                break
+            cands = data.get("candidates") or []
+            got = None
+            for c in cands:
+                for prt in ((c.get("content") or {}).get("parts") or []):
+                    inl = prt.get("inlineData") or prt.get("inline_data")
+                    if inl and inl.get("data"):
+                        got = base64.b64decode(inl["data"])
+                        break
+                if got:
+                    break
+            if not got:
+                why = (data.get("promptFeedback") or {}).get("blockReason") or (cands[0].get("finishReason") if cands else "")
+                last = f"Gemini không trả ảnh ({why or 'không rõ lý do'})"
+                if why and re.search(r"SAFETY|PROHIBITED|BLOCK", str(why)):
+                    raise RuntimeError("Gemini từ chối vì chính sách nội dung – thử diễn đạt khác. " + str(why))
+                break
+            outs.append(got)
+        if outs:
+            return outs, model
+        if status in (400, 404) and re.search(r"model|not found|not supported", last, re.I):
+            continue
+        if status in (401, 403, 429):
+            raise RuntimeError(last)
+    raise RuntimeError(f"Gemini chưa chỉnh được ảnh: {last}")
+
+
+COMPARE_PROMPT = (
+    "Ảnh 1 là ảnh GỐC của sản phẩm, ảnh 2 là ảnh ĐÃ CHỈNH. Phông nền, ánh sáng, bối cảnh ĐƯỢC PHÉP thay đổi. "
+    "Hãy so sánh CHỈ riêng sản phẩm (túi) giữa 2 ảnh thật nghiêm khắc: màu sắc/tông màu, kiểu dáng, tỉ lệ & kích thước, "
+    "chất liệu/vân, đường may, khoá kéo, quai, phụ kiện kim loại, logo/hoạ tiết, số ngăn, mọi chi tiết nhỏ. "
+    "Chấm điểm giống nhau 0–100 (100 = sản phẩm y hệt; trừ mạnh nếu đổi màu, đổi dáng, thêm/bớt chi tiết, méo tỉ lệ). "
+    'Trả về JSON: {"score": số, "differences": ["điểm khác 1", ...] (tiếng Việt, ngắn; rỗng nếu y hệt), '
+    '"background_changed": true/false}')
+
+
+def compare(orig: bytes, new: bytes, post=None) -> dict:
+    """AI đối chiếu sản phẩm giữa ảnh gốc và ảnh mới. {"score", "differences", "model"} – score None nếu không chấm được."""
+    post = post or _post_json
+    gk, ok = os.environ.get("GEMINI_API_KEY", ""), os.environ.get("OPENAI_API_KEY", "")
+    if gk:
+        body = {"contents": [{"role": "user", "parts": [
+            {"text": "Ảnh 1 (GỐC):"}, {"inlineData": {"mimeType": _ctype("a", orig), "data": base64.b64encode(orig).decode()}},
+            {"text": "Ảnh 2 (ĐÃ CHỈNH):"}, {"inlineData": {"mimeType": _ctype("b", new), "data": base64.b64encode(new).decode()}},
+            {"text": COMPARE_PROMPT}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0}}
+        for model in GEMINI_VISION_MODELS:
+            st, data = post(GEMINI_URL.format(model=model), body, {"x-goog-api-key": gk})
+            if st == 200:
+                try:
+                    txt = data["candidates"][0]["content"]["parts"][0]["text"]
+                    return _parse_cmp(txt, model)
+                except (KeyError, IndexError, TypeError):
+                    continue
+            if st not in (400, 404):
+                break
+    if ok:
+        from .agents.openai_client import OpenAIChat
+        try:
+            u = lambda b: f"data:{_ctype('x', b)};base64,{base64.b64encode(b).decode()}"  # noqa: E731
+            msg = OpenAIChat().chat([{"role": "user", "content": [
+                {"type": "text", "text": "Ảnh 1 (GỐC):"}, {"type": "image_url", "image_url": {"url": u(orig)}},
+                {"type": "text", "text": "Ảnh 2 (ĐÃ CHỈNH):"}, {"type": "image_url", "image_url": {"url": u(new)}},
+                {"type": "text", "text": COMPARE_PROMPT}]}], None, response_format={"type": "json_object"})
+            return _parse_cmp(msg.get("content") or "", "ChatGPT")
+        except Exception as e:  # noqa: BLE001
+            return {"score": None, "differences": [f"Không đối chiếu được: {e}"], "model": ""}
+    return {"score": None, "differences": ["Chưa có khóa AI để đối chiếu"], "model": ""}
+
+
+def _parse_cmp(txt: str, model: str) -> dict:
+    m = re.search(r"\{.*\}", txt or "", re.S)
+    try:
+        d = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        d = {}
+    try:
+        score = max(0, min(100, int(float(d.get("score")))))
+    except (TypeError, ValueError):
+        score = None
+    diffs = [str(x)[:160] for x in (d.get("differences") or []) if str(x).strip()][:8]
+    return {"score": score, "differences": diffs, "model": model}
+
+
 class Studio:
     """Hàng việc chỉnh ảnh chạy nền + lịch sử (lưu file trên máy)."""
 
-    def __init__(self, post=None):
+    def __init__(self, post=None, edit_fn=None, compare_fn=None):
         self.post = post
+        self._custom = post is not None or edit_fn is not None
+        self.edit_fn = edit_fn or (lambda imgs, prompt, size, quality, n: edit(imgs, prompt, size, quality, n, post=self.post))
+        self.compare_fn = compare_fn or compare
         self.lock = threading.Lock()
         self.jobs: list[dict] = []
         self._load()
@@ -144,30 +294,69 @@ class Studio:
         except OSError:
             pass
 
-    def start(self, images: list[tuple[str, bytes]], prompt: str, size: str = "auto", quality: str = "auto", n: int = 1) -> dict:
+    def start(self, images: list[tuple[str, bytes]], prompt: str, size: str = "auto", quality: str = "auto", n: int = 1,
+              keep: bool = True, check: bool = True, separate: bool = False) -> dict:
+        """separate=True: mỗi ảnh là 1 việc riêng (cùng yêu cầu) – dùng khi đổi nền nhiều ảnh sản phẩm."""
         if not images:
             raise ValueError("Chưa có ảnh nào – dán (Ctrl+V), kéo thả hoặc chọn file ảnh")
         if not (prompt or "").strip():
             raise ValueError("Hãy gõ yêu cầu chỉnh ảnh")
-        jid = uuid.uuid4().hex[:10]
-        src_dir = out_dir() / "_goc"
-        src_dir.mkdir(exist_ok=True)
-        srcs = []
-        for i, (nm, d) in enumerate(images[:16], start=1):
-            p = src_dir / f"{jid}_{i}.{'png' if _ctype(nm, d) == 'image/png' else 'jpg'}"
-            p.write_bytes(d)
-            srcs.append(str(p))
-        job = {"id": jid, "prompt": prompt.strip(), "size": size, "quality": quality, "n": n, "status": "Đang chỉnh",
-               "created": fmt_vn(now_vn()), "sources": srcs, "outputs": [], "error": "", "model": ""}
+        if not provider() and not self._custom:
+            raise ValueError("Chưa có khóa AI – vào Cài đặt nhập khóa OpenAI (ChatGPT) hoặc Google Gemini")
+        groups = [[im] for im in images[:30]] if separate and len(images) > 1 else [images[:16]]
+        jobs = []
+        for g in groups:
+            jid = uuid.uuid4().hex[:10]
+            src_dir = out_dir() / "_goc"
+            src_dir.mkdir(exist_ok=True)
+            srcs = []
+            for i, (nm, d) in enumerate(g, start=1):
+                p = src_dir / f"{jid}_{i}.{'png' if _ctype(nm, d) == 'image/png' else 'jpg'}"
+                p.write_bytes(d)
+                srcs.append(str(p))
+            job = {"id": jid, "prompt": prompt.strip(), "size": size, "quality": quality, "n": n, "status": "Đang chỉnh",
+                   "created": fmt_vn(now_vn()), "sources": srcs, "outputs": [], "checks": [], "error": "", "model": "",
+                   "keep": keep, "check": check, "note": ""}
+            with self.lock:
+                self.jobs.append(job)
+                self._save()
+            threading.Thread(target=self._run, args=(job, g), daemon=True).start()
+            jobs.append(job)
+        return {"jobs": jobs, **jobs[0]}
+
+    def _set(self, job, **kw):
         with self.lock:
-            self.jobs.append(job)
+            job.update(**kw)
             self._save()
-        threading.Thread(target=self._run, args=(job, images), daemon=True).start()
-        return job
 
     def _run(self, job: dict, images):
         try:
-            outs, model = edit(images, job["prompt"], job["size"], job["quality"], job["n"], post=self.post)
+            prompt = job["prompt"] + ("\n\n" + KEEP_PRODUCT if job.get("keep", True) else "")
+            outs, model = self.edit_fn(images, prompt, job["size"], job["quality"], job["n"])
+            checks = []
+            if job.get("check", True) and images:
+                orig = images[0][1]
+                final = []
+                for i, out in enumerate(outs):
+                    self._set(job, note=f"AI đang đối chiếu ảnh {i + 1}/{len(outs)} với ảnh gốc…")
+                    best, cmp_ = out, self.compare_fn(orig, out)
+                    tries = 0
+                    while cmp_.get("score") is not None and cmp_["score"] < PASS_SCORE and tries < 2:
+                        tries += 1
+                        self._set(job, note=f"Ảnh {i + 1}: sản phẩm giống {cmp_['score']}% – đang chỉnh lại lần {tries} cho giống gốc…")
+                        fix = (prompt + "\n\nThe previous attempt changed the product. Fix these differences and keep the product "
+                               "exactly as in the original photo: " + "; ".join(cmp_.get("differences") or []))
+                        try:
+                            again, _ = self.edit_fn(images, fix, job["size"], job["quality"], 1)
+                        except Exception:  # noqa: BLE001
+                            break
+                        c2 = self.compare_fn(orig, again[0])
+                        if (c2.get("score") or 0) > (cmp_.get("score") or 0):
+                            best, cmp_ = again[0], c2
+                    final.append(best)
+                    checks.append({**cmp_, "retries": tries,
+                                   "ok": cmp_.get("score") is None or cmp_["score"] >= PASS_SCORE})
+                outs = final
             paths = []
             stamp = now_vn().strftime("%Y%m%d-%H%M%S")
             for i, data in enumerate(outs, start=1):
@@ -175,13 +364,9 @@ class Studio:
                 p = out_dir() / f"{stamp}_{job['id']}_{i}.{ext}"
                 p.write_bytes(data)
                 paths.append(str(p))
-            with self.lock:
-                job.update(status="Xong", outputs=paths, model=model, done=fmt_vn(now_vn()))
-                self._save()
+            self._set(job, status="Xong", outputs=paths, checks=checks, model=model, done=fmt_vn(now_vn()), note="")
         except Exception as e:  # noqa: BLE001
-            with self.lock:
-                job.update(status="Lỗi", error=str(e)[:500])
-                self._save()
+            self._set(job, status="Lỗi", error=str(e)[:500], note="")
 
     def public(self) -> list[dict]:
         with self.lock:
@@ -195,11 +380,11 @@ class Studio:
     @staticmethod
     def safe_path(p: str) -> Path | None:
         """Chỉ cho đọc file nằm trong thư mục ảnh của app."""
-        from .sourcing1688 import out_root
+        from .sourcing1688 import default_root, out_root
         try:
             path = Path(p).resolve()
-            root = out_root().resolve()
-            return path if path.is_file() and root in path.parents else None
+            roots = {out_root().resolve(), default_root().resolve()}
+            return path if path.is_file() and any(r in path.parents for r in roots) else None
         except (OSError, ValueError):
             return None
 

@@ -401,8 +401,10 @@ class Handler(BaseHTTPRequestHandler):
             dl = (qs.get("dl") or [""])[0] == "1"
             if self.path.startswith("/api/img/jobs"):
                 from . import imageedit as ie
+                from . import sourcing1688 as _s8
                 return self._send(200, {"jobs": ie.studio().public(), "presets": ie.PRESETS, "folder": str(ie.out_dir()),
-                                        "openai": bool(os.environ.get("OPENAI_API_KEY"))})
+                                        "root": str(_s8.out_root()), "default_root": str(_s8.default_root()),
+                                        "openai": bool(os.environ.get("OPENAI_API_KEY")), "provider": ie.provider()})
             if self.path.startswith("/api/img/file"):
                 from . import imageedit as ie
                 fp = ie.Studio.safe_path((qs.get("p") or [""])[0])
@@ -573,10 +575,24 @@ class Handler(BaseHTTPRequestHandler):
                             continue
                         imgs.append((f"anh{i}", raw))
                     job = ie.studio().start(imgs, str(body.get("prompt") or ""), str(body.get("size") or "auto"),
-                                            str(body.get("quality") or "auto"), int(body.get("n") or 1))
+                                            str(body.get("quality") or "auto"), int(body.get("n") or 1),
+                                            keep=bool(body.get("keep", True)), check=bool(body.get("check", True)),
+                                            separate=bool(body.get("separate")))
                 except Exception as e:  # noqa: BLE001
                     return self._send(400, {"error": str(e)})
                 return self._send(200, job)
+            if act == "folder":
+                from . import sourcing1688 as _s8
+                f = str(body.get("folder") or "")
+                if body.get("pick"):
+                    from .facebook import service as fbs
+                    f = fbs.pick_folder(str(_s8.out_root()))
+                    if not f:
+                        return self._send(200, {"root": str(_s8.out_root()), "cancel": True})
+                try:
+                    return self._send(200, {"root": _s8.set_img_folder(f)})
+                except OSError as e:
+                    return self._send(400, {"error": f"Không dùng được thư mục này: {e}"})
             if act == "delete":
                 ie.studio().delete(str(body.get("id") or ""))
                 return self._send(200, {"ok": True})
@@ -1261,7 +1277,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <a data-nav="ads"><i>📊</i>Trình quản lý QC</a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
-  <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh ChatGPT <span id="nimg" class="cnt"></span></a>
+  <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh AI <span id="nimg" class="cnt"></span></a>
   <a data-nav="dltt"><i>⬇</i>Tải TikTok <span id="ndltt" class="cnt"></span></a><a data-nav="dldy"><i>⬇</i>Tải Douyin <span id="ndldy" class="cnt"></span></a>
  </nav>
  <div class="sidefoot"><a data-nav="set"><i>⚙</i>Cài đặt</a>
@@ -1585,8 +1601,12 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 </div>
 <div id="v_imged" class="hide">
  <div class="card">
-  <h2>Chỉnh ảnh bằng ChatGPT</h2>
-  <div class="muted">Thêm 1 hoặc nhiều ảnh (tối đa 16 – ví dụ ảnh sản phẩm + ảnh mẫu bối cảnh), gõ yêu cầu bằng tiếng Việt, bấm <b>Chỉnh ảnh</b>. Dùng khóa OpenAI trong Cài đặt (tính phí theo ảnh). Ảnh kết quả lưu trong <span id="ie_dir"></span>.</div>
+  <h2>Chỉnh ảnh bằng AI <span class="badge" id="ie_prov"></span></h2>
+  <div class="muted">Thêm 1 hoặc nhiều ảnh, gõ yêu cầu bằng tiếng Việt, bấm <b>Chỉnh ảnh</b>. Dùng ChatGPT nếu có khóa OpenAI, không thì Gemini (khóa trong Cài đặt; tính phí theo ảnh).</div>
+  <div class="frow"><span class="flab">📁 Lưu ảnh vào</span><input id="ie_root" style="max-width:460px" readonly>
+   <button class="ghost sm imgpick" style="width:auto;margin:0;padding:6px 12px">Chọn thư mục…</button>
+   <button class="ghost sm imgopen" style="width:auto;margin:0;padding:6px 12px">📂 Mở</button>
+   <span class="muted" style="font-size:12px">Ảnh chỉnh lưu ở thư mục con <b>ChatGPT</b>, ảnh tải từ 1688 ở <b>1688\&lt;mã&gt;</b>.</span></div>
   <div id="ie_warn" class="note hide"></div>
   <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">
    <div id="ie_drop" class="drop" tabindex="0">📋 Dán ảnh (Ctrl+V)<br><span class="muted">hoặc kéo thả / bấm để chọn nhiều file</span><input type="file" id="ie_file" accept="image/*" multiple style="display:none"></div>
@@ -1598,6 +1618,9 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
    <span class="flab">Chất lượng</span><select id="ie_q" class="sm" style="width:auto"><option value="auto">Tự động</option><option value="medium">Vừa (rẻ, nhanh)</option><option value="high">Cao</option></select>
    <span class="flab">Số ảnh</span><select id="ie_n" class="sm" style="width:auto"><option>1</option><option>2</option><option>3</option><option>4</option></select>
    <button id="ie_go" style="width:auto;margin:0 0 0 auto;padding:10px 24px">🎨 Chỉnh ảnh</button></div>
+  <label class="chk"><input type="checkbox" id="ie_keep" checked> <b>Giữ nguyên sản phẩm 100%</b> – chỉ được đổi phông nền, ánh sáng, bối cảnh (màu túi, kiểu dáng, chi tiết, kích thước giữ y hệt)</label>
+  <label class="chk"><input type="checkbox" id="ie_check" checked> <b>AI đối chiếu ảnh mới với ảnh gốc</b> – chấm % giống; dưới 90% thì tự chỉnh lại (tối đa 2 lần) và giữ bản giống nhất</label>
+  <label class="chk"><input type="checkbox" id="ie_sep" checked> Nhiều ảnh: <b>mỗi ảnh chỉnh riêng</b> với cùng yêu cầu (bỏ tick = gửi chung làm ảnh tham khảo, ví dụ ảnh túi + ảnh bối cảnh mẫu)</label>
  </div>
  <div class="card" style="margin-top:14px"><div class="frow" style="margin-top:0"><h2 style="margin:0">Ảnh đã chỉnh</h2>
   <button class="ghost sm" id="ie_open" style="width:auto;margin:0 0 0 auto;padding:6px 12px">📂 Mở thư mục ảnh</button></div>
@@ -1671,7 +1694,7 @@ const NAV={
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
  vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
- s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},imged:{t:"Chỉnh ảnh bằng ChatGPT",v:"imged"}};
+ s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},imged:{t:"Chỉnh ảnh bằng AI (ChatGPT / Gemini)",v:"imged"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
 function nav(key,sub){const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
@@ -2235,9 +2258,15 @@ function s8DetRender(){const d=S8.det,all=[...d.main_images.map(u=>[u,"Ảnh ch�
     <div style="margin-top:8px"><button class="ghost sm" style="width:auto" id="s8_tr">🌐 Dịch sang tiếng Việt (ChatGPT)</button></div><div id="s8_vi" style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(d.vi||"")}</div></details>
    <div class="frow"><b>${all.length} ảnh</b> <span class="muted">(${d.main_images.length} ảnh chính · ${d.desc_images.length} ảnh mô tả)</span>
     <label class="chk" style="margin:0"><input type="checkbox" id="s8_all" checked> Chọn tất cả</label>
-    <button style="width:auto;margin:0 0 0 auto" id="s8_dl">⬇ Tải ảnh đã chọn về máy</button></div>
+    <button class="ghost" style="width:auto;margin:0 0 0 auto" id="s8_ai">🎨 Chuyển ảnh đã chọn sang chỉnh ảnh AI</button>
+    <button style="width:auto;margin:0" id="s8_dl">⬇ Tải ảnh đã chọn về máy</button></div>
+   <div class="frow" style="margin-top:4px"><span class="flab">📁 Lưu vào</span><input class="s8root" style="max-width:420px" readonly value="${esc(S8.root||"")}">
+    <button class="ghost sm imgpick" style="width:auto;margin:0;padding:6px 12px">Chọn thư mục…</button><button class="ghost sm imgopen" style="width:auto;margin:0;padding:6px 12px">📂 Mở</button></div>
    <div class="igrid">${all.map(([u,k],i)=>`<div class="ic"><input type="checkbox" class="s8c" data-u="${esc(u)}" checked><img src="${esc(s8img(u))}" loading="lazy" onclick="window.open(this.src)" title="${k}">
     <div class="ia"><span class="muted" style="font-size:11px">${i+1}·${k}</span><a class="ghost" href="${esc(s8img(u))}&dl=1" title="Tải ảnh này">⬇</a><button class="ghost" onclick="ieFromUrl('${esc(u)}')" title="Chỉnh ảnh này bằng ChatGPT">🎨</button></div></div>`).join("")}</div>`;
+  $("s8_ai").onclick=()=>{const urls=[...document.querySelectorAll(".s8c:checked")].map(c=>c.dataset.u);if(!urls.length){alert("Chưa chọn ảnh nào");return}
+    IE.imgs=urls.slice(0,30);nav("imged");$("ie_sep").checked=true;$("ie_prompt").focus()};
+  imgRootUI();
   $("s8_all").onchange=e=>document.querySelectorAll(".s8c").forEach(c=>c.checked=e.target.checked);
   $("s8_tr").onclick=async()=>{$("s8_vi").textContent="⟳ ChatGPT đang dịch…";try{const j=await s8post("translate",{meta:d});d.vi=j.vi;$("s8_vi").textContent=j.vi}catch(e){$("s8_vi").textContent="Lỗi: "+e.message}};
   $("s8_dl").onclick=async()=>{const urls=[...document.querySelectorAll(".s8c:checked")].map(c=>c.dataset.u);if(!urls.length){alert("Chưa chọn ảnh nào");return}
@@ -2246,13 +2275,20 @@ function s8DetRender(){const d=S8.det,all=[...d.main_images.map(u=>[u,"Ảnh ch�
     catch(e){alert(e.message)}finally{$("s8_dl").disabled=false;$("s8_dl").textContent="⬇ Tải ảnh đã chọn về máy"}}}
 // ---------------- Chỉnh ảnh ChatGPT
 const IE={imgs:[],timer:null,presets:[]};
-async function ieAdd(files){for(const f of files.slice(0,16-IE.imgs.length))IE.imgs.push(await shrink(await toData(f),2048));ieThumbs()}
+async function ieAdd(files){for(const f of files.slice(0,30-IE.imgs.length))IE.imgs.push(await shrink(await toData(f),2048));ieThumbs()}
 window.ieFromUrl=u=>{IE.imgs.push(u);nav("imged");ieThumbs()};
 window.ieFromFile=p=>{IE.imgs=[p];ieThumbs();$("ie_prompt").focus();window.scrollTo({top:0,behavior:"smooth"})};
 function ieThumbs(){$("ie_imgs").innerHTML=IE.imgs.map((s,i)=>`<div class="thumb"><img src="${esc(s.startsWith("http")?s8img(s):s.startsWith("data:")?s:"/api/img/file?p="+encodeURIComponent(s))}"><b onclick="IE.imgs.splice(${i},1);ieThumbs()">✕</b></div>`).join("")||'<span class="muted">Chưa có ảnh</span>'}
 dropZone($("ie_drop"),$("ie_file"),fs=>ieAdd(fs));
-async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();$("ie_dir").textContent=d.folder;IE.presets=d.presets;
-  $("ie_warn").classList.toggle("hide",d.openai);$("ie_warn").innerHTML="Chưa có khóa OpenAI – vào <b>Cài đặt → OpenAI (ChatGPT) API key</b> để dùng chỉnh ảnh.";
+async function imgRootUI(){try{const d=await (await fetch("/api/img/jobs")).json();S8.root=d.root;
+  document.querySelectorAll(".s8root,#ie_root").forEach(i=>i.value=d.root)}catch(e){}}
+document.addEventListener("click",async e=>{if(e.target.classList.contains("imgpick")){const r=await post("/api/img/folder",{pick:true});const j=await r.json();
+  if(!r.ok){alert(j.error||"Lỗi");return}if(j.cancel)return;S8.root=j.root;document.querySelectorAll(".s8root,#ie_root").forEach(i=>i.value=j.root)}
+  if(e.target.classList.contains("imgopen"))post("/api/img/open",{path:S8.root||""})});
+async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();IE.presets=d.presets;S8.root=d.root;$("ie_root").value=d.root;
+  $("ie_prov").textContent=d.provider==="openai"?"Đang dùng ChatGPT":d.provider==="gemini"?"Đang dùng Gemini (Nano Banana)":"Chưa có khóa AI";
+  $("ie_prov").className="badge"+(d.provider?"":" bad");
+  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa AI – vào <b>Cài đặt</b> nhập <b>OpenAI (ChatGPT) API key</b> hoặc <b>Google Gemini API key</b> để chỉnh ảnh.";
   $("ie_presets").innerHTML=d.presets.map((p,i)=>`<button class="ghost sm" style="width:auto;margin:0" onclick="$('ie_prompt').value=IE.presets[${i}][1]">${esc(p[0])}</button>`).join("");
   ieThumbs();
   const fu=p=>"/api/img/file?p="+encodeURIComponent(p);
@@ -2261,14 +2297,17 @@ async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();$("
     <button class="ghost sm" style="width:auto;margin:0" onclick="imgDel('${j.id}')">Xoá</button></div>
     ${j.error?`<div class="LỖI" style="font-size:13px">${esc(j.error)}</div>`:""}
     <div class="igrid">${j.sources.map(p=>`<div class="ic" style="opacity:.6"><img src="${fu(p)}" title="Ảnh gốc"><div class="ia"><span class="muted" style="font-size:11px">Ảnh gốc</span></div></div>`).join("")}
-     ${j.status==="Đang chỉnh"?'<div class="ic" style="display:flex;align-items:center;justify-content:center;min-height:150px">⟳ ChatGPT đang chỉnh…</div>':""}
-     ${j.outputs.map(p=>`<div class="ic"><img src="${fu(p)}" onclick="window.open(this.src)"><div class="ia"><a class="ghost" href="${fu(p)}&dl=1">⬇ Tải</a><button class="ghost" onclick="ieFromFile('${esc(p.replace(/\\/g,"\\\\"))}')">✎ Chỉnh tiếp</button></div></div>`).join("")}</div></div>`).join("")||'<div class="muted">Chưa có.</div>';
+     ${j.status==="Đang chỉnh"?`<div class="ic" style="display:flex;align-items:center;justify-content:center;min-height:150px;padding:8px;text-align:center">⟳ ${esc(j.note||"AI đang chỉnh…")}</div>`:""}
+     ${j.outputs.map((p,k)=>{const c=(j.checks||[])[k];return `<div class="ic"><img src="${fu(p)}" onclick="window.open(this.src)">
+      ${c&&c.score!=null?`<div style="padding:4px 6px;font-size:12px" title="${esc((c.differences||[]).join("; "))}"><span class="badge ${c.ok?"":"bad"}">${c.ok?"✓":"⚠"} Giống gốc ${c.score}%</span>${c.retries?` <span class="muted">· chỉnh lại ${c.retries} lần</span>`:""}${!c.ok&&c.differences.length?`<div class="LỖI" style="font-size:11.5px">${esc(c.differences.join("; "))}</div>`:""}</div>`:""}
+      <div class="ia"><a class="ghost" href="${fu(p)}&dl=1">⬇ Tải</a><button class="ghost" onclick="ieFromFile('${esc(p.replace(/\\/g,"\\\\"))}')">✎ Chỉnh tiếp</button></div></div>`}).join("")}</div></div>`).join("")||'<div class="muted">Chưa có.</div>';
   const run=d.jobs.filter(j=>j.status==="Đang chỉnh").length;$("nimg").textContent=run||"";
   clearTimeout(IE.timer);if(run)IE.timer=setTimeout(imgLoad,4000)}
 window.imgDel=async id=>{await post("/api/img/delete",{id});imgLoad()};
 $("ie_open").onclick=()=>post("/api/img/open",{});
 $("ie_go").onclick=async()=>{if(!IE.imgs.length){alert("Thêm ít nhất 1 ảnh");return}const p=$("ie_prompt").value.trim();if(!p){alert("Gõ yêu cầu chỉnh ảnh");return}
-  const r=await post("/api/img/edit",{images:IE.imgs,prompt:p,size:$("ie_size").value,quality:$("ie_q").value,n:+$("ie_n").value});const j=await r.json().catch(()=>({}));
+  const r=await post("/api/img/edit",{images:IE.imgs,prompt:p,size:$("ie_size").value,quality:$("ie_q").value,n:+$("ie_n").value,
+    keep:$("ie_keep").checked,check:$("ie_check").checked,separate:$("ie_sep").checked});const j=await r.json().catch(()=>({}));
   if(!r.ok){alert(j.error||"Lỗi");return}imgLoad()};
 // ---------------- Chỉ dùng trên Google Chrome
 (function(){const ua=navigator.userAgent;const chrome=/Chrome\//.test(ua)&&!/Edg\/|OPR\/|coc_coc|CocCoc|YaBrowser|SamsungBrowser|Vivaldi/i.test(ua)&&(!navigator.brave);

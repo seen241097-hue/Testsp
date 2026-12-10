@@ -95,6 +95,52 @@ class TestHelpers(unittest.TestCase):
 
 
 class TestImageEdit(unittest.TestCase):
+    def test_keep_product_retry_and_separate(self):
+        prompts, scores = [], iter([60, 85, 95])
+
+        def fake_edit(imgs, prompt, size, quality, n):
+            prompts.append(prompt)
+            return [b"V%d" % len(prompts)], "fake-model"
+        home = self.tmp / "h2"
+        (home / "Pictures").mkdir(parents=True)
+        old = os.environ.get("HOME"), os.environ.get("USERPROFILE")
+        os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+        try:
+            st = ie.Studio(edit_fn=fake_edit, compare_fn=lambda o, n: {"score": next(scores), "differences": ["màu quai đậm hơn"], "model": "f"})
+            st.start([("a", PNG)], "nền trắng")
+            for _ in range(60):
+                if st.public()[0]["status"] != "Đang chỉnh":
+                    break
+                threading.Event().wait(0.05)
+            j = st.public()[0]
+            self.assertEqual(j["status"], "Xong")
+            self.assertIn("100% identical", prompts[0])                   # luôn yêu cầu giữ nguyên sản phẩm
+            self.assertIn("màu quai đậm hơn", prompts[1])                  # chỉnh lại kèm điểm sai
+            self.assertEqual((j["checks"][0]["score"], j["checks"][0]["retries"], j["checks"][0]["ok"]), (95, 2, True))
+            self.assertEqual(Path(j["outputs"][0]).read_bytes(), b"V3")     # giữ bản giống nhất
+            r = ie.Studio(edit_fn=fake_edit, compare_fn=lambda o, n: {"score": None, "differences": [], "model": ""}).start(
+                [("a", PNG), ("b", PNG), ("c", PNG)], "đổi nền", separate=True)
+            self.assertEqual(len(r["jobs"]), 3)                             # mỗi ảnh 1 việc riêng
+        finally:
+            for k, v in zip(("HOME", "USERPROFILE"), old):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_gemini_edit_and_compare_parse(self):
+        def post(url, body, headers):
+            self.assertIn("gemini-3-pro-image", url)
+            self.assertEqual(body["generationConfig"]["imageConfig"]["aspectRatio"], "1:1")
+            return 200, {"candidates": [{"content": {"parts": [{"text": "ok"}, {"inlineData": {"mimeType": "image/png",
+                                                                                              "data": base64.b64encode(b"G").decode()}}]}}]}
+        out, model = ie.edit_gemini([("a", PNG)], "nền trắng", "1024x1024", 2, post=post, key="g")
+        self.assertEqual((out, model), ([b"G", b"G"], "gemini-3-pro-image"))
+        with self.assertRaises(RuntimeError) as c:
+            ie.edit_gemini([("a", PNG)], "x", post=lambda *a: (429, {"error": {"message": "Quota exceeded, limit: 0 free tier"}}), key="g")
+        self.assertIn("Billing", str(c.exception))
+        self.assertEqual(ie._parse_cmp('```json {"score": 88, "differences": ["khoá kéo khác"]}```', "m")["score"], 88)
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         os.environ["PRODUCT_SCOUT_DATA"] = str(self.tmp)
@@ -131,7 +177,8 @@ class TestImageEdit(unittest.TestCase):
         old = os.environ.get("HOME"), os.environ.get("USERPROFILE")
         os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
         try:
-            st = ie.Studio(post=lambda *a: (200, {"data": [{"b64_json": base64.b64encode(PNG).decode()}] * 2}))
+            st = ie.Studio(post=lambda *a: (200, {"data": [{"b64_json": base64.b64encode(PNG).decode()}] * 2}),
+                           compare_fn=lambda o, n: {"score": 97, "differences": [], "model": "fake"})
             job = st.start([("a", PNG)], "xoá chữ", n=2)
             for _ in range(50):
                 if st.public()[0]["status"] != "Đang chỉnh":
@@ -139,6 +186,7 @@ class TestImageEdit(unittest.TestCase):
                 threading.Event().wait(0.05)
             j = st.public()[0]
             self.assertEqual((j["status"], len(j["outputs"])), ("Xong", 2))
+            self.assertEqual([c["score"] for c in j["checks"]], [97, 97])
             self.assertTrue(ie.Studio.safe_path(j["outputs"][0]))
             self.assertIsNone(ie.Studio.safe_path(str(self.tmp / "khac.png")))  # ngoài thư mục ảnh → không cho đọc
             st.delete(job["id"])

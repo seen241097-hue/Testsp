@@ -38,11 +38,39 @@ class Need(RuntimeError):
     """1688 cần bạn tự thao tác (đăng nhập / kéo thanh xác minh)."""
 
 
-def out_root() -> Path:
+def default_root() -> Path:
     base = Path.home() / "Pictures"
     if not base.is_dir():
         base = Path.home()
     return base / "MKT-TALLC"
+
+
+def _img_settings_file() -> Path:
+    from .paths import data_dir
+    return data_dir() / "images.json"
+
+
+def img_settings() -> dict:
+    try:
+        return json.loads(_img_settings_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def set_img_folder(folder: str) -> str:
+    folder = (folder or "").strip().strip('"')
+    if folder:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+    d = img_settings()
+    d["folder"] = folder
+    _img_settings_file().write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    return str(out_root())
+
+
+def out_root() -> Path:
+    """Thư mục lưu ảnh (bạn chọn trong app; mặc định Ảnh/MKT-TALLC)."""
+    f = img_settings().get("folder")
+    return Path(f) if f else default_root()
 
 
 RESULTS_JS = r"""() => {
