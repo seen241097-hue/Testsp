@@ -395,13 +395,48 @@ class Store:
             self.save()
             return q
 
-    def set_step(self, item_id: str, key: str, st: str, note: str = ""):
-        """Bước đăng: chon · lich · tai · hen · dang · xacnhan – st: done / doing / wait / skip / error."""
+    def set_step(self, item_id: str, key: str, st: str, note: str = "", sub: str | None = None):
+        """Bước đăng: chon · lich · tai · hen · dang · xacnhan – st: done / doing / wait / skip / error.
+        Đồng thời ghi NHẬT KÝ CHI TIẾT (q["log"]): mỗi bước con có giờ bắt đầu/kết thúc → hiện như ReelHub
+        (✓ Mở trình soạn · ✓ Tải video lên 28s · ⟳ Chờ Facebook xác nhận · đang chạy 30s)."""
+        import time as _t
         with self.lock:
             q = self.get_item(item_id)
             if q is None:
                 return
             q.setdefault("steps", {})[key] = {"st": st, "note": note[:200], "at": fmt_vn(now_vn())}
+            label = (sub or note or key)[:80]
+            log = q.setdefault("log", [])
+            now = round(_t.time(), 1)
+            open_ = next((e for e in reversed(log) if e.get("st") == "doing"), None)
+
+            def close(e, how="done", detail=None):
+                e["st"], e["e"] = how, now
+                if detail:
+                    e["d"] = detail[:200]
+            if st == "doing":
+                if open_ is not None and open_["l"] == label:
+                    if note and note != label:
+                        open_["d"] = note[:200]           # cập nhật chi tiết (vd % tải lên)
+                else:
+                    if open_ is not None:
+                        close(open_)
+                    log.append({"l": label, "s": now, "st": "doing", "k": key, **({"d": note[:200]} if note and note != label else {})})
+            elif st == "done":
+                if open_ is not None and (open_["l"] == label or sub is None and open_.get("k") == key):
+                    close(open_, "done", note if note and note != open_["l"] else None)
+                else:
+                    if open_ is not None:
+                        close(open_)
+                    log.append({"l": label, "s": now, "e": now, "st": "done", "k": key})
+            elif st == "error":
+                if open_ is not None:
+                    close(open_, "error", note)
+                else:
+                    log.append({"l": label, "s": now, "e": now, "st": "error", "k": key, "d": note[:200]})
+            else:                                          # wait / skip
+                log.append({"l": label, "s": now, "st": st, "k": key})
+            del log[:-40]
             self.save()
 
     def set_schedule(self, ids, start: str = "", every_min: int = 0) -> int:

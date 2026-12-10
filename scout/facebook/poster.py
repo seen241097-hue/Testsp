@@ -208,10 +208,10 @@ class Poster:
         key = acc.get("browser_key") or f"fb_{acc['id']}"
         reached = {"dang": False}
 
-        def progress(k, st, note=""):
+        def progress(k, st, note="", sub=None):
             if k == "dang":
                 reached["dang"] = True
-            self.store.set_step(item["id"], k, st, note)
+            self.store.set_step(item["id"], k, st, note, sub)
         if kind != "reel" and self.store.data["settings"].get("msg_button", True) and hasattr(br, "post_video_cta"):
             try:
                 res = br.post_video_cta(key, page["id"], item["path"], caption, item.get("title") or "",
@@ -270,6 +270,7 @@ class Poster:
         from ..util import VN_TZ
         if not self.store.data["settings"].get("fb_schedule", True):
             return 0
+        fixed_now = now
         now = now or now_vn()
         br = self.browser
         if br is None:
@@ -279,6 +280,7 @@ class Poster:
             return 0
         n = 0
         with self.busy:
+            cands = []
             for q in [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED and q.get("scheduled_at")
                       and not q.get("fb_sched_fail")]:
                 page = self.store.data["pages"].get(q["page_id"]) or {}
@@ -288,8 +290,21 @@ class Poster:
                 if kind == "reel" and not hasattr(br, "post_reel_api"):
                     continue
                 t = datetime.strptime(q["scheduled_at"], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
-                if t < now + timedelta(minutes=12) or t > now + timedelta(days=29):
+                if now + timedelta(minutes=12) <= t <= now + timedelta(days=29):
+                    cands.append(q)
+            cands.sort(key=lambda q: q["scheduled_at"])
+            self._batch([q["id"] for q in cands], "hen")
+            for q in cands:
+                page = self.store.data["pages"].get(q["page_id"]) or {}
+                kind = q.get("post_type") or page.get("post_type") or "reel"
+                if page.get("method") != "browser" or not page.get("browser_account"):
                     continue
+                if kind == "reel" and not hasattr(br, "post_reel_api"):
+                    continue
+                t = datetime.strptime(q["scheduled_at"], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+                ref = fixed_now or now_vn()       # giờ hiện tại thật (đợt dài: bài sau có thể đã sát giờ)
+                if t < ref + timedelta(minutes=11) or t > ref + timedelta(days=29):
+                    continue                     # sát giờ quá (Facebook cần ≥10 phút) → để app tự đăng đúng giờ
                 cur = self.store.get_item(q["id"])
                 if not cur or cur["status"] != ST_APPROVED or not Path(cur["path"]).exists():
                     continue
@@ -301,10 +316,10 @@ class Poster:
         key = acc.get("browser_key") or f"fb_{page['browser_account']}"
         sent = {"finish": False}
 
-        def progress(k, st, note=""):
+        def progress(k, st, note="", sub=None):
             if k == "hen" and st == "doing":
                 sent["finish"] = True
-            self.store.set_step(item["id"], k, st, note)
+            self.store.set_step(item["id"], k, st, note, sub)
         self.store.update_item(item["id"], status=ST_POSTING, error="")
         self.store.set_step(item["id"], "hen", "doing", f"Tải lên trước rồi hẹn {t:%H:%M} trên Facebook")
         kind = item.get("post_type") or page.get("post_type") or "reel"
@@ -333,6 +348,19 @@ class Poster:
             self._event(f"{page['name']}: không hẹn được {item['file']} trên Facebook – {e}. App tự đăng đúng giờ.", "LỖI")
             return 0
 
+    def _batch(self, ids: list[str], kind: str):
+        """Ghi 'đợt' đang chạy (để bảng nổi 'Đang đăng x/N' hiện đúng các bài) – không đè đợt khác còn đang chạy."""
+        if not ids:
+            return
+        with self.store.lock:
+            b = self.store.data.get("batch") or {}
+            live = [self.store.get_item(i) for i in b.get("items", [])]
+            if any(x and x["status"] in (ST_POSTING, ST_WRITING) for x in live) and set(ids) <= set(b.get("items", [])):
+                return
+            self.store.data["batch"] = {"started": fmt_vn(now_vn()), "by": self.user, "items": list(ids), "kind": kind,
+                                        "pages": len({self.store.get_item(i)["page_id"] for i in ids if self.store.get_item(i)})}
+            self.store.save()
+
     def due_scheduled(self, now=None) -> list[dict]:
         hm = (now or now_vn()).strftime("%Y-%m-%d %H:%M")
         return [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED and q.get("scheduled_at")
@@ -349,6 +377,7 @@ class Poster:
                     and (not q.get("scheduled_at") or q["scheduled_at"] <= hm)
                     and (not due_only or q.get("scheduled_at"))]
             todo.sort(key=lambda q: q.get("scheduled_at") or "")
+            self._batch([q["id"] for q in todo], "dang")
             for q in todo:
                 cur = self.store.get_item(q["id"])
                 if not cur or cur["status"] != ST_APPROVED:      # đã bị bỏ duyệt / xoá trong lúc đang chạy đợt

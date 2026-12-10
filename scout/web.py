@@ -142,9 +142,11 @@ def _fb_payload():
             "staff": st.data["staff"], "groups": st.data["groups"], "kpi": kpi_rows,
             "daily": {**st.daily_status(), "dir": str(daily or ""), "today": now_vn().strftime("%d-%m-%Y"),
                       "videos": fbs.folder_stats(str(daily), False)["videos"] if daily else 0},
-            "batch": {"started": b.get("started", ""), "by": b.get("by", ""), "total": len(bitems),
-                      "done": sum(1 for i in bitems if i["status"] == ST_DONE),
+            "batch": {"started": b.get("started", ""), "by": b.get("by", ""), "total": len(bitems), "kind": b.get("kind", "dang"),
+                      "items": [i["id"] for i in bitems],
+                      "done": sum(1 for i in bitems if i["status"] in (ST_DONE, "Đã hẹn trên Facebook")),
                       "error": sum(1 for i in bitems if i["status"] == ST_ERROR),
+                      "running": sum(1 for i in bitems if i["status"] in ("Đang đăng", ST_WRITING)),
                       "waiting": sum(1 for i in bitems if i["status"] in (ST_APPROVED, ST_REVIEW, ST_WRITING))},
             "browser": {"current": fbb.worker().current if fbb._worker else "", "pending": fbb._worker.pending() if fbb._worker else 0,
                         "missing": fbb.available()},
@@ -1281,6 +1283,24 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 .tslot{display:inline-flex;align-items:center;gap:2px;border:1px solid #3a3d43;border-radius:8px;padding:2px 4px 2px 8px;background:#1b1d21}
 .tslot input{width:auto;margin:0;padding:3px 4px;border:0;background:transparent}.tslot b{cursor:pointer;opacity:.6;padding:0 4px}
 .thumb{position:relative}.thumb img{height:90px;border-radius:8px;border:1px solid #2e3136}.thumb b{position:absolute;top:-6px;right:-6px;background:#3a1d1d;color:#ff8a80;border-radius:50%;width:20px;height:20px;text-align:center;line-height:20px;cursor:pointer;font-size:12px}
+.dlog{margin:6px 0 2px;border-top:1px solid #2a2c31}.dlog .r{display:flex;align-items:center;gap:10px;padding:6px 2px;border-bottom:1px solid #222429;font-size:13.5px}
+.dlog .r .ic{width:18px;text-align:center}.dlog .r.done .ic{color:#4cc38a}.dlog .r.error .ic{color:#ff7b72}.dlog .r.doing{font-weight:600}.dlog .r.doing .ic{color:#8ab4ff}
+.dlog .r .tm{margin-left:auto;color:#9aa0a6;font-size:12.5px;white-space:nowrap}.dlog .r .dt{color:#9aa0a6;font-size:12px;font-weight:400}
+.spin{display:inline-block;animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.nowcard{border:1px solid #2e3136;border-radius:10px;padding:10px 12px;margin:8px 0;background:#17181c}
+.nowcard .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.nowcard .cap{color:#9aa0a6;font-size:12.5px;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bpanel{position:fixed;right:18px;bottom:18px;width:400px;max-height:70vh;display:flex;flex-direction:column;background:#1b1c20;border:1px solid #33363c;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.45);z-index:900}
+#bpanel .bh{display:flex;align-items:center;gap:8px;padding:12px 14px 6px}#bpanel .bl{overflow:auto;padding:0 10px 6px}
+#bpanel .bi{padding:9px 4px;border-bottom:1px solid #26282d}#bpanel .bi .f{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bpanel .bi .m{color:#9aa0a6;font-size:12px;margin:2px 0 0;padding:0}#bpanel .bi .f{margin:0;padding:0}.dots{display:flex;align-items:center;gap:0;margin-top:6px}.dots i{width:9px;height:9px;border-radius:50%;background:#3a3d43;display:inline-block}
+.dots b{height:2px;width:18px;background:#3a3d43;display:inline-block}.dots i.done,.dots b.done{background:#4cc38a}.dots i.doing{background:#8ab4ff;box-shadow:0 0 0 3px rgba(138,180,255,.25)}.dots i.error{background:#ff7b72}
+#bpanel .bf{display:flex;gap:8px;padding:8px 12px 12px;border-top:1px solid #26282d}
+#bpill{position:fixed;right:18px;bottom:18px;z-index:900;background:#1b1c20;border:1px solid #33363c;border-radius:22px;padding:9px 16px;font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+.calstats{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}.calstats div{background:#1d1f23;border-radius:10px;padding:10px 12px}.calstats b{font-size:22px;display:block}
+.calstats .g b{color:#4cc38a}.calstats .r b{color:#ff7b72}.calstats .o b{color:#e8a33d}.calstats span{color:#9aa0a6;font-size:12.5px}
+table.cal{width:100%;border-collapse:collapse;font-size:13.5px}table.cal th{color:#9aa0a6;text-align:left;font-weight:500;padding:6px 8px;border-bottom:1px solid #2e3136}
+table.cal td{padding:7px 8px;border-bottom:1px solid #24262b;vertical-align:middle}.tch{display:inline-block;font-size:12px;padding:2px 7px;border-radius:6px;margin:2px 3px 2px 0;cursor:pointer;border:1px solid transparent}
+.tch.hen{background:#173528;color:#6fd8a0}.tch.dang{background:#16304d;color:#8ab4ff}.tch.loi{background:#3a1d1d;color:#ff8a80}.tch.lo{background:#3a2c14;color:#f0b35b}.tch.run{background:#2a2a3a;color:#c9c3ff}.tch.cho{background:#26282d;color:#c4c7cc}
 </style></head><body>
 <aside class="side">
  <div class="brand"><span class="logo">◎</span> MKT-<b>TALLC</b></div>
@@ -1506,6 +1526,13 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <div class="ag" style="margin-top:14px"><div class="card"><h2>☰ Hàng chờ</h2><div id="pg_wait" class="muted"></div></div>
    <div class="card"><h2>↺ Vừa xong</h2><div id="pg_done" class="muted"></div></div></div>
  </section>
+ <section id="fb_cal" class="card fbsec hide">
+  <div class="frow" style="margin-top:0"><h2 style="margin:0">📅 Lịch đăng theo ngày</h2>
+   <label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="cal_att"> Chỉ Page cần chú ý</label></div>
+  <div id="cal_days" style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0"></div>
+  <div id="cal_stats" class="calstats"></div>
+  <div id="cal_tbl" style="margin-top:10px;overflow-x:auto"></div>
+ </section>
  <section id="fb_log" class="card fbsec hide"><h2>Hoạt động</h2><div id="evlist" class="log" style="max-height:none"></div></section>
 </div>
 <div id="v_run" class="grid hide">
@@ -1658,6 +1685,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <button class="ghost sm" id="ie_open" style="width:auto;margin:0 0 0 auto;padding:6px 12px">📂 Mở thư mục ảnh</button></div>
   <div id="ie_jobs"><div class="muted">Chưa có.</div></div></div>
 </div>
+<div id="bpanel" class="hide"></div><div id="bpill" class="hide"></div>
 <div id="v_ag" class="hide">
  <div class="note" style="margin:0 0 14px" id="agnote"></div>
  <div class="ag" id="aglist"></div>
@@ -1720,7 +1748,7 @@ const NAV={
  pmgr:{t:"Quản lý Page",v:"fb",subs:[["Danh sách trang",["fb_mgr"]],["Thư mục & lịch",["fb_pages"]],["Nhóm trang",["fb_groups"]]]},
  staff:{t:"Nhân sự",v:"fb",subs:[["Phân việc theo Page",["fb_staff"],"assign"],["Nhân sự",["fb_staff"],"people"],["KPI",["fb_staff"],"kpi"]]},
  post:{t:"Post bài",v:"fb",subs:[["Tạo bài đăng",["fb_post"]],["Lịch theo ngày",["fb_plan"]],["Lịch đăng",["fb_sched"]],["Giới hạn đăng bài",["fb_limits"]]]},
- prog:{t:"Tiến trình",v:"fb",subs:[["Đợt đăng",["fb_prog"]],["Hoạt động",["fb_log"]]]},
+ prog:{t:"Tiến trình",v:"fb",subs:[["Đợt đăng",["fb_prog"]],["Lịch theo ngày",["fb_cal"]],["Hoạt động",["fb_log"]]]},
  review:{t:"Duyệt nội dung",v:"fb",subs:[["Hàng chờ duyệt",["fb_queue"]]]},
  groups:{t:"Nhóm trang",v:"fb",subs:[["Nhóm trang",["fb_groups"]]]},
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
@@ -1892,7 +1920,7 @@ const F={data:null,sub:"pages",qf:"",timer:null,dirty:new Set(),qsel:new Set()};
 document.querySelector('.chips[data-g="qf"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;F.qf=b.dataset.v;renderFb()});
 async function fbpost(a,b){const r=await post("/api/fb/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||`Lỗi máy chủ (mã ${r.status}). Xem tab Tiến trình hoặc gửi ảnh này cho người hỗ trợ.`);throw new Error(j.error)}return j}
 async function loadFb(){const r=await (await fetch("/api/fb")).json();F.data=r;renderFb();
-  clearTimeout(F.timer);if(!$("v_fb").classList.contains("hide"))F.timer=setTimeout(loadFb,r.busy.length?2500:8000)}
+  clearTimeout(F.timer);F.timer=setTimeout(loadFb,r.busy.length?2500:!$("v_fb").classList.contains("hide")?8000:15000)}
 window.errHtml=e=>esc(e).replace(/\(ảnh chụp: ([^)]*?([^\\/)]+\.png))\)/g,(m,full,f)=>`<a href="/api/fb/shot/${encodeURIComponent(f)}" target="_blank" style="color:#7cc4ff">[Xem ảnh lỗi]</a>`);
 const stc=s=>s==="Đã đăng"||s==="Đã hẹn trên Facebook"?"done":s==="Lỗi"?"err":s.startsWith("Đã duyệt")?"appr":s==="Chờ duyệt"?"rev":"";
 function renderFb(){const d=F.data;if(!d)return;
@@ -1910,7 +1938,7 @@ function renderFb(){const d=F.data;if(!d)return;
     $("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
   $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
   fillSelects(d);if(vis("fb_mgr"))renderMgr(d);if(vis("fb_groups"))renderGroups(d);if(vis("fb_staff"))renderStaff(d);if(vis("fb_post"))renderPost(d);
-  if(vis("fb_sched"))renderSched(d);if(vis("fb_plan")){if(!F.planAt||Date.now()-F.planAt>5000){F.planAt=Date.now();loadPlan()}else renderPlan()}if(vis("fb_prog"))renderProg(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
+  if(vis("fb_sched"))renderSched(d);if(vis("fb_plan")){if(!F.planAt||Date.now()-F.planAt>5000){F.planAt=Date.now();loadPlan()}else renderPlan()}if(vis("fb_prog"))renderProg(d);if(vis("fb_cal"))calRender(d);bpRender(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
 }
 function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">${p.picture?`<img src="${esc(p.picture)}" referrerpolicy="no-referrer">`:'<img>'}
  <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token||p.method==="browser"?"":'<span class="badge no">Mất token</span>'}</h3>
@@ -2257,12 +2285,85 @@ function renderLimits(d){F.limLoaded=true;const s=d.settings;$("lm_max").value=s
 $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_max").value,gap_sec:$("lm_gap").value,trash_posted:$("lm_trash").checked,
   browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,msg_button:$("lm_btn").checked,fb_schedule:$("lm_fbs").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
 // Tiến trình
+
+// ---------- Nhật ký bước chi tiết (kiểu ReelHub)
+const hms=t=>{const d=new Date(t*1000);return d.toTimeString().slice(0,8)};
+const durS=s=>s<60?`${Math.round(s)}s`:`${Math.floor(s/60)}m${String(Math.round(s%60)).padStart(2,"0")}s`;
+function logHtml(x){const L=x.log||[];if(!L.length)return stepsHtml(x);
+  return `<div class="dlog">${L.map(e=>{const ic=e.st==="done"?"✓":e.st==="error"?"✕":e.st==="doing"?'<span class="spin">⟳</span>':e.st==="skip"?"–":"○";
+    const d=e.e&&e.s?e.e-e.s:0;const tm=e.st==="doing"?`<span class="live" data-s="${e.s}">đang chạy · ${durS(Date.now()/1000-e.s)}</span>`:e.st==="done"&&d>=5?durS(d):e.e?hms(e.e):e.s?hms(e.s):"";
+    return `<div class="r ${e.st}"><span class="ic">${ic}</span><span>${esc(e.l)}${e.d?` <span class="dt">· ${esc(e.d)}</span>`:""}</span><span class="tm">${tm}</span></div>`}).join("")}</div>`}
+setInterval(()=>document.querySelectorAll(".live[data-s]").forEach(el=>{el.textContent="đang chạy · "+durS(Date.now()/1000-(+el.dataset.s))}),1000);
+// ---------- Bảng nổi "Đang đăng x/N"
+const BP={closed:false,doneAt:0,key:""};
+const dotState=(x,k)=>((x.steps||{})[k]||{}).st||"";
+function bpRender(d){const b=d.batch||{},ids=b.items||[];const P=$("bpanel"),pill=$("bpill");
+  const items=ids.map(i=>d.queue.find(q=>q.id===i)).filter(Boolean);const tot=items.length;
+  const fin=x=>["Đã đăng","Đã hẹn trên Facebook","Lỗi","Chờ duyệt"].includes(x.status);
+  const done=items.filter(x=>x.status==="Đã đăng"||x.status==="Đã hẹn trên Facebook").length,err=items.filter(x=>x.status==="Lỗi").length;
+  const active=items.some(x=>x.status==="Đang đăng"||x.status==="Đang viết nội dung")||(d.busy||[]).some(j=>/Đợt đăng|Hẹn giờ|Đăng các bài/.test(j));
+  const key=(b.started||"")+tot;if(key!==BP.key){BP.key=key;BP.closed=false}
+  if(!tot||(!active&&items.every(fin)&&Date.now()-BP.doneAt>120000&&BP.doneAt)){P.classList.add("hide");pill.classList.add("hide");return}
+  if(!active&&items.every(fin)&&!BP.doneAt)BP.doneAt=Date.now();if(active)BP.doneAt=0;
+  const verb=b.kind==="hen"?"Đang hẹn lịch":"Đang đăng",title=active?`${verb} ${done}/${tot}`:`✓ Xong ${done}/${tot}${err?` · ${err} lỗi`:""}`;
+  pill.innerHTML=`${active?'<span class="spin">⟳</span> ':""}${title}`;
+  if(BP.closed){P.classList.add("hide");pill.classList.remove("hide");return}
+  pill.classList.add("hide");P.classList.remove("hide");
+  const wait=items.filter(x=>x.status.startsWith("Đã duyệt"));
+  P.innerHTML=`<div class="bh">${active?'<span class="spin">⟳</span>':""}<b>${title}</b><button class="ghost sm" style="width:auto;margin:0 0 0 auto;padding:2px 9px" onclick="BP.closed=true;bpRender(F.data)" title="Thu gọn">✕</button></div>
+   <div class="muted" style="font-size:12px;padding:0 14px 6px">Có thể thu gọn bảng này hoặc đóng cửa sổ xuống khay, việc đăng vẫn chạy nền.</div>
+   <div class="bar" style="margin:0 14px 8px"><i style="width:${tot?Math.round((done+err)/tot*100):0}%"></i></div>
+   <div class="bl">${items.map(x=>{const st=x.status==="Đang đăng"?((x.log||[]).slice(-1)[0]||{}).l||"Đang đăng":x.status==="Đang viết nội dung"?"Viết mô tả":x.status==="Đã hẹn trên Facebook"?"Đã hẹn":x.status==="Đã đăng"?"Xong":x.status==="Lỗi"?"Lỗi":x.status==="Chờ duyệt"?"Đã dừng":"Chờ";
+     const ks=STEPS.map(s=>s[0]);return `<div class="bi"><div class="f" title="${esc(x.file)}">${esc(x.title||x.file)}</div>
+     <div class="m">${esc(x.page_name)}${x.scheduled_at?" · "+esc(x.scheduled_at.slice(8,10)+"/"+x.scheduled_at.slice(5,7)+" "+x.scheduled_at.slice(11)):""}</div>
+     <div class="dots">${ks.map((k,i)=>{const c=dotState(x,k);return (i?`<b class="${c==="done"||c==="doing"||c==="wait"?"done":""}"></b>`:"")+`<i class="${c==="wait"?"done":c}" title="${STEPS[i][1]}"></i>`}).join("")}
+      <span style="margin-left:auto;font-size:12px;color:${x.status==="Lỗi"?"#ff7b72":x.status==="Đang đăng"?"#8ab4ff":"#9aa0a6"}">${esc(st)}</span></div></div>`}).join("")}</div>
+   <div class="bf">${wait.length?`<button class="ghost" style="width:auto;margin:0 0 0 auto" onclick="bpStop()">⏹ Dừng (${wait.length})</button>`:`<button class="ghost" style="width:auto;margin:0 0 0 auto" onclick="BP.closed=true;bpRender(F.data)">Đóng</button>`}</div>`}
+$("bpill").onclick=()=>{BP.closed=false;bpRender(F.data)};
+setTimeout(()=>{if(!F.data)loadFb()},1500);
+window.bpStop=async()=>{const d=F.data,ids=(d.batch.items||[]).filter(i=>{const x=d.queue.find(q=>q.id===i);return x&&x.status.startsWith("Đã duyệt")});
+  if(!ids.length)return;if(!confirm(`Dừng ${ids.length} bài chưa đăng trong đợt này? Các bài chuyển về "Chờ duyệt" (bài đang tải dở vẫn làm nốt).`))return;
+  await fbpost("items/bulk",{ids,op:"unapprove"});loadFb()};
+// ---------- Lịch đăng theo ngày
+const CAL={day:0};
+function calRender(d){const base=new Date();base.setHours(0,0,0,0);const dn=["CN","T2","T3","T4","T5","T6","T7"];
+  const days=[-1,0,1,2,3].map(o=>{const x=new Date(base.getTime()+o*864e5);const iso=new Date(x.getTime()-x.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+    return {o,iso,lab:(o===-1?"Hôm qua ":o===0?"Hôm nay ":o===1?"Mai ":"")+dn[x.getDay()]+" "+iso.slice(8,10)+"-"+iso.slice(5,7)}});
+  $("cal_days").innerHTML=days.map(x=>`<button class="${x.o===CAL.day?"":"ghost"} sm" style="width:auto;margin:0" onclick="CAL.day=${x.o};calRender(F.data)">${x.lab}</button>`).join("");
+  const D=days.find(x=>x.o===CAL.day).iso,nowS=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16).replace("T"," ");
+  const dayOf=x=>(x.scheduled_at||x.posted_at||"").slice(0,10);
+  const pagesWith=new Set(d.queue.map(x=>x.page_id)),inGroup=new Set(d.pages.filter(p=>p.group).map(p=>p.id));
+  const pages=d.pages.filter(p=>pagesWith.has(p.id)||inGroup.has(p.id));
+  const items=d.queue.filter(x=>dayOf(x)===D);
+  const cls=x=>x.status==="Đã đăng"?"dang":x.status==="Lỗi"?"loi":x.status==="Đang đăng"?"run":x.status==="Đã hẹn trên Facebook"?"hen":
+    (x.status.startsWith("Đã duyệt")&&x.scheduled_at&&x.scheduled_at<nowS)?"lo":x.status.startsWith("Đã duyệt")?"hen":"cho";
+  let st={pages:pages.length,dang:0,hen:0,loi:0,lo:0,empty:0};const rows=[];
+  for(const p of pages){const its=items.filter(x=>x.page_id===p.id).sort((a,b)=>(a.scheduled_at||a.posted_at||"").localeCompare(b.scheduled_at||b.posted_at||""));
+    const c={dang:0,hen:0,loi:0,lo:0,run:0,cho:0};its.forEach(x=>c[cls(x)]++);st.dang+=c.dang;st.hen+=c.hen;st.loi+=c.loi;st.lo+=c.lo;if(!its.length)st.empty++;
+    const need=!its.length||c.loi||c.lo;if($("cal_att").checked&&!need)continue;
+    const sum=!its.length?'<span style="color:#e8a33d">chưa hẹn bài nào</span>':`<span style="color:${c.loi||c.lo?"#ff8a80":"inherit"}">${c.dang?`đã đăng ${c.dang}`:"chưa đăng"}${c.hen?` · hẹn ${c.hen}`:""}${c.loi?` · lỗi ${c.loi}`:""}${c.lo?` · lỡ ${c.lo}`:""}</span>`;
+    rows.push(`<tr><td><b>${esc(p.name)}</b></td><td class="muted">${sum}</td><td>${its.map(x=>`<span class="tch ${cls(x)}" title="${esc(x.file+" · "+x.status)}" onclick="calShow('${x.id}')">${esc((x.scheduled_at||x.posted_at||"").slice(11,16)||"—")}${cls(x)==="loi"?" lỗi":cls(x)==="lo"?" lỡ":""}</span>`).join("")}</td></tr>`)}
+  $("cal_stats").innerHTML=`<div><b>${st.pages}</b><span>Page</span></div><div><b>${st.dang}</b><span>đã đăng</span></div><div class="g"><b>${st.hen}</b><span>đã hẹn</span></div>
+   <div class="r"><b>${st.loi}</b><span>lỗi</span></div><div><b>${st.lo}</b><span>giờ bị lỡ</span></div><div class="o"><b>${st.empty}</b><span>Page chưa có bài</span></div>`;
+  $("cal_tbl").innerHTML=rows.length?`<table class="cal"><tr><th>Page</th><th>Trong ngày</th><th>Từng giờ (bấm để xem video)</th></tr>${rows.join("")}</table>`:'<div class="muted" style="padding:14px">Không có Page nào.</div>'}
+$("cal_att").onchange=()=>calRender(F.data);
+window.calShow=id=>{const x=F.data.queue.find(q=>q.id===id);if(!x)return;let m=$("calmodal");if(!m){m=document.createElement("div");m.id="calmodal";document.body.appendChild(m)}
+  m.innerHTML=`<div style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:950;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.parentElement.innerHTML=''">
+   <div class="card" style="width:560px;max-height:85vh;overflow:auto"><div class="frow" style="margin-top:0"><h2 style="margin:0">${esc(x.file)}</h2><button class="ghost sm" style="width:auto;margin:0 0 0 auto" onclick="$('calmodal').innerHTML=''">✕</button></div>
+   <div class="muted">${esc(x.page_name)} · <span class="st2 ${stc(x.status)}">${esc(x.status)}</span>${x.scheduled_at?" · hẹn "+esc(x.scheduled_at):""}${x.url?` · <a href="${esc(x.url)}" target="_blank" rel="noopener">Xem bài ↗</a>`:""}</div>
+   <div style="font-weight:600;margin-top:8px">${esc(x.title||"")}</div><div style="white-space:pre-wrap;font-size:13px;margin-top:4px;max-height:160px;overflow:auto">${esc(x.caption||"")}</div>
+   ${stepsHtml(x)}${logHtml(x)}${x.error?`<div class="LỖI" style="font-size:12.5px">${errHtml(x.error.slice(0,400))}</div>`:""}</div></div>`};
 function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=tot?Math.round((b.done+b.error)/tot*100)+"%":"0";
   $("pg_sum").innerHTML=tot?`<b>${b.done+b.error}/${tot} bài</b> · <span style="color:var(--acc)">${b.done} đã đăng</span> · <span class="LỖI">${b.error} lỗi</span> · ${b.waiting} đang chờ · bắt đầu ${esc(b.started)}${b.by?" bởi "+esc(b.by):""}`:"Chưa có đợt đăng nào. Vào Post bài → Tạo bài đăng.";
   const now=d.queue.filter(x=>x.status==="Đang đăng"||x.status==="Đang viết nội dung");
-  $("pg_now").innerHTML=(d.browser.current?`<div>🖥 ${esc(d.browser.current)}</div>`:"")+(now.map(x=>`<div style="margin:6px 0">⟳ <b>${esc(x.page_name)}</b> · ${esc(x.file)} <span class="muted">(${esc(x.status)})</span>${stepsHtml(x)}
-   <div class="muted" style="font-size:12px">${esc(Object.values(x.steps||{}).filter(s=>s.st==="doing").map(s=>s.note).join(" · "))}</div>
-   ${x.status==="Đang đăng"&&F.data.accounts.length?`<button class="ghost sm" style="width:auto;margin-top:4px" onclick="brOpen('${esc((F.data.pages.find(p=>p.id===x.page_id)||{}).browser_account||"")}')">🖥 Xem trực tiếp trong trình duyệt</button>`:""}</div>`).join("")||(d.busy.length?esc(d.busy.join(" · ")):"Không có bài nào đang đăng."));
+  const bset=d.batch.items||[];
+  $("pg_now").innerHTML=(now.map(x=>{const pg=d.pages.find(p=>p.id===x.page_id)||{},acc=d.accounts.find(a=>a.id===pg.browser_account)||{};
+    const idx=bset.indexOf(x.id);const kind=x.post_type||pg.post_type||"reel";
+    return `<div class="nowcard"><div class="hd"><span class="spin">⟳</span><b>Đang làm${acc.name?" ("+esc(acc.name)+")":""}: ${idx>=0?`bài ${idx+1}/${bset.length}`:""} · ${esc(x.page_name)}</b>
+     <span class="badge" style="margin-left:auto">${pg.method==="api"?"API":"Trình duyệt"} · ${kind==="reel"?"Reels":"Bài viết"}${x.scheduled_at?" · Hẹn "+esc(x.scheduled_at.slice(11)):""}</span></div>
+     <div class="cap">"${esc((x.title||x.caption||"").slice(0,90))}" · ${esc(x.file)}</div>${logHtml(x)}
+     ${x.status==="Đang đăng"&&pg.browser_account?`<button class="ghost sm" style="width:auto;margin-top:6px" onclick="brOpen('${esc(pg.browser_account)}')">🖥 Xem trực tiếp trong trình duyệt</button>`:""}</div>`}).join(""))
+    ||(d.busy.length?`<div class="muted">⟳ ${esc(d.busy.join(" · "))}</div>`:"Không có bài nào đang đăng.");
   const wait=d.queue.filter(x=>x.status.startsWith("Đã duyệt"));
   wait.sort((a,b)=>(a.scheduled_at||"").localeCompare(b.scheduled_at||""));
   $("pg_wait").innerHTML=wait.slice(0,30).map(x=>`<div class="li"><b>${esc(x.page_name)}</b> · ${esc(x.file)}${x.scheduled_at?` <span class="badge mid">⏰ ${esc(x.scheduled_at.slice(11))} ${esc(x.scheduled_at.slice(8,10))}/${esc(x.scheduled_at.slice(5,7))}</span>`:` <span class="muted">· chờ lượt</span>`}</div>`).join("")||'<div style="text-align:center;padding:20px">Hàng chờ trống</div>';

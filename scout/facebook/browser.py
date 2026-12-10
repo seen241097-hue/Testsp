@@ -95,6 +95,19 @@ def available() -> str:
         return f"Bản app này thiếu thành phần trình duyệt (playwright): {e}"
 
 
+def _prog(cb):
+    """Bọc hàm báo tiến độ: chấp nhận thêm sub= (tên bước con) kể cả khi hàm cũ không nhận."""
+    if cb is None:
+        return lambda *a, **k: None
+
+    def f(k, st, note="", sub=None):
+        try:
+            return cb(k, st, note, sub=sub)
+        except TypeError:
+            return cb(k, st, note)
+    return f
+
+
 class BrowserWorker:
     """Một luồng duy nhất giữ Playwright; các yêu cầu xếp hàng và chạy lần lượt."""
 
@@ -526,14 +539,14 @@ class BrowserWorker:
                        page_token: str = "", progress=None, cta: bool = True, schedule_ts: int = 0) -> dict:
         """Video dạng BÀI VIẾT có nút 'Gửi tin nhắn' (Messenger) – đăng qua Graph API bằng phiên đăng nhập của Chrome.
         Trình soạn Business Suite không có nút này, nên app tải video lên theo từng phần rồi gắn call_to_action."""
-        prog = progress or (lambda *a, **k: None)
+        prog = _prog(progress)
 
         def run():
             ctx = self._open(key, headless=True)
             page = self._tab(ctx)
             self._live_key = key
             try:
-                prog("tai", "doing", "Lấy quyền đăng của Page từ phiên đăng nhập")
+                prog("tai", "doing", "Lấy mã đăng của Page từ phiên đăng nhập", sub="Lấy quyền đăng của Page")
                 tok = page_token
                 if not tok:
                     utok = self._find_token(page)
@@ -542,6 +555,7 @@ class BrowserWorker:
                     tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
                 if not tok:
                     raise BrowserError("Tài khoản không có quyền đăng bài qua API cho Page này (thiếu mã Page)")
+                prog("tai", "done", "", sub="Lấy quyền đăng của Page")
                 url = f"{GRAPH}/{page_id}/videos"
                 size = Path(video).stat().st_size
 
@@ -558,27 +572,28 @@ class BrowserWorker:
                     while a < b:
                         fh.seek(a)
                         chunk = fh.read(b - a)
-                        prog("tai", "doing", f"Đang tải lên {a * 100 // max(size, 1)}%")
+                        prog("tai", "doing", f"{a * 100 // max(size, 1)}%", sub="Tải video lên")
                         r = post({"upload_phase": "transfer", "upload_session_id": sess, "start_offset": str(a),
                                   "video_file_chunk": {"name": Path(video).name, "mimeType": "application/octet-stream",
                                                        "buffer": chunk}})
                         a, b = int(r["start_offset"]), int(r["end_offset"])
-                prog("tai", "done", "Đã tải video lên (100%)")
+                prog("tai", "done", "100%", sub="Tải video lên")
                 form = {"upload_phase": "finish", "upload_session_id": sess, "description": caption, "title": title[:250]}
                 if cta:
                     form["call_to_action"] = '{"type":"MESSAGE_PAGE","value":{"app_destination":"MESSENGER"}}'
                 if schedule_ts:
                     form.update(published="false", scheduled_publish_time=str(int(schedule_ts)))
-                    prog("hen", "doing", "Đặt lịch đăng trên Facebook")
+                    prog("hen", "doing", "", sub="Đặt lịch đăng")
                 else:
                     form["published"] = "true"
-                    prog("dang", "doing", "Đăng bài" + (" kèm nút Gửi tin nhắn" if cta else ""))
+                    prog("dang", "doing", "", sub="Đăng bài" + (" kèm nút Gửi tin nhắn" if cta else ""))
                 post(form)
                 if schedule_ts:
                     from datetime import datetime
                     from ..util import VN_TZ
                     t = datetime.fromtimestamp(int(schedule_ts), VN_TZ)
-                    prog("hen", "done", f"Đã hẹn trên Facebook lúc {t:%H:%M %d/%m} – Facebook tự đăng, tắt máy cũng được")
+                    prog("hen", "done", f"Đã hẹn trên Facebook lúc {t:%H:%M %d/%m} – Facebook tự đăng, tắt máy cũng được", sub="Đặt lịch đăng")
+                    prog("hen", "done", "Facebook đã nhận lịch", sub="Facebook xác nhận lịch hẹn")
                     prog("dang", "wait", f"Facebook sẽ đăng lúc {t:%H:%M}")
                     prog("xacnhan", "wait", "Kiểm tra sau giờ hẹn ở Business Suite → Nội dung đã lên lịch")
                 else:
@@ -595,13 +610,13 @@ class BrowserWorker:
                       schedule_ts: int = 0) -> dict:
         """Reels qua Graph API (start → tải lên rupload → finish) bằng phiên Chrome của tài khoản.
         schedule_ts > 0: Facebook tự đăng đúng giờ (video_state=SCHEDULED) – tắt máy được."""
-        prog = progress or (lambda *a, **k: None)
+        prog = _prog(progress)
 
         def run():
             ctx = self._open(key, headless=True)
             page = self._tab(ctx)
             try:
-                prog("tai", "doing", "Lấy quyền đăng của Page từ phiên đăng nhập")
+                prog("tai", "doing", "Lấy mã đăng của Page từ phiên đăng nhập", sub="Lấy quyền đăng của Page")
                 tok = page_token
                 if not tok:
                     utok = self._find_token(page)
@@ -610,6 +625,7 @@ class BrowserWorker:
                     tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
                 if not tok:
                     raise BrowserError("Tài khoản không có quyền đăng Reels qua API cho Page này (thiếu mã Page)")
+                prog("tai", "done", "", sub="Lấy quyền đăng của Page")
 
                 def call(url, form):
                     r = page.request.post(url, form={**form, "access_token": tok}, timeout=600000)
@@ -622,27 +638,28 @@ class BrowserWorker:
                 if not vid:
                     raise BrowserError(f"Facebook không cấp mã tải Reels: {st}")
                 size = Path(video).stat().st_size
-                prog("tai", "doing", f"Đang tải {Path(video).name} lên Facebook ({size // 1048576} MB)")
+                prog("tai", "doing", f"{size // 1048576} MB", sub="Tải video lên")
                 up_url = st.get("upload_url") or f"https://rupload.facebook.com/video-upload/{GRAPH.rsplit('/', 1)[-1]}/{vid}"
                 r = page.request.post(up_url, data=Path(video).read_bytes(), timeout=1800000,
                                       headers={"Authorization": f"OAuth {tok}", "offset": "0", "file_size": str(size)})
                 data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
                 if not r.ok or data.get("success") is False:
                     raise BrowserError(f"Tải Reels lên Facebook thất bại: {data or r.status}")
-                prog("tai", "done", "Đã tải video lên (100%)")
+                prog("tai", "done", "100%", sub="Tải video lên")
                 form = {"upload_phase": "finish", "video_id": vid, "description": caption}
                 if schedule_ts:
                     form.update(video_state="SCHEDULED", scheduled_publish_time=str(int(schedule_ts)))
-                    prog("hen", "doing", "Đặt lịch Reels trên Facebook")
+                    prog("hen", "doing", "", sub="Đặt lịch đăng")
                 else:
                     form["video_state"] = "PUBLISHED"
-                    prog("dang", "doing", "Đăng Reels")
+                    prog("dang", "doing", "", sub="Đăng Reels")
                 call(f"{GRAPH}/{page_id}/video_reels", form)
                 if schedule_ts:
                     from datetime import datetime
                     from ..util import VN_TZ
                     t = datetime.fromtimestamp(int(schedule_ts), VN_TZ)
-                    prog("hen", "done", f"Đã hẹn Reels trên Facebook lúc {t:%H:%M %d/%m} – Facebook tự đăng, tắt máy cũng được")
+                    prog("hen", "done", f"Đã hẹn Reels trên Facebook lúc {t:%H:%M %d/%m} – Facebook tự đăng, tắt máy cũng được", sub="Đặt lịch đăng")
+                    prog("hen", "done", "Facebook đã nhận lịch", sub="Facebook xác nhận lịch hẹn")
                     prog("dang", "wait", f"Facebook sẽ đăng lúc {t:%H:%M}")
                     prog("xacnhan", "wait", "Kiểm tra sau giờ hẹn ở Business Suite → Nội dung → Đã lên lịch")
                 else:
@@ -794,7 +811,7 @@ class BrowserWorker:
               upload_timeout: int, progress=None) -> dict:
         headless = self.headless_default if headless is None else headless
         label = "Reels" if kind == "reel" else "bài viết"
-        prog = progress or (lambda *a, **k: None)
+        prog = _prog(progress)
 
         def run():
             ctx = self._open(key, headless=headless)
@@ -802,16 +819,19 @@ class BrowserWorker:
             self._live_key = key
             step = f"mở trình soạn {label}"
             try:
-                prog("tai", "doing", "Đang mở trình soạn của Page")
+                prog("tai", "doing", "", sub=f"Mở trình soạn {label}")
                 page.goto((COMPOSER_URL if kind == "reel" else POST_COMPOSER_URL).format(page_id=page_id),
                           wait_until="domcontentloaded")
                 self._wait(page, 3000)
                 if BLOCK_RE.search(page.url):
                     raise BrowserError("Facebook yêu cầu đăng nhập lại/xác minh (checkpoint) – vào Acc FB bấm 'Kiểm tra lại tài khoản'",
                                        self._shot(page, "checkpoint"))
+                prog("tai", "done", "", sub=f"Mở trình soạn {label}")
                 step = "tải video lên"
-                prog("tai", "doing", f"Đang tải {Path(video).name} lên Facebook")
+                prog("tai", "doing", Path(video).name, sub="Chọn video")
                 self._attach(page, video, kind)
+                prog("tai", "done", "", sub="Chọn video")
+                prog("tai", "doing", f"Đang tải {Path(video).name} lên Facebook", sub="Tải video lên")
                 step = "điền mô tả"
                 box = page.locator("[contenteditable=true][role=textbox], div[contenteditable=true], textarea").first
                 box.wait_for(state="visible", timeout=90000)
@@ -819,6 +839,8 @@ class BrowserWorker:
                 box.click()
                 page.keyboard.insert_text(caption)
                 self._wait(page, 800)
+                prog("tai", "done", f"{len(caption)} ký tự", sub="Điền mô tả")
+                prog("tai", "doing", "Chờ Facebook xử lý video", sub="Tải video lên")
                 step = "chờ video tải xong"
                 deadline = time.time() + upload_timeout
                 shared, nexts = False, 0
@@ -829,8 +851,8 @@ class BrowserWorker:
                         if f["kind"] == "next":
                             step = "bấm Tiếp"
                             if nexts == 0:
-                                prog("tai", "done", "Đã tải video lên")
-                                prog("tai", "doing", "Qua các bước của Facebook (Tạo → Chỉnh sửa → Chia sẻ)")
+                                prog("tai", "done", "", sub="Tải video lên")
+                                prog("tai", "doing", "Tạo → Chỉnh sửa → Chia sẻ", sub="Sang bước Chia sẻ")
                             page.locator("[data-scout-act]").first.click(timeout=10000)
                             nexts += 1
                             self._wait(page, 2000)
@@ -838,8 +860,8 @@ class BrowserWorker:
                                 raise BrowserError("Bấm 'Tiếp' nhiều lần mà chưa tới bước Chia sẻ", self._shot(page, "tiep"))
                             continue
                         step = "bấm Chia sẻ"
-                        prog("tai", "done", "Đã tải video lên")
-                        prog("dang", "doing", f"Bấm '{f.get('text') or 'Chia sẻ'}'")
+                        prog("tai", "done", "", sub="Sang bước Chia sẻ" if nexts else "Tải video lên")
+                        prog("dang", "doing", "", sub=f"Bấm {f.get('text') or 'Chia sẻ'}")
                         page.locator("[data-scout-act]").first.click(timeout=15000)
                         shared = True
                         break
@@ -848,7 +870,7 @@ class BrowserWorker:
                     raise BrowserError("Hết thời gian chờ video tải lên / nút Chia sẻ" + self._where(page), self._shot(page, "timeout"))
                 prog("dang", "done", "Đã bấm Chia sẻ")
                 step = "chờ Facebook xác nhận"
-                prog("xacnhan", "doing", "Chờ Facebook báo đăng xong")
+                prog("xacnhan", "doing", "", sub="Chờ Facebook xác nhận")
                 end = time.time() + 300
                 start_url = page.url
                 while time.time() < end:
@@ -856,7 +878,7 @@ class BrowserWorker:
                     gone = self._footer(page) is None and not re.search(r"Tạo thước phim|Tạo bài viết|Create reel|Create post", txt)
                     if DONE_RE.search(txt) or page.url != start_url or gone:
                         self._wait(page, 2000)
-                        prog("xacnhan", "done", "Facebook đã nhận bài")
+                        prog("xacnhan", "done", "Facebook đã nhận bài", sub="Chờ Facebook xác nhận")
                         return {"url": f"https://www.facebook.com/{page_id}/{'reels' if kind == 'reel' else 'videos'}/",
                                 "video_id": ""}
                     self._wait(page, 2000)
