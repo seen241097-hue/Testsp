@@ -402,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/api/img/jobs"):
                 from . import imageedit as ie
                 from . import sourcing1688 as _s8
-                return self._send(200, {"jobs": ie.studio().public(), "presets": ie.PRESETS, "folder": str(ie.out_dir()),
+                return self._send(200, {"jobs": ie.studio().public(), "presets": ie.PRESETS, "groups": ie.PRESET_GROUPS, "folder": str(ie.out_dir()),
                                         "root": str(_s8.out_root()), "default_root": str(_s8.default_root()),
                                         "openai": bool(os.environ.get("OPENAI_API_KEY")), "provider": ie.provider()})
             if self.path.startswith("/api/img/file"):
@@ -1264,6 +1264,10 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 .ic{position:relative;border:1px solid #2e3136;border-radius:8px;overflow:hidden}.ic img{width:100%;display:block;aspect-ratio:1;object-fit:cover;background:#0d0e10;cursor:zoom-in}
 .ic .ia{display:flex;gap:4px;padding:5px;align-items:center}.ic .ia a,.ic .ia button{font-size:12px;padding:3px 7px;margin:0;width:auto}
 .ic input[type=checkbox]{position:absolute;top:6px;left:6px;width:18px;height:18px}
+.ipg{margin:8px 0;display:block}.ipg .igt{font-size:12.5px;color:#9aa0a6;margin-bottom:5px;font-weight:600}.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{display:inline-block;line-height:1.3;height:auto;border:1px solid #3a3d43;background:#1b1d21;color:#d6d9dd;border-radius:16px;padding:5px 11px;font-size:13px;cursor:pointer;user-select:none;width:auto;margin:0}
+.chip:hover{border-color:#5a5e66}.chip.on{background:#173528;border-color:#2f8f5d;color:#7ee2ac}.chip.on::before{content:"✓ "}
+.chip .x{margin-left:6px;opacity:.6}
 .thumb{position:relative}.thumb img{height:90px;border-radius:8px;border:1px solid #2e3136}.thumb b{position:absolute;top:-6px;right:-6px;background:#3a1d1d;color:#ff8a80;border-radius:50%;width:20px;height:20px;text-align:center;line-height:20px;cursor:pointer;font-size:12px}
 </style></head><body>
 <aside class="side">
@@ -1611,9 +1615,15 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
   <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">
    <div id="ie_drop" class="drop" tabindex="0">📋 Dán ảnh (Ctrl+V)<br><span class="muted">hoặc kéo thả / bấm để chọn nhiều file</span><input type="file" id="ie_file" accept="image/*" multiple style="display:none"></div>
    <div id="ie_imgs" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"></div></div>
-  <label>Yêu cầu chỉnh ảnh</label>
-  <div id="ie_presets" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px"></div>
-  <textarea id="ie_prompt" style="min-height:90px" placeholder="Ví dụ: Xoá chữ tiếng Trung, đặt túi trên nền trắng, ánh sáng studio, giữ nguyên màu túi"></textarea>
+  <label>Yêu cầu chỉnh ảnh <span class="muted" style="font-weight:400">– bấm để chọn nhiều yêu cầu cùng lúc (bấm lại để bỏ). Nhóm có dấu ● chỉ chọn 1.</span></label>
+  <div id="ie_presets"></div>
+  <label style="margin-top:8px">Yêu cầu thêm của bạn <span class="muted" style="font-weight:400">(tuỳ chọn)</span></label>
+  <textarea id="ie_prompt" style="min-height:70px" placeholder="Ví dụ: túi màu be, thêm vài bông hoa nhỏ bên cạnh…"></textarea>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px">
+   <button class="ghost sm" id="ie_save" style="width:auto;margin:0;padding:5px 10px">⭐ Lưu lựa chọn này thành mẫu của tôi</button>
+   <button class="ghost sm" id="ie_clear" style="width:auto;margin:0;padding:5px 10px">Bỏ chọn tất cả</button>
+   <span class="muted" id="ie_cnt" style="font-size:12.5px"></span></div>
+  <details style="margin-top:6px"><summary class="muted" style="cursor:pointer;font-size:13px">Xem yêu cầu sẽ gửi cho AI</summary><div id="ie_preview" style="white-space:pre-wrap;font-size:12.5px;border:1px solid #2e3136;border-radius:8px;padding:8px;margin-top:4px"></div></details>
   <div class="frow"><span class="flab">Khổ ảnh</span><select id="ie_size" class="sm" style="width:auto"><option value="auto">Tự động</option><option value="1024x1024">Vuông 1:1</option><option value="1024x1536">Dọc 2:3</option><option value="1536x1024">Ngang 3:2</option></select>
    <span class="flab">Chất lượng</span><select id="ie_q" class="sm" style="width:auto"><option value="auto">Tự động</option><option value="medium">Vừa (rẻ, nhanh)</option><option value="high">Cao</option></select>
    <span class="flab">Số ảnh</span><select id="ie_n" class="sm" style="width:auto"><option>1</option><option>2</option><option>3</option><option>4</option></select>
@@ -2277,7 +2287,7 @@ function s8DetRender(){const d=S8.det,all=[...d.main_images.map(u=>[u,"Ảnh ch�
 const IE={imgs:[],timer:null,presets:[]};
 async function ieAdd(files){for(const f of files.slice(0,30-IE.imgs.length))IE.imgs.push(await shrink(await toData(f),2048));ieThumbs()}
 window.ieFromUrl=u=>{IE.imgs.push(u);nav("imged");ieThumbs()};
-window.ieFromFile=p=>{IE.imgs=[p];ieThumbs();$("ie_prompt").focus();window.scrollTo({top:0,behavior:"smooth"})};
+window.ieFromFile=p=>{IE.imgs=[p];ieThumbs();window.scrollTo({top:0,behavior:"smooth"})};
 function ieThumbs(){$("ie_imgs").innerHTML=IE.imgs.map((s,i)=>`<div class="thumb"><img src="${esc(s.startsWith("http")?s8img(s):s.startsWith("data:")?s:"/api/img/file?p="+encodeURIComponent(s))}"><b onclick="IE.imgs.splice(${i},1);ieThumbs()">✕</b></div>`).join("")||'<span class="muted">Chưa có ảnh</span>'}
 dropZone($("ie_drop"),$("ie_file"),fs=>ieAdd(fs));
 async function imgRootUI(){try{const d=await (await fetch("/api/img/jobs")).json();S8.root=d.root;
@@ -2289,7 +2299,7 @@ async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();IE.
   $("ie_prov").textContent=d.provider==="openai"?"Đang dùng ChatGPT":d.provider==="gemini"?"Đang dùng Gemini (Nano Banana)":"Chưa có khóa AI";
   $("ie_prov").className="badge"+(d.provider?"":" bad");
   $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa AI – vào <b>Cài đặt</b> nhập <b>OpenAI (ChatGPT) API key</b> hoặc <b>Google Gemini API key</b> để chỉnh ảnh.";
-  $("ie_presets").innerHTML=d.presets.map((p,i)=>`<button class="ghost sm" style="width:auto;margin:0" onclick="$('ie_prompt').value=IE.presets[${i}][1]">${esc(p[0])}</button>`).join("");
+  IE.groups=d.groups||[];if(!IE.sel)IE.sel=new Set();ieChips();
   ieThumbs();
   const fu=p=>"/api/img/file?p="+encodeURIComponent(p);
   $("ie_jobs").innerHTML=d.jobs.map(j=>`<div style="border-top:1px solid #2e3136;padding:10px 0"><div class="frow" style="margin:0"><span class="st2 ${j.status==="Xong"?"done":j.status==="Lỗi"?"err":"appr"}">${esc(j.status)}</span>
@@ -2303,9 +2313,27 @@ async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();IE.
       <div class="ia"><a class="ghost" href="${fu(p)}&dl=1">⬇ Tải</a><button class="ghost" onclick="ieFromFile('${esc(p.replace(/\\/g,"\\\\"))}')">✎ Chỉnh tiếp</button></div></div>`}).join("")}</div></div>`).join("")||'<div class="muted">Chưa có.</div>';
   const run=d.jobs.filter(j=>j.status==="Đang chỉnh").length;$("nimg").textContent=run||"";
   clearTimeout(IE.timer);if(run)IE.timer=setTimeout(imgLoad,4000)}
+
+// ---- Mẫu yêu cầu chọn nhiều
+const ieMine=()=>{try{return JSON.parse(localStorage.getItem("mkt_img_mine")||"[]")}catch(e){return[]}};
+const ieMineSave=v=>{try{localStorage.setItem("mkt_img_mine",JSON.stringify(v))}catch(e){}};
+function ieAllGroups(){const m=ieMine();return [...(m.length?[{g:"⭐ Mẫu của tôi",one:false,mine:true,items:m}]:[]),...(IE.groups||[])]}
+function ieChips(){const G=ieAllGroups();$("ie_presets").innerHTML=G.map((g,gi)=>`<div class="ipg"><div class="igt">${g.one?"● ":""}${esc(g.g)}${g.one?' <span style="font-weight:400">(chọn 1)</span>':""}</div><div class="chips">${
+  g.items.map((it,ii)=>{const k=g.g+"|"+it.l;return `<span class="chip ${IE.sel.has(k)?"on":""}" title="${esc(it.t)}" onclick="ieTog(${gi},${ii})">${esc(it.l)}${g.mine?`<span class="x" title="Xoá mẫu" onclick="event.stopPropagation();ieDelMine(${ii})">✕</span>`:""}</span>`}).join("")}</div></div>`).join("");ieCompose()}
+window.ieTog=(gi,ii)=>{const g=ieAllGroups()[gi],it=g.items[ii],k=g.g+"|"+it.l;
+  if(IE.sel.has(k))IE.sel.delete(k);else{if(g.one)g.items.forEach(x=>IE.sel.delete(g.g+"|"+x.l));IE.sel.add(k);if(it.size)$("ie_size").value=it.size}ieChips()};
+window.ieDelMine=ii=>{const m=ieMine();const it=m.splice(ii,1)[0];ieMineSave(m);if(it)IE.sel.delete("⭐ Mẫu của tôi|"+it.l);ieChips()};
+function ieCompose(){const parts=[];for(const g of ieAllGroups())for(const it of g.items)if(IE.sel.has(g.g+"|"+it.l))parts.push(it.t);
+  const extra=$("ie_prompt").value.trim();if(extra)parts.push(extra);
+  const txt=parts.length>1?"Thực hiện đồng thời các yêu cầu sau:\n"+parts.map((t,i)=>`${i+1}. ${t}`).join("\n"):(parts[0]||"");
+  $("ie_preview").textContent=txt||"(chưa có yêu cầu)";$("ie_cnt").textContent=IE.sel.size?`Đã chọn ${IE.sel.size} yêu cầu`:"";return txt}
+$("ie_prompt").addEventListener("input",ieCompose);
+$("ie_clear").onclick=()=>{IE.sel.clear();ieChips()};
+$("ie_save").onclick=()=>{const t=ieCompose();if(!t){alert("Chọn hoặc gõ yêu cầu trước");return}
+  const l=prompt("Đặt tên cho mẫu này (ví dụ: Ảnh chính Shopee nền trắng):");if(!l)return;const m=ieMine().filter(x=>x.l!==l);m.push({l:l.slice(0,40),t});ieMineSave(m);ieChips()};
 window.imgDel=async id=>{await post("/api/img/delete",{id});imgLoad()};
 $("ie_open").onclick=()=>post("/api/img/open",{});
-$("ie_go").onclick=async()=>{if(!IE.imgs.length){alert("Thêm ít nhất 1 ảnh");return}const p=$("ie_prompt").value.trim();if(!p){alert("Gõ yêu cầu chỉnh ảnh");return}
+$("ie_go").onclick=async()=>{if(!IE.imgs.length){alert("Thêm ít nhất 1 ảnh");return}const p=ieCompose();if(!p){alert("Chọn ít nhất 1 yêu cầu hoặc gõ yêu cầu");return}
   const r=await post("/api/img/edit",{images:IE.imgs,prompt:p,size:$("ie_size").value,quality:$("ie_q").value,n:+$("ie_n").value,
     keep:$("ie_keep").checked,check:$("ie_check").checked,separate:$("ie_sep").checked});const j=await r.json().catch(()=>({}));
   if(!r.ok){alert(j.error||"Lỗi");return}imgLoad()};

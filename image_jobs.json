@@ -1,17 +1,17 @@
 [
  {
-  "id": "6a83424529",
+  "id": "79f338c4f2",
   "prompt": "nền trắng",
   "size": "auto",
   "quality": "auto",
   "n": 1,
   "status": "Xong",
-  "created": "2026-12-10 11:53",
+  "created": "2026-12-10 13:49",
   "sources": [
-   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/_goc/6a83424529_1.png"
+   "/tmp/tmp9oxy6bgs/h2/Pictures/MKT-TALLC/ChatGPT/_goc/79f338c4f2_1.png"
   ],
   "outputs": [
-   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/20261210-115333_6a83424529_1.jpg"
+   "/tmp/tmp9oxy6bgs/h2/Pictures/MKT-TALLC/ChatGPT/20261210-134945_79f338c4f2_1.jpg"
   ],
   "checks": [
    {
@@ -29,21 +29,21 @@
   "keep": true,
   "check": true,
   "note": "",
-  "done": "2026-12-10 11:53"
+  "done": "2026-12-10 13:49"
  },
  {
-  "id": "755fa96eec",
+  "id": "648d834b46",
   "prompt": "đổi nền",
   "size": "auto",
   "quality": "auto",
   "n": 1,
   "status": "Xong",
-  "created": "2026-12-10 11:53",
+  "created": "2026-12-10 13:49",
   "sources": [
-   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/_goc/755fa96eec_1.png"
+   "/tmp/tmp9oxy6bgs/h2/Pictures/MKT-TALLC/ChatGPT/_goc/648d834b46_1.png"
   ],
   "outputs": [
-   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/20261210-115333_755fa96eec_1.jpg"
+   "/tmp/tmp9oxy6bgs/h2/Pictures/MKT-TALLC/ChatGPT/20261210-134945_648d834b46_1.jpg"
   ],
   "checks": [
    {
@@ -59,21 +59,21 @@
   "keep": true,
   "check": true,
   "note": "",
-  "done": "2026-12-10 11:53"
+  "done": "2026-12-10 13:49"
  },
  {
-  "id": "1810d8648a",
+  "id": "27ee10487c",
   "prompt": "đổi nền",
   "size": "auto",
   "quality": "auto",
   "n": 1,
   "status": "Xong",
-  "created": "2026-12-10 11:53",
+  "created": "2026-12-10 13:49",
   "sources": [
-   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/_goc/1810d8648a_1.png"
+   "/tmp/tmp9oxy6bgs/h2/Pictures/MKT-TALLC/ChatGPT/_goc/27ee10487c_1.png"
   ],
   "outputs": [
-   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/20261210-115333_1810d8648a_1.jpg"
+   "/tmp/tmp9oxy6bgs/h2/Pictures/MKT-TALLC/ChatGPT/20261210-134945_27ee10487c_1.jpg"
   ],
   "checks": [
    {
@@ -89,21 +89,21 @@
   "keep": true,
   "check": true,
   "note": "",
-  "done": "2026-12-10 11:53"
+  "done": "2026-12-10 13:49"
  },
  {
-  "id": "e14f3ae3c1",
+  "id": "12180db2a2",
   "prompt": "đổi nền",
   "size": "auto",
   "quality": "auto",
   "n": 1,
   "status": "Xong",
-  "created": "2026-12-10 11:53",
+  "created": "2026-12-10 13:49",
   "sources": [
-   "/tmp/tmp9mejehfv/h2/Pictures/MKT-TALLC/ChatGPT/_goc/e14f3ae3c1_1.png"
+   "/tmp/tmp9oxy6bgs/h2/Pictures/MKT-TALLC/ChatGPT/_goc/12180db2a2_1.png"
   ],
   "outputs": [
-   "/root/MKT-TALLC/ChatGPT/20261210-115333_e14f3ae3c1_1.jpg"
+   "/root/MKT-TALLC/ChatGPT/20261210-134945_12180db2a2_1.jpg"
   ],
   "checks": [
    {
@@ -119,6 +119,6 @@
   "keep": true,
   "check": true,
   "note": "",
-  "done": "2026-12-10 11:53"
+  "done": "2026-12-10 13:49"
  }
 ]

@@ -33,14 +33,53 @@ PASS_SCORE = 90
 MODELS = [m for m in [os.environ.get("SCOUT_IMAGE_MODEL", "")] if m] + [
     "gpt-image-2.5-sunburst", "gpt-image-2", "gpt-image-1.5", "chatgpt-image-latest"]
 SIZES = {"auto", "1024x1024", "1024x1536", "1536x1024"}
-PRESETS = [
-    ("Nền trắng sạch", "Tách sản phẩm, đặt trên nền trắng tinh, ánh sáng studio mềm, giữ nguyên hình dáng, màu sắc và chi tiết sản phẩm."),
-    ("Xoá chữ Trung / logo", "Xoá toàn bộ chữ tiếng Trung, logo, watermark và số điện thoại trên ảnh; phục hồi nền tự nhiên; không thay đổi sản phẩm."),
-    ("Ảnh lifestyle", "Đặt sản phẩm vào bối cảnh đời thường sang trọng phù hợp (bàn gỗ, quán cà phê hoặc phòng khách sáng), ánh sáng tự nhiên, giữ nguyên sản phẩm."),
-    ("Người mẫu cầm/đeo", "Tạo ảnh một người mẫu nữ Việt Nam đang đeo/cầm sản phẩm này, phong cách thời trang tự nhiên, giữ nguyên thiết kế và màu sản phẩm."),
-    ("Banner khuyến mãi", "Thiết kế ảnh quảng cáo vuông cho Facebook: sản phẩm ở giữa, nền gradient hiện đại, khoảng trống phía trên để chèn chữ, không thêm chữ."),
-    ("Làm nét & sáng", "Tăng độ nét, cân bằng sáng và màu cho tự nhiên, giảm nhiễu; không thay đổi bố cục và sản phẩm."),
+# Mẫu yêu cầu, chia nhóm. one=True: trong nhóm chỉ chọn 1 (vd chỉ 1 kiểu nền). size: gợi ý khổ ảnh.
+PRESET_GROUPS = [
+    {"g": "Phông nền", "one": True, "items": [
+        {"l": "Nền trắng tinh", "t": "Tách sản phẩm và đặt trên nền trắng tinh (#FFFFFF), đều màu, không bóng lem – chuẩn ảnh sàn TMĐT."},
+        {"l": "Nền xám nhạt studio", "t": "Đặt sản phẩm trên nền xám nhạt trơn kiểu phòng chụp studio, chuyển sắc rất nhẹ."},
+        {"l": "Nền pastel", "t": "Đặt sản phẩm trên nền một màu pastel nhẹ nhàng (hồng phấn / be / xanh mint) hợp với màu sản phẩm."},
+        {"l": "Nền gradient hiện đại", "t": "Đặt sản phẩm trên nền gradient hiện đại, hài hoà với màu sản phẩm, sạch sẽ, cao cấp."},
+        {"l": "Bục trưng bày", "t": "Đặt sản phẩm trên bục tròn trưng bày (podium) tối giản, nền trơn, phong cách quảng cáo mỹ phẩm/thời trang cao cấp."},
+        {"l": "Mặt đá cẩm thạch", "t": "Đặt sản phẩm trên mặt bàn đá cẩm thạch trắng, nền mờ nhẹ, sang trọng."},
+    ]},
+    {"g": "Bối cảnh lifestyle", "one": True, "items": [
+        {"l": "Quán cà phê", "t": "Đặt sản phẩm trong bối cảnh quán cà phê ấm áp, bàn gỗ, ly cà phê mờ phía sau, ánh sáng cửa sổ tự nhiên."},
+        {"l": "Phòng khách sang", "t": "Đặt sản phẩm trong phòng khách hiện đại sang trọng, sofa và cây xanh mờ phía sau."},
+        {"l": "Bàn trang điểm", "t": "Đặt sản phẩm trên bàn trang điểm nữ tính với gương, hoa và vài phụ kiện mờ phía sau."},
+        {"l": "Đường phố", "t": "Đặt sản phẩm trong bối cảnh đường phố thành thị buổi chiều, hậu cảnh xoá phông."},
+        {"l": "Văn phòng", "t": "Đặt sản phẩm trên bàn làm việc văn phòng gọn gàng, laptop và sổ tay mờ phía sau."},
+        {"l": "Du lịch / biển", "t": "Đặt sản phẩm trong bối cảnh đi du lịch: bãi biển hoặc sảnh khách sạn, nắng nhẹ, hậu cảnh xoá phông."},
+        {"l": "Không khí Tết / lễ", "t": "Bối cảnh trang trí mùa lễ (Tết: hoa mai, bao lì xì đỏ; hoặc Giáng sinh) phía sau, không che sản phẩm."},
+    ]},
+    {"g": "Người mẫu", "one": True, "items": [
+        {"l": "Người mẫu đeo vai", "t": "Tạo ảnh người mẫu nữ Việt Nam trẻ đang đeo sản phẩm trên vai, trang phục hợp thời trang, khung hình nửa người."},
+        {"l": "Đeo chéo dạo phố", "t": "Tạo ảnh người mẫu nữ Việt Nam đeo chéo sản phẩm khi dạo phố, dáng tự nhiên, khung hình toàn thân."},
+        {"l": "Cận cảnh tay cầm", "t": "Tạo ảnh cận cảnh bàn tay nữ đang cầm sản phẩm, móng tay gọn gàng, nền xoá phông."},
+    ]},
+    {"g": "Dọn ảnh", "one": False, "items": [
+        {"l": "Xoá chữ Trung / logo / watermark", "t": "Xoá toàn bộ chữ tiếng Trung, logo shop, watermark, số điện thoại, mã QR in đè trên ảnh; phục hồi nền tự nhiên."},
+        {"l": "Xoá người / tay cầm", "t": "Xoá người và bàn tay đang cầm sản phẩm, chỉ giữ lại sản phẩm, phục hồi phần bị che một cách tự nhiên."},
+        {"l": "Xoá đồ vật thừa", "t": "Xoá các đồ vật thừa, đạo cụ, nhãn giá, móc treo không thuộc sản phẩm."},
+        {"l": "Xoá bụi, xước, xơ vải", "t": "Làm sạch bụi bẩn, sợi vải, vết xước nhỏ trên bề mặt sản phẩm mà không đổi chất liệu và màu."},
+    ]},
+    {"g": "Ánh sáng & màu", "one": False, "items": [
+        {"l": "Ánh sáng studio mềm", "t": "Ánh sáng studio mềm, đều, không cháy sáng, không bóng gắt."},
+        {"l": "Màu chuẩn như thật", "t": "Cân bằng trắng và màu cho đúng màu thật của sản phẩm, không ám vàng/xanh."},
+        {"l": "Làm nét & sáng", "t": "Tăng độ nét, độ sáng và tương phản vừa phải, giảm nhiễu; ảnh rõ chi tiết."},
+        {"l": "Bóng đổ tự nhiên", "t": "Thêm bóng đổ mềm tự nhiên dưới sản phẩm để sản phẩm có chiều sâu, không lơ lửng."},
+        {"l": "Phản chiếu mặt bóng", "t": "Thêm phản chiếu mờ của sản phẩm trên mặt sàn bóng phía dưới."},
+    ]},
+    {"g": "Bố cục & định dạng", "one": False, "items": [
+        {"l": "Ảnh chính sàn TMĐT 1:1", "t": "Ảnh vuông 1:1 kiểu ảnh chính Shopee/TikTok Shop: sản phẩm ở giữa, chiếm khoảng 80–85% khung, cân đối.", "size": "1024x1024"},
+        {"l": "Ảnh dọc Reels/TikTok", "t": "Bố cục ảnh dọc cho Reels/TikTok, sản phẩm ở giữa, chừa khoảng trống phía trên và dưới.", "size": "1024x1536"},
+        {"l": "Ảnh bìa ngang", "t": "Bố cục ngang làm ảnh bìa/banner, sản phẩm lệch phải, chừa khoảng trống bên trái.", "size": "1536x1024"},
+        {"l": "Chừa chỗ chèn chữ", "t": "Chừa khoảng trống sạch phía trên ảnh để chèn chữ khuyến mãi sau; không tự thêm chữ."},
+        {"l": "Banner khuyến mãi", "t": "Thiết kế ảnh quảng cáo bắt mắt cho Facebook: sản phẩm nổi bật ở giữa, nền hiện đại, hiệu ứng ánh sáng nhẹ, không thêm chữ."},
+        {"l": "Góc chụp 3/4", "t": "Trình bày sản phẩm ở góc nghiêng 3/4 nhìn rõ mặt trước và cạnh bên (chỉ xoay góc nhìn, không đổi thiết kế)."},
+    ]},
 ]
+PRESETS = [(i["l"], i["t"]) for g in PRESET_GROUPS for i in g["items"]]       # (giữ cho bản cũ)
 
 
 def out_dir() -> Path:
