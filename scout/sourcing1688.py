@@ -25,6 +25,7 @@ from .util import fmt_vn, now_vn
 HOME = os.environ.get("SCOUT_1688_HOME", "https://www.1688.com/")
 DETAIL = os.environ.get("SCOUT_1688_DETAIL", "https://detail.1688.com/offer/{oid}.html")
 KEY = "site_1688"
+LOGIN_URL = os.environ.get("SCOUT_1688_LOGIN", "https://login.1688.com/member/signin.htm")
 IMG_HOSTS = re.compile(r"^https?://([\w-]+\.)*(alicdn\.com|1688\.com|taobaocdn\.com|tbcdn\.cn"
                        + ("|" + re.escape(os.environ["SCOUT_1688_TEST_HOST"]) if os.environ.get("SCOUT_1688_TEST_HOST") else "")
                        + r")(:\d+)?/", re.I)
@@ -151,17 +152,17 @@ class Source1688:
                        "App không tự vượt xác minh.")
 
     def show(self):
-        """Mở cửa sổ Chrome thật của hồ sơ 1688 để bạn đăng nhập / xác minh (đóng cửa sổ khi xong)."""
-        threading.Thread(target=lambda: self._safe_show(), daemon=True).start()
+        """Mở Google Chrome bình thường (không bị app điều khiển) để bạn đăng nhập 1688 / kéo thanh xác minh.
+        Trang đăng nhập 1688/Taobao chặn trình duyệt tự động nên phải đăng nhập theo cách này. Đóng cửa sổ khi xong."""
+        self.w.open_manual(KEY, LOGIN_URL)
 
-    def _safe_show(self):
-        try:
-            self.w.show(KEY, HOME)
-        except Exception:  # noqa: BLE001
-            pass
+    def _not_manual(self):
+        if self._w is not None and self._w.manual_open(KEY):
+            raise Need("Cửa sổ đăng nhập 1688 đang mở – đăng nhập xong hãy ĐÓNG cửa sổ Chrome đó rồi bấm lại")
 
     # ------------------------------------------------------------ tìm bằng ảnh
     def search_image(self, img: bytes, ext: str = "jpg", visible: bool = False) -> list[dict]:
+        self._not_manual()
         tmp = Path(tempfile.gettempdir()) / f"mkt1688_{int(time.time() * 1000)}.{ext}"
         tmp.write_bytes(img)
         w = self.w
@@ -227,6 +228,7 @@ class Source1688:
 
     # ------------------------------------------------------------ chi tiết sản phẩm
     def detail(self, oid: str, visible: bool = False) -> dict:
+        self._not_manual()
         oid = offer_id(oid) or oid
         if not re.fullmatch(r"\d{6,}", oid or ""):
             raise ValueError("Mã/đường dẫn sản phẩm 1688 không hợp lệ")

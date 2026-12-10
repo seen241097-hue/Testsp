@@ -2212,7 +2212,7 @@ async function s8Set(f){S8.img=await shrink(await toData(f));$("s8_prev").src=S8
 dropZone($("s8_drop"),$("s8_file"),fs=>fs[0]&&s8Set(fs[0]));
 const s8img=u=>u?"/api/1688/img?u="+encodeURIComponent(u):"";
 async function s8post(a,b){const r=await post("/api/1688/"+a,b);const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(j.error||"Lỗi");e.need=j.need;throw e}return j}
-$("s8_show").onclick=async()=>{await s8post("show",{});alert("Đã mở 1688 trong tab mới của cửa sổ Chrome 1688. Đăng nhập tài khoản 1688 (hoặc kéo thanh xác minh nếu có) rồi quay lại tìm – các lần tìm sau cũng mở tab mới trong cửa sổ đó.")};
+$("s8_show").onclick=async()=>{await s8post("show",{});alert("Đã mở Google Chrome (cửa sổ thường) ở trang đăng nhập 1688.\n1. Đăng nhập tài khoản 1688 (quét mã QR bằng app 1688/Taobao hoặc mật khẩu).\n2. Đăng nhập xong thì ĐÓNG cửa sổ Chrome đó.\n3. Quay lại đây bấm Tìm – app dùng lại đăng nhập này.")};
 $("s8_go").onclick=async()=>{if(!S8.img){alert("Dán hoặc chọn ảnh trước");return}const b=$("s8_go");b.disabled=true;
   $("s8_msg").innerHTML="⟳ Đang tìm trên 1688 (20–60 giây)…";$("s8_res").innerHTML='<div class="muted">Đang tìm…</div>';
   try{const j=await s8post("search",{image:S8.img,visible:$("s8_vis").checked});S8.res=j.results;s8Render();$("s8_msg").textContent=`Tìm thấy ${j.results.length} sản phẩm.`}

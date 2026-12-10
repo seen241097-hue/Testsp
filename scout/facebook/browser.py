@@ -167,6 +167,11 @@ class BrowserWorker:
         return self.q.qsize() + (1 if self.current else 0)
 
     def _open(self, key: str, headless: bool):
+        if self.manual_open(key):
+            raise BrowserError("Cửa sổ Chrome đăng nhập của mục này đang mở – đăng nhập xong hãy ĐÓNG cửa sổ đó rồi bấm lại")
+        return self._open_ctx(key, headless)
+
+    def _open_ctx(self, key: str, headless: bool):
         """Chrome của tài khoản: dùng lại nếu đang mở (mỗi việc mở tab mới trong đó), chưa có thì mở.
         Cần cửa sổ hiện (đăng nhập / xem) mà Chrome đang chạy ẩn → mở lại dạng cửa sổ."""
         ctx = self._ctxs.get(key)
@@ -183,6 +188,28 @@ class BrowserWorker:
         self._ctxs[key], self._hl[key], self._used[key] = ctx, headless, time.time()
         ctx.on("close", lambda *_: self._ctxs.pop(key, None) if self._ctxs.get(key) is ctx else None)
         return ctx
+
+    def open_manual(self, key: str, url: str) -> None:
+        """Mở Google Chrome BÌNH THƯỜNG (app không điều khiển) với hồ sơ của key – dùng để bạn tự đăng nhập các trang
+        chặn trình duyệt tự động (vd 1688/Taobao). Đóng cửa sổ khi xong, app dùng lại phiên đăng nhập."""
+        import subprocess
+        from ..desktop import find_chrome
+        chrome = find_chrome()
+        if not chrome:
+            raise BrowserError("Máy chưa cài Google Chrome – tải tại https://www.google.com/chrome/")
+        self.close_profile(key)
+        prof = profiles_dir() / re.sub(r"[^\w.-]", "_", key)
+        prof.mkdir(parents=True, exist_ok=True)
+        self._manual = getattr(self, "_manual", {})
+        old = self._manual.get(key)
+        if old is not None and old.poll() is None:
+            return                                   # cửa sổ đăng nhập đang mở sẵn
+        self._manual[key] = subprocess.Popen([chrome, f"--user-data-dir={prof}", "--no-first-run",
+                                              "--no-default-browser-check", "--new-window", url])
+
+    def manual_open(self, key: str) -> bool:
+        p = getattr(self, "_manual", {}).get(key)
+        return p is not None and p.poll() is None
 
     def close_profile(self, key: str):
         """Đóng hẳn Chrome của 1 hồ sơ (vd trước khi đổi tên thư mục hồ sơ)."""
@@ -226,10 +253,13 @@ class BrowserWorker:
         kw = dict(user_data_dir=str(prof), headless=headless, viewport=None if not headless else {"width": 1366, "height": 960},
                   args=["--start-maximized", "--disable-blink-features=AutomationControlled"], locale="vi-VN")
         chans = [self.channel] if self.channel not in ("auto", "") else ["chrome", None]   # "auto" chỉ dùng khi kiểm thử
+        # Bỏ cờ "--enable-automation" (thanh "Chrome đang được điều khiển…") và bật lại sandbox với Google Chrome thật
+        kw["ignore_default_args"] = ["--enable-automation"]
         last = None
         for ch in chans:
             try:
-                return self._pw.chromium.launch_persistent_context(**({**kw, "channel": ch} if ch else kw))
+                extra = {"channel": ch, "chromium_sandbox": True} if ch == "chrome" else ({"channel": ch} if ch else {})
+                return self._pw.chromium.launch_persistent_context(**{**kw, **extra})
             except Exception as e:  # noqa: BLE001
                 last = e
         if "chrome" in chans and ("not found" in str(last).lower() or "executable" in str(last).lower()):
