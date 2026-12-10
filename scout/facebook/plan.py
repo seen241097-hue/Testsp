@@ -104,9 +104,9 @@ class DailyPlan:
         n = 0
         self.writing = True
         try:
-            for v in list(self.data["videos"]):
-                if v.get("caption") and not force:
-                    continue
+            todo = [v for v in list(self.data["videos"]) if force or not v.get("caption")]
+
+            def one(v):
                 try:
                     gen = self.p.ai_caption(Path(v["path"]), v["fp"], force=force)
                     with self.st.lock:
@@ -114,13 +114,18 @@ class DailyPlan:
                                  hashtags=gen.get("hashtags") or [], script=gen.get("script") or "",
                                  variants=gen.get("variants") or [], writer=gen.get("writer") or "ChatGPT", error="")
                         self.st.save()
-                    n += 1
                     self.p._event(f"ChatGPT đã viết mô tả AIDA cho {v['file']}")
+                    return 1
                 except Exception as e:  # noqa: BLE001
                     with self.st.lock:
                         v["error"] = f"{type(e).__name__}: {e}"[:300]
                         self.st.save()
                     self.p._event(f"ChatGPT chưa viết được {v['file']}: {e}", "LỖI")
+                    return 0
+            if todo:
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=min(3, len(todo))) as ex:   # 3 video cùng lúc
+                    n = sum(ex.map(one, todo))
         finally:
             self.writing = False
         return n

@@ -49,7 +49,7 @@ class Poster:
 
     # ---------------- chuẩn bị bài
     def prepare(self, page_id: str, count: int = 1, product_hint: str = "", approve: bool | None = None,
-                caption_mode: str | None = None, post_type: str | None = None) -> list[dict]:
+                caption_mode: str | None = None, post_type: str | None = None, write: bool = True) -> list[dict]:
         page = self.store.data["pages"][page_id]
         if not self.store.rights_ok(page):
             raise PermissionError("Chưa xác nhận quyền đăng video trong thư mục nguồn của Page này")
@@ -60,8 +60,34 @@ class Poster:
         items = []
         for path, fp in vids:
             item = self.store.add_queue(page_id, path, fp, self.user, post_type or "")
-            items.append(self._write(item, page, product_hint, approve, caption_mode))
+            items.append(self._write(item, page, product_hint, approve, caption_mode) if write else item)
         return items
+
+    def prewarm(self, items: list[dict], caption_mode: str | None = None, workers: int = 3):
+        """ChatGPT viết mô tả cho các video KHÁC NHAU cùng lúc (mỗi video 1 lần) trước khi điền vào từng bài."""
+        if not self.writer:
+            return
+        todo = {}
+        for it in items:
+            page = self.store.data["pages"].get(it["page_id"]) or {}
+            if (caption_mode or page.get("caption_mode") or "ai") != "original" and it.get("fingerprint"):
+                todo.setdefault(it["fingerprint"], Path(it["path"]))
+        cache = self.store.data.setdefault("captions", {})
+        todo = {fp: pth for fp, pth in todo.items() if not (cache.get(fp) or {}).get("caption")}
+        if not todo:
+            return
+        self._event(f"ChatGPT đang viết mô tả cho {len(todo)} video (chạy song song {min(workers, len(todo))} video)…")
+
+        def one(fp_path):
+            fp, pth = fp_path
+            try:
+                self.ai_caption(pth, fp)
+                self._event(f"ChatGPT đã viết xong mô tả {pth.name}")
+            except Exception as e:  # noqa: BLE001  – lỗi sẽ được báo lại ở từng bài khi điền nội dung
+                self._event(f"ChatGPT chưa viết được {pth.name}: {e}", "LỖI")
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo)))) as ex:
+            list(ex.map(one, todo.items()))
 
     def ai_caption(self, path: Path, fp: str, product_hint: str = "", force: bool = False) -> dict:
         """ChatGPT viết 1 lần cho mỗi video (nhớ theo dấu vân tay) – đăng cùng video lên nhiều Page không tốn thêm."""
@@ -231,7 +257,7 @@ class Poster:
     def batch(self, page_ids: list[str], per_page: int, caption_mode: str | None = None, publish: bool = True,
               post_type: str | None = None) -> dict:
         """'Tạo Reels' hàng loạt như ReelHub: lấy N video mới mỗi Page → mô tả → duyệt sẵn → đăng lần lượt."""
-        ids = []
+        ids, made = [], []
         page_ids = list(page_ids)
         if self.store.data["settings"].get("shuffle_pages", True):
             random.shuffle(page_ids)                 # thứ tự Page khác nhau mỗi đợt
@@ -247,13 +273,24 @@ class Poster:
                 self._event(f"{page.get('name')}: {why}", "BỎ QUA")
                 continue
             try:
-                items = self.prepare(pid, per_page, approve=publish, caption_mode=caption_mode, post_type=post_type)
+                items = self.prepare(pid, per_page, approve=publish, caption_mode=caption_mode, post_type=post_type,
+                                     write=False)        # tạo ngay đủ bài (Đang viết nội dung) để thấy hết
+                made += items
                 ids += [i["id"] for i in items]
             except Exception as e:  # noqa: BLE001
                 self._event(f"{page.get('name')}: {e}", "LỖI")
             with self.store.lock:
                 self.store.data["batch"]["items"] = list(ids)
                 self.store.save()
+        self.prewarm(made, caption_mode)
+        for it in made:
+            page = self.store.data["pages"].get(it["page_id"])
+            cur = self.store.get_item(it["id"])
+            if page and cur:
+                try:
+                    self._write(cur, page, "", publish, caption_mode)
+                except Exception as e:  # noqa: BLE001
+                    self._event(f"{page.get('name')}: {e}", "LỖI")
         if publish and ids:
             self.publish_approved()
         return {"items": len(ids)}
