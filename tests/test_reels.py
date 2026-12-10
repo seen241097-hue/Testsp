@@ -29,8 +29,12 @@ class FakeBrowser:
         self.posts = []
         self.fail_on = fail_on or set()
 
-    def post_reel(self, key, page_id, video, caption, headless=True):
+    def post_reel(self, key, page_id, video, caption, headless=True, progress=None):
+        if progress:
+            progress("tai", "done", "ok")
         if Path(video).name in self.fail_on:
+            if progress:
+                progress("dang", "doing", "bấm")
             raise fbb.BrowserError("Lỗi ở bước bấm Chia sẻ: hết thời gian")
         self.posts.append((key, page_id, Path(video).name, caption, headless))
         return {"url": f"https://www.facebook.com/{page_id}/reels/", "video_id": ""}
@@ -96,6 +100,56 @@ class TestReelsFlow(Base):
         self.assertTrue((d1 / "_da_dang").is_dir() or os.name == "nt")          # đã chuyển video đã đăng
         self.assertEqual(self.st.data["batch"]["items"].__len__(), 3)
 
+    def test_schedule_steps_and_messenger_button(self):
+        from datetime import timedelta
+        from scout.util import now_vn
+        d1 = self.root / "p1"
+        d1.mkdir(parents=True)
+        for i in range(3):
+            make_video(d1, f"v{i}.mp4", f"x{i}".encode() * 900)
+        self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="video")
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=9)
+
+        class CtaBrowser(FakeBrowser):
+            def __init__(self):
+                super().__init__()
+                self.cta, self.fail = [], True
+
+            def post_video_cta(self, key, page_id, video, caption, title="", page_token="", progress=None):
+                progress("tai", "doing", "lấy quyền")
+                if self.fail:
+                    raise fbb.BrowserError("không lấy được mã Page")
+                progress("dang", "done", "ok")
+                self.cta.append(Path(video).name)
+                return {"url": "u", "video_id": "9"}
+
+            def post_video(self, key, page_id, video, caption, headless=True, progress=None):
+                return self.post_reel(key, page_id, video, caption, headless, progress)
+        fb = CtaBrowser()
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
+        later = (now_vn() + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M")
+        poster.batch(["501"], 3, caption_mode="original", publish=True, schedule_start=later, schedule_every=30)
+        q = sorted(self.st.data["queue"], key=lambda x: x["scheduled_at"])
+        self.assertEqual([x["status"] for x in q], [ST_APPROVED] * 3)              # chưa tới giờ → chưa đăng
+        self.assertEqual(fb.posts, [])
+        self.assertEqual(q[1]["scheduled_at"][11:], (now_vn() + timedelta(hours=2, minutes=30)).strftime("%H:%M"))
+        self.assertTrue(all(x["steps"]["chon"]["st"] == "done" and "Hẹn đăng" in x["steps"]["lich"]["note"] for x in q))
+        self.assertEqual(poster.due_scheduled(), [])
+        self.assertEqual(len(poster.due_scheduled(now_vn() + timedelta(hours=2, minutes=1))), 1)
+        past = (now_vn() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")
+        self.st.set_schedule([q[0]["id"]], past)
+        self.assertEqual(poster.publish_approved(due_only=True), 1)               # chỉ bài đã tới giờ
+        a = self.st.get_item(q[0]["id"])
+        self.assertEqual(a["status"], ST_DONE)
+        self.assertEqual([a["steps"][k]["st"] for k in ("chon", "lich", "hen", "tai", "xacnhan")], ["done"] * 5)
+        self.assertEqual(len(fb.posts), 1)                                       # không gắn được nút → đăng thường
+        fb.fail = False
+        self.st.set_schedule([q[1]["id"]], "")                                    # bỏ hẹn → đăng ngay
+        poster.publish_approved()
+        self.assertEqual(fb.cta, ["v1.mp4"] if q[1]["file"] == "v1.mp4" else [q[1]["file"]])
+        self.assertEqual(self.st.get_item(q[1]["id"])["steps"]["hen"]["st"], "skip")
+        self.assertEqual(self.st.get_item(q[2]["id"])["status"], ST_APPROVED)    # vẫn chờ giờ hẹn
+
     def test_errors_and_missing_account(self):
         d = self.root / "x"
         d.mkdir(parents=True)
@@ -135,11 +189,11 @@ class TestReelsFlow(Base):
         calls = []
 
         class FB2(FakeBrowser):
-            def post_video(self, key, page_id, video, caption, headless=True):
+            def post_video(self, key, page_id, video, caption, headless=True, progress=None):
                 calls.append(("video", Path(video).name))
                 return {"url": f"https://www.facebook.com/{page_id}/videos/"}
 
-            def post_reel(self, key, page_id, video, caption, headless=True):
+            def post_reel(self, key, page_id, video, caption, headless=True, progress=None):
                 calls.append(("reel", Path(video).name))
                 return {"url": ""}
         poster = Poster(self.st, user="Lan", sleep=lambda s: None, browser=FB2())
@@ -210,9 +264,10 @@ class TestReelsFlow(Base):
 FAKE_HOME = """<html><head><title>Anh Lê | Facebook</title></head><body>Trang chủ
 <script>setTimeout(()=>{document.cookie='c_user=%s; path=/; max-age=2592000'},800)</script></body></html>""" % UID
 FAKE_CONTENT = "<html><body><script>var cfg={\"accessToken\":\"EAAG" + "x" * 60 + "\"}</script>Business Suite</body></html>"
+FOOT = 'style="position:fixed;bottom:16px;right:24px"'
 FAKE_POST_COMPOSER = """<html><body><h3>Tạo bài viết</h3><div contenteditable="true" role="textbox" id="cap" style="min-height:40px"></div>
 <button id="add">Thêm ảnh/video</button><input type="file" id="f" style="display:none" disabled>
-<button id="pub" disabled>Đăng</button><div id="done"></div>
+<div FOOT><button id="pub" disabled>Đăng</button></div><div id="done"></div>
 <script>
 const f=document.getElementById('f');
 document.getElementById('add').onclick=()=>{f.disabled=false;f.remove();document.body.appendChild(f)};
@@ -220,23 +275,26 @@ document.getElementById('add').onclick=()=>{f.disabled=false;f.remove();document
 f.onchange=()=>setTimeout(()=>{document.getElementById('pub').disabled=false},800);
 document.getElementById('pub').onclick=()=>{fetch('/posted',{method:'POST',body:JSON.stringify({kind:'video',file:f.files[0].name,caption:document.getElementById('cap').innerText})})
   .then(()=>{document.getElementById('done').innerText='Bài viết của bạn đã được đăng'})};
-</script></body></html>"""
+</script></body></html>""".replace("FOOT", FOOT)
+# Giống Business Suite thật: thanh bước "Tạo · Chỉnh sửa · Chia sẻ" ở TRÊN (bẫy: không được bấm),
+# nút Tiếp/Chia sẻ ở CHÂN trang, có cửa sổ gợi ý "Xong" che màn hình.
 FAKE_COMPOSER = """<html><body><h3>Tạo thước phim</h3>
+<div role="radiogroup"><button role="radio" aria-checked="true">Tạo</button><button role="radio" aria-checked="false">Chỉnh sửa</button>
+<button id="trap" role="radio" aria-checked="false">Chia sẻ</button></div>
+<div id="tip" style="border:1px solid #888;padding:6px">Thêm nhiều file phương tiện <button id="ok">Xong</button></div>
 <input type="file" accept="video/*" id="f" style="display:none">
-<div id="step1" style="display:none"><div contenteditable="true" role="textbox" id="cap" style="min-height:40px;border:1px solid #ccc"></div>
-<button id="n1" disabled>Tiếp</button></div>
-<div id="step2" style="display:none"><button id="n2">Tiếp</button></div>
-<div id="step3" style="display:none"><button id="sh">Chia sẻ</button></div>
+<div id="step1" style="display:none"><div contenteditable="true" role="textbox" id="cap" style="min-height:40px;border:1px solid #ccc"></div></div>
+<div FOOT><button id="cancel">Hủy</button> <button id="nx" disabled>Tiếp</button><button id="sh" style="display:none">Chia sẻ</button></div>
 <div id="done"></div>
 <script>
-const f=document.getElementById('f');
-f.onchange=()=>{document.getElementById('step1').style.display='block';
-  setTimeout(()=>{document.getElementById('n1').disabled=false},1200)};   // video đang tải lên → nút còn mờ
-document.getElementById('n1').onclick=()=>{document.getElementById('step1').style.display='none';document.getElementById('step2').style.display='block'};
-document.getElementById('n2').onclick=()=>{document.getElementById('step2').style.display='none';document.getElementById('step3').style.display='block'};
-document.getElementById('sh').onclick=()=>{fetch('/posted',{method:'POST',body:JSON.stringify({file:f.files[0].name,caption:document.getElementById('cap').innerText})})
+let step=1;const f=document.getElementById('f'),nx=document.getElementById('nx'),sh=document.getElementById('sh');
+document.getElementById('ok').onclick=()=>document.getElementById('tip').remove();
+document.getElementById('trap').onclick=()=>fetch('/posted',{method:'POST',body:JSON.stringify({trap:1})});
+f.onchange=()=>{document.getElementById('step1').style.display='block';setTimeout(()=>{nx.disabled=false},1200)};
+nx.onclick=()=>{if(document.getElementById('tip'))return;step++;if(step===3){nx.style.display='none';sh.style.display='inline'}};
+sh.onclick=()=>{fetch('/posted',{method:'POST',body:JSON.stringify({file:f.files[0].name,caption:document.getElementById('cap').innerText})})
   .then(()=>{document.getElementById('done').innerText='Thước phim của bạn đã được chia sẻ'})};
-</script></body></html>"""
+</script></body></html>""".replace("FOOT", FOOT)
 
 
 class FakeFB(http.server.BaseHTTPRequestHandler):
@@ -343,9 +401,21 @@ class TestRealBrowser(Base):
         self.assertEqual((page["method"], page["browser_account"]), ("browser", UID))
         self.assertEqual(self.st.page_token("501"), "PAGETOK")
         vid = make_video(self.tmp, "reel_test.mp4", b"\x00" * 20000)
-        out = w.post_reel(f"fb_{UID}", "501", str(vid), "Túi xinh 😍 #tuixach", headless=True)
+        v = w.view_open(f"fb_{UID}")                                    # trình duyệt trong app (chạy ẩn, xem bằng ảnh)
+        self.assertTrue(v["open"] and v["logged_in"])
+        self.assertTrue(w.view_frame(f"fb_{UID}")["img"][:2] == b"\xff\xd8")
+        self.assertTrue(w.view_act(f"fb_{UID}", "reload")["open"])
+        self.assertEqual(w.check_account(f"fb_{UID}")["state"], "ok")
+        steps = []
+        out = w.post_reel(f"fb_{UID}", "501", str(vid), "Túi xinh 😍 #tuixach", headless=True,
+                          progress=lambda k, st, note="": steps.append((k, st)))   # đăng dùng chung trình duyệt đang xem
         self.assertIn("/501/reels", out["url"])
         self.assertEqual(FakeFB.posted[-1], {"file": "reel_test.mp4", "caption": "Túi xinh 😍 #tuixach"})
+        self.assertNotIn({"trap": 1}, FakeFB.posted)                    # không bấm nhầm chữ "Chia sẻ" trên thanh bước
+        for k in ("tai", "dang", "xacnhan"):
+            self.assertIn((k, "done"), steps)
+        self.assertTrue(w.view_frame(f"fb_{UID}"))
+        w.view_close(f"fb_{UID}")
         s = w.ads_token(f"fb_{UID}")                                     # quyền đọc quảng cáo từ phiên đăng nhập
         self.assertTrue(s["token"].startswith("EAAG"))
         self.assertIn(f"c_user={UID}", s["cookie"])

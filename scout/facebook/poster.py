@@ -134,6 +134,8 @@ class Poster:
         if approve is None:
             approve = bool(page.get("auto_publish")) and not gen.get("fallback")
         status = ST_APPROVED if approve else ST_REVIEW
+        if approve and not (item.get("steps") or {}).get("lich"):
+            self.store.set_step(item["id"], "lich", "done", "Đăng ngay khi tới lượt")
         self._event(f"{page['name']}: đã viết nội dung cho {path.name}" + (f" ({note})" if note else ""))
         return self.store.update_item(item["id"], title=title, caption=caption, product=gen.get("product_name", ""),
                                       status=status, error=note, script=gen.get("script", ""),
@@ -161,6 +163,11 @@ class Poster:
         if not Path(item["path"]).exists():
             return self.store.update_item(item_id, status=ST_ERROR, error="Không tìm thấy file video (đã bị xóa/di chuyển?)")
         self.store.update_item(item_id, status=ST_POSTING, error="")
+        if not (item.get("steps") or {}).get("lich"):
+            self.store.set_step(item_id, "lich", "done", "Đăng ngay")
+        when = item.get("scheduled_at") or ""
+        self.store.set_step(item_id, "hen", "done" if when else "skip",
+                            f"Đến giờ hẹn {when[11:]} {when[8:10]}/{when[5:7]}" if when else "Không hẹn giờ – đăng ngay")
         try:
             kind = item.get("post_type") or page.get("post_type") or "reel"
             if page.get("method") == "browser":
@@ -176,14 +183,17 @@ class Poster:
                                                item.get("title") or "", item.get("caption") or "")
                 url = self.graph.permalink(vid, self.store.page_token(page["id"])) or f"https://www.facebook.com/{vid}"
             self.store.mark_posted(item, vid, url, self.user)
+            self.store.set_step(item_id, "xacnhan", "done", "Đăng xong" + (f" · {url}" if url else ""))
             self._event(f"{page['name']}: đã đăng {item['file']} ({'Reels' if kind == 'reel' else 'video bài viết'}"
                         f"{', trình duyệt' if page.get('method') == 'browser' else ', API'})")
             if self.store.data["settings"].get("trash_posted"):
                 self._trash(item["path"])
         except (GraphError, OSError, KeyError) as e:
+            self._fail_step(item_id, str(e))
             self.store.update_item(item_id, status=ST_ERROR, error=str(e))
             self._event(f"{page['name']}: lỗi đăng {item['file']} – {e}", "LỖI")
         except Exception as e:  # noqa: BLE001
+            self._fail_step(item_id, str(e))
             self.store.update_item(item_id, status=ST_ERROR, error=f"{type(e).__name__}: {e}")
             self._event(f"{page['name']}: lỗi đăng {item['file']} – {e}", "LỖI")
         item = self.store.get_item(item_id)
@@ -195,10 +205,33 @@ class Poster:
         acc = self.store.data["accounts"][page["browser_account"]]
         br = self.browser or worker()
         caption = "\n\n".join(x for x in (item.get("caption") or "",) if x)
+        key = acc.get("browser_key") or f"fb_{acc['id']}"
+        reached = {"dang": False}
+
+        def progress(k, st, note=""):
+            if k == "dang":
+                reached["dang"] = True
+            self.store.set_step(item["id"], k, st, note)
+        if kind != "reel" and self.store.data["settings"].get("msg_button", True) and hasattr(br, "post_video_cta"):
+            try:
+                res = br.post_video_cta(key, page["id"], item["path"], caption, item.get("title") or "",
+                                        page_token=self.store.page_token(page["id"]) or "", progress=progress)
+                return res.get("video_id", ""), res.get("url", "")
+            except Exception as e:  # noqa: BLE001
+                if reached["dang"]:
+                    raise                      # đã gửi lệnh đăng → không đăng lại kẻo trùng bài
+                self._event(f"{page['name']}: chưa gắn được nút Gửi tin nhắn ({e}) – đăng bằng trình soạn bài viết", "BỎ QUA")
+                self.store.set_step(item["id"], "tai", "doing", "Không gắn được nút Gửi tin nhắn → đăng thường")
         fn = br.post_reel if kind == "reel" else br.post_video
-        res = fn(acc.get("browser_key") or f"fb_{acc['id']}", page["id"], item["path"], caption,
-                 headless=not self.store.data["settings"].get("browser_visible"))
+        res = fn(key, page["id"], item["path"], caption,
+                 headless=not self.store.data["settings"].get("browser_visible"), progress=progress)
         return res.get("video_id", ""), res.get("url", "")
+
+    def _fail_step(self, item_id: str, err: str):
+        it = self.store.get_item(item_id) or {}
+        steps = it.get("steps") or {}
+        k = next((k for k in ("xacnhan", "dang", "tai", "hen") if (steps.get(k) or {}).get("st") == "doing"), "tai")
+        self.store.set_step(item_id, k, "error", err[:200])
 
     @staticmethod
     def _trash(path: str):
@@ -230,13 +263,23 @@ class Poster:
         n = len(self.store.posted_on_day(page_id, today))
         return f"đã đăng {n}/{cap} bài hôm nay" if n >= cap else ""
 
-    def publish_approved(self) -> int:
-        """Đăng lần lượt mọi bài 'Đã duyệt', giãn cách giữa các bài, không vượt số bài/Page/ngày."""
+    def due_scheduled(self, now=None) -> list[dict]:
+        hm = (now or now_vn()).strftime("%Y-%m-%d %H:%M")
+        return [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED and q.get("scheduled_at")
+                and q["scheduled_at"] <= hm]
+
+    def publish_approved(self, due_only: bool = False) -> int:
+        """Đăng lần lượt mọi bài 'Đã duyệt' (bài hẹn giờ chỉ đăng khi tới giờ), giãn cách, không vượt số bài/Page/ngày."""
         n = 0
         with self.busy:
             S = self.store.data["settings"]
             gap = int(S.get("gap_sec") or GAP_BETWEEN_POSTS_SEC)
-            for q in [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED]:
+            hm = now_vn().strftime("%Y-%m-%d %H:%M")
+            todo = [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED
+                    and (not q.get("scheduled_at") or q["scheduled_at"] <= hm)
+                    and (not due_only or q.get("scheduled_at"))]
+            todo.sort(key=lambda q: q.get("scheduled_at") or "")
+            for q in todo:
                 cur = self.store.get_item(q["id"])
                 if not cur or cur["status"] != ST_APPROVED:      # đã bị bỏ duyệt / xoá trong lúc đang chạy đợt
                     continue
@@ -255,7 +298,7 @@ class Poster:
         return n
 
     def batch(self, page_ids: list[str], per_page: int, caption_mode: str | None = None, publish: bool = True,
-              post_type: str | None = None) -> dict:
+              post_type: str | None = None, schedule_start: str = "", schedule_every: int = 0) -> dict:
         """'Tạo Reels' hàng loạt như ReelHub: lấy N video mới mỗi Page → mô tả → duyệt sẵn → đăng lần lượt."""
         ids, made = [], []
         page_ids = list(page_ids)
@@ -282,6 +325,10 @@ class Poster:
             with self.store.lock:
                 self.store.data["batch"]["items"] = list(ids)
                 self.store.save()
+        if schedule_start and made:
+            self.store.set_schedule([i["id"] for i in made], schedule_start, schedule_every)
+            self._event(f"Đã hẹn giờ {len(made)} bài, bắt đầu {schedule_start.replace('T', ' ')}"
+                        + (f", cách nhau {schedule_every} phút" if schedule_every else ""))
         self.prewarm(made, caption_mode)
         for it in made:
             page = self.store.data["pages"].get(it["page_id"])
@@ -361,6 +408,11 @@ class Poster:
                     self.run_due()
                 except Exception:  # noqa: BLE001
                     self._event("Lịch tự đăng lỗi: " + traceback.format_exc(limit=2), "LỖI")
+                try:
+                    if self.due_scheduled() and not self.busy.locked():
+                        self.publish_approved(due_only=True)
+                except Exception:  # noqa: BLE001
+                    self._event("Đăng theo giờ hẹn lỗi: " + traceback.format_exc(limit=2), "LỖI")
                 try:
                     self.plan.tick()
                 except Exception:  # noqa: BLE001

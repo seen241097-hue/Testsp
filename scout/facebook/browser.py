@@ -40,7 +40,30 @@ COOKIE_DOMAIN = "facebook.com"
 NEXT_RE = re.compile(r"^\s*(Tiếp|Tiếp tục|Next|Continue)\s*$", re.I)
 SHARE_RE = re.compile(r"^\s*(Chia sẻ|Chia sẻ ngay|Đăng|Đăng ngay|Đăng bài|Share|Share now|Publish|Post)\s*$", re.I)
 DONE_RE = re.compile(r"(đã chia sẻ|đã đăng|bài viết của bạn đã|your post (is|has been|was)|post (shared|published)|thước phim của bạn đã|reel của bạn đã|reel đã được|your reel (is|has been|was)|"
-                     r"reel (shared|published|posted)|has been shared|đang xử lý thước phim|processing your reel)", re.I)
+                     r"reel (shared|published|posted)|has been shared|đang xử lý thước phim|processing your reel|đã lên lịch|scheduled|đang đăng thước phim|đang chia sẻ|đã được chia sẻ|đã được đăng)", re.I)
+POPUP_RE = re.compile(r"^\s*(Xong|OK|Đã hiểu|Để sau|Lúc khác|Bỏ qua|Không phải bây giờ|Done|Got it|Not now|Skip|Later)\s*$", re.I)
+FOOTER_JS = """([nextSrc, shareSrc]) => {
+  const N = new RegExp(nextSrc, 'i'), S = new RegExp(shareSrc, 'i');
+  document.querySelectorAll('[data-scout-act]').forEach(e => e.removeAttribute('data-scout-act'));
+  let best = null;
+  for (const e of document.querySelectorAll('button,[role=button]')) {
+    const t = (e.innerText || e.getAttribute('aria-label') || '').trim();
+    if (!t || t.length > 30) continue;
+    const k = N.test(t) ? 'next' : S.test(t) ? 'share' : null;
+    if (!k) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width < 20 || r.height < 14 || r.bottom < 0 || r.top > innerHeight) continue;
+    if (e.closest('[role=radiogroup],[role=tablist],[role=progressbar],nav,ol')) continue;   // thanh bước Tạo/Chỉnh sửa/Chia sẻ
+    if (e.querySelector('input[type=radio]') || e.getAttribute('role') === 'radio' || e.getAttribute('aria-checked') !== null) continue;
+    const st = getComputedStyle(e);
+    if (st.visibility === 'hidden' || st.display === 'none') continue;
+    const dis = !!e.disabled || e.getAttribute('aria-disabled') === 'true';
+    if (!best || r.top > best.r.top + 2 || (Math.abs(r.top - best.r.top) <= 2 && r.left > best.r.left)) best = {e, k, dis, r, t};
+  }
+  if (!best || best.r.top < innerHeight * 0.45) return null;      // nút hành động luôn nằm ở chân trình soạn
+  best.e.setAttribute('data-scout-act', '1');
+  return {kind: best.k, disabled: best.dis, text: best.t};
+}"""
 UPLOAD_RE = re.compile(r"(Thêm video|Tải video lên|Tải lên|Chọn video|Chọn tệp|Upload video|Upload|Add video|Select video|Kéo và thả|Drag and drop)", re.I)
 BLOCK_RE = re.compile(r"(checkpoint|two_step_verification|/login)", re.I)
 
@@ -84,6 +107,10 @@ class BrowserWorker:
         self._thread: threading.Thread | None = None
         self.stop_login = threading.Event()
         self.last_scan: dict = {}
+        self._views: dict = {}            # key → context chạy ẩn đang được xem trong app
+        self._frames: dict = {}           # key → {"img": jpeg, "url", "title", "at"}
+        self._live_key = ""               # tài khoản đang đăng (để chụp khung hình trực tiếp)
+        self._last_snap = 0.0
 
     # ------------------------------------------------------------------ hạ tầng
     def _ensure(self):
@@ -119,9 +146,26 @@ class BrowserWorker:
         return self.q.qsize() + (1 if self.current else 0)
 
     def _open(self, key: str, headless: bool):
+        v = self._views.get(key)
+        if v is not None:
+            if headless:
+                return v                   # dùng chung trình duyệt đang xem trong app (1 hồ sơ chỉ mở được 1 lần)
+            self._views.pop(key, None)     # cần cửa sổ thật (đăng nhập/hiện trình duyệt) → đóng bản xem trong app
+            try:
+                v.close()
+            except Exception:  # noqa: BLE001
+                pass
+        return self._launch(key, headless)
+
+    def _close(self, key: str, ctx):
+        if self._views.get(key) is ctx:
+            return                         # đang xem trong app → giữ lại
+        ctx.close()
+
+    def _launch(self, key: str, headless: bool):
         prof = profiles_dir() / re.sub(r"[^\w.-]", "_", key)
         prof.mkdir(parents=True, exist_ok=True)
-        kw = dict(user_data_dir=str(prof), headless=headless, viewport=None if not headless else {"width": 1366, "height": 900},
+        kw = dict(user_data_dir=str(prof), headless=headless, viewport=None if not headless else {"width": 1366, "height": 960},
                   args=["--start-maximized", "--disable-blink-features=AutomationControlled"], locale="vi-VN")
         chans = [self.channel] if self.channel not in ("auto", "") else ["chrome", None]   # "auto" chỉ dùng khi kiểm thử
         last = None
@@ -169,7 +213,7 @@ class BrowserWorker:
                     page.wait_for_timeout(1500)
                 raise BrowserError("Hết thời gian chờ đăng nhập (10 phút) hoặc cửa sổ đã bị đóng")
             finally:
-                ctx.close()
+                self._close(key, ctx)
         return self.call("Đăng nhập Facebook", run)
 
     @staticmethod
@@ -241,7 +285,7 @@ class BrowserWorker:
                     raise BrowserError("Không đọc được danh sách Page", self._shot(page, "scan"))
                 return list(pages.values())
             finally:
-                ctx.close()
+                self._close(key, ctx)
         return self.call("Quét Page bằng trình duyệt", run)
 
     def _find_token(self, page) -> str:
@@ -291,7 +335,7 @@ class BrowserWorker:
                 raise BrowserError("Không lấy được quyền đọc quảng cáo – mở Trình quản lý quảng cáo một lần bằng "
                                    "'Hiện trình duyệt' ở Acc FB rồi thử lại", self._shot(page, "ads"))
             finally:
-                ctx.close()
+                self._close(key, ctx)
         return self.call("Kết nối Trình quản lý quảng cáo", run)
 
     @staticmethod
@@ -341,13 +385,13 @@ class BrowserWorker:
 
     # ------------------------------------------------------------------ đăng Reel
     def post_reel(self, key: str, page_id: str, video: str, caption: str, headless: bool | None = None,
-                  upload_timeout: int = 900) -> dict:
-        return self._post("reel", key, page_id, video, caption, headless, upload_timeout)
+                  upload_timeout: int = 900, progress=None) -> dict:
+        return self._post("reel", key, page_id, video, caption, headless, upload_timeout, progress)
 
     def post_video(self, key: str, page_id: str, video: str, caption: str, headless: bool | None = None,
-                   upload_timeout: int = 900) -> dict:
+                   upload_timeout: int = 900, progress=None) -> dict:
         """Đăng video dạng BÀI VIẾT (không phải Reels) bằng trình soạn bài viết của Business Suite."""
-        return self._post("video", key, page_id, video, caption, headless, upload_timeout)
+        return self._post("video", key, page_id, video, caption, headless, upload_timeout, progress)
 
     @staticmethod
     def _where(page) -> str:
@@ -370,7 +414,7 @@ class BrowserWorker:
             if inp.count():
                 inp.first.set_input_files(video)
                 return
-            page.wait_for_timeout(1000)
+            self._wait(page, 1000)
         for rx in (UPLOAD_RE, ADD_MEDIA_RE):
             for btn in (page.get_by_role("button", name=rx), page.get_by_text(rx)):
                 if not btn.count():
@@ -381,65 +425,276 @@ class BrowserWorker:
                     fc.value.set_files(video)
                     return
                 except Exception:  # noqa: BLE001
-                    page.wait_for_timeout(1500)
+                    self._wait(page, 1500)
                     if inp.count():
                         inp.first.set_input_files(video)
                         return
         inp.first.wait_for(state="attached", timeout=25000)
         inp.first.set_input_files(video)
 
+    def post_video_cta(self, key: str, page_id: str, video: str, caption: str, title: str = "",
+                       page_token: str = "", progress=None) -> dict:
+        """Video dạng BÀI VIẾT có nút 'Gửi tin nhắn' (Messenger) – đăng qua Graph API bằng phiên đăng nhập của Chrome.
+        Trình soạn Business Suite không có nút này, nên app tải video lên theo từng phần rồi gắn call_to_action."""
+        prog = progress or (lambda *a, **k: None)
+
+        def run():
+            ctx = self._open(key, headless=True)
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            self._live_key = key
+            try:
+                prog("tai", "doing", "Lấy quyền đăng của Page từ phiên đăng nhập")
+                tok = page_token
+                if not tok:
+                    utok = self._find_token(page)
+                    if not utok:
+                        raise BrowserError("Không lấy được quyền đăng của Page để gắn nút Gửi tin nhắn")
+                    tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
+                if not tok:
+                    raise BrowserError("Tài khoản không có quyền đăng bài qua API cho Page này (thiếu mã Page)")
+                url = f"{GRAPH}/{page_id}/videos"
+                size = Path(video).stat().st_size
+
+                def post(form):
+                    r = page.request.post(url, multipart={**form, "access_token": tok}, timeout=600000)
+                    data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
+                    if not r.ok or "error" in data:
+                        raise BrowserError(f"Facebook từ chối: {(data.get('error') or {}).get('message') or r.status}")
+                    return data
+                st = post({"upload_phase": "start", "file_size": str(size)})
+                sess, vid = st["upload_session_id"], st.get("video_id", "")
+                a, b = int(st["start_offset"]), int(st["end_offset"])
+                with open(video, "rb") as fh:
+                    while a < b:
+                        fh.seek(a)
+                        chunk = fh.read(b - a)
+                        prog("tai", "doing", f"Đang tải lên {a * 100 // max(size, 1)}%")
+                        r = post({"upload_phase": "transfer", "upload_session_id": sess, "start_offset": str(a),
+                                  "video_file_chunk": {"name": Path(video).name, "mimeType": "application/octet-stream",
+                                                       "buffer": chunk}})
+                        a, b = int(r["start_offset"]), int(r["end_offset"])
+                prog("tai", "done", "Đã tải video lên (100%)")
+                prog("dang", "doing", "Đăng bài kèm nút Gửi tin nhắn")
+                post({"upload_phase": "finish", "upload_session_id": sess, "description": caption, "title": title[:250],
+                      "published": "true",
+                      "call_to_action": '{"type":"MESSAGE_PAGE","value":{"app_destination":"MESSENGER"}}'})
+                prog("dang", "done", "Facebook đã nhận bài")
+                prog("xacnhan", "done", "Có nút Gửi tin nhắn")
+                return {"url": f"https://www.facebook.com/{page_id}/videos/{vid}" if vid else
+                        f"https://www.facebook.com/{page_id}/videos/", "video_id": vid}
+            finally:
+                self._live_key = ""
+                self._close(key, ctx)
+        return self.call(f"Đăng bài viết có nút Gửi tin nhắn · {Path(video).name}", run)
+
+    # ------------------------------------------------------------------ xem trực tiếp trong app
+    def _snap(self, key: str, page, force: bool = False):
+        """Chụp khung hình cho màn hình 'Trình duyệt' trong app (chỉ khi đang mở xem tài khoản đó)."""
+        if key not in self._views and key != self._live_key:
+            return
+        if not force and time.time() - self._last_snap < 0.6:
+            return
+        try:
+            img = page.screenshot(type="jpeg", quality=55, timeout=5000)
+            self._frames[key] = {"img": img, "url": page.url, "title": page.title(), "at": time.time()}
+            self._last_snap = time.time()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _wait(self, page, ms: int):
+        """Chờ, đồng thời cập nhật khung hình cho người xem trong app."""
+        end = time.time() + ms / 1000
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                break
+            page.wait_for_timeout(int(min(left, 0.7) * 1000))
+            if self._live_key:
+                self._snap(self._live_key, page)
+
+    def _vpage(self, key: str):
+        ctx = self._views.get(key)
+        if ctx is None:
+            raise BrowserError("Trình duyệt của tài khoản này chưa mở – bấm 'Mở trình duyệt'")
+        return ctx.pages[0] if ctx.pages else ctx.new_page()
+
+    def view_open(self, key: str, url: str = HOME_URL) -> dict:
+        def run():
+            if key not in self._views:
+                self._views[key] = self._launch(key, headless=True)
+            page = self._vpage(key)
+            if not page.url or page.url == "about:blank":
+                page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(1200)
+            self._snap(key, page, force=True)
+            return self._view_state(key)
+        return self.call("Mở trình duyệt trong app", run, timeout=90)
+
+    def view_close(self, key: str):
+        def run():
+            ctx = self._views.pop(key, None)
+            self._frames.pop(key, None)
+            if ctx is not None:
+                ctx.close()
+        return self.call("Đóng trình duyệt trong app", run, timeout=30)
+
+    def _view_state(self, key: str) -> dict:
+        ctx = self._views.get(key)
+        f = self._frames.get(key) or {}
+        return {"open": ctx is not None, "url": f.get("url", ""), "title": f.get("title", ""), "at": f.get("at", 0),
+                "logged_in": bool(ctx and self._uid(ctx)), "busy": self.current}
+
+    def view_frame(self, key: str) -> dict:
+        """Khung hình mới nhất; nếu trình duyệt đang rảnh thì chụp mới (nhanh), đang đăng bài thì trả khung gần nhất."""
+        if key in self._views and not self.current and not self.q.qsize():
+            try:
+                self.call("Xem trình duyệt", lambda: self._snap(key, self._vpage(key), force=True), timeout=8)
+            except Exception:  # noqa: BLE001
+                pass
+        return self._frames.get(key) or {}
+
+    def view_act(self, key: str, act: str, **kw) -> dict:
+        """Thao tác từ app: click / cuộn / gõ chữ / phím / đi tới / lùi / tới / tải lại / trang chủ."""
+        def run():
+            page = self._vpage(key)
+            if act == "click":
+                page.mouse.click(float(kw.get("x", 0)), float(kw.get("y", 0)))
+            elif act == "scroll":
+                page.mouse.move(float(kw.get("x", 683)), float(kw.get("y", 480)))
+                page.mouse.wheel(0, float(kw.get("dy", 400)))
+            elif act == "type":
+                page.keyboard.insert_text(str(kw.get("text", ""))[:2000])
+            elif act == "key":
+                page.keyboard.press(str(kw.get("key", "Enter")))
+            elif act == "goto":
+                u = str(kw.get("url") or HOME_URL).strip()
+                page.goto(u if re.match(r"^https?://", u) else "https://" + u, wait_until="domcontentloaded", timeout=45000)
+            elif act == "back":
+                page.go_back(wait_until="domcontentloaded", timeout=30000)
+            elif act == "forward":
+                page.go_forward(wait_until="domcontentloaded", timeout=30000)
+            elif act == "reload":
+                page.reload(wait_until="domcontentloaded", timeout=45000)
+            elif act == "home":
+                page.goto(HOME_URL, wait_until="domcontentloaded", timeout=45000)
+            page.wait_for_timeout(700 if act in ("click", "scroll", "type", "key") else 1500)
+            self._snap(key, page, force=True)
+            return self._view_state(key)
+        return self.call("Thao tác trình duyệt", run, timeout=60)
+
+    def check_account(self, key: str) -> dict:
+        """'Kiểm tra lại tài khoản': còn đăng nhập không, có bị checkpoint không, tên tài khoản."""
+        def run():
+            ctx = self._open(key, headless=True)
+            try:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                page.goto(HOME_URL, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(2500)
+                self._snap(key, page, force=True)
+                uid = self._uid(ctx)
+                if BLOCK_RE.search(page.url):
+                    state = "checkpoint"
+                elif not uid or page.locator("input[name=pass], input[type=password]").count():
+                    state = "logged_out"
+                else:
+                    state = "ok"
+                return {"state": state, "uid": uid, "url": page.url}
+            finally:
+                self._close(key, ctx)
+        return self.call("Kiểm tra lại tài khoản", run, timeout=120)
+
+    # ------------------------------------------------------------------ đăng bài
+    def _dismiss_popups(self, page) -> int:
+        n = 0
+        for _ in range(3):
+            btn = page.get_by_role("button", name=POPUP_RE)
+            try:
+                if not btn.count():
+                    break
+                btn.first.click(timeout=3000)
+                n += 1
+                page.wait_for_timeout(500)
+            except Exception:  # noqa: BLE001
+                break
+        return n
+
+    def _footer(self, page) -> dict | None:
+        """Nút hành động ở chân trình soạn (Tiếp / Chia sẻ). Bỏ qua chữ 'Chia sẻ' trên thanh các bước phía trên."""
+        try:
+            return page.evaluate(FOOTER_JS, [NEXT_RE.pattern, SHARE_RE.pattern])
+        except Exception:  # noqa: BLE001
+            return None
+
     def _post(self, kind: str, key: str, page_id: str, video: str, caption: str, headless: bool | None,
-              upload_timeout: int) -> dict:
+              upload_timeout: int, progress=None) -> dict:
         headless = self.headless_default if headless is None else headless
         label = "Reels" if kind == "reel" else "bài viết"
+        prog = progress or (lambda *a, **k: None)
 
         def run():
             ctx = self._open(key, headless=headless)
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            self._live_key = key
             step = f"mở trình soạn {label}"
             try:
+                prog("tai", "doing", "Đang mở trình soạn của Page")
                 page.goto((COMPOSER_URL if kind == "reel" else POST_COMPOSER_URL).format(page_id=page_id),
                           wait_until="domcontentloaded")
-                page.wait_for_timeout(3000)
+                self._wait(page, 3000)
                 if BLOCK_RE.search(page.url):
-                    raise BrowserError("Facebook yêu cầu đăng nhập lại/xác minh (checkpoint) – bấm 'Hiện trình duyệt'",
+                    raise BrowserError("Facebook yêu cầu đăng nhập lại/xác minh (checkpoint) – vào Acc FB bấm 'Kiểm tra lại tài khoản'",
                                        self._shot(page, "checkpoint"))
                 step = "tải video lên"
+                prog("tai", "doing", f"Đang tải {Path(video).name} lên Facebook")
                 self._attach(page, video, kind)
                 step = "điền mô tả"
                 box = page.locator("[contenteditable=true][role=textbox], div[contenteditable=true], textarea").first
                 box.wait_for(state="visible", timeout=90000)
+                self._dismiss_popups(page)
                 box.click()
                 page.keyboard.insert_text(caption)
-                page.wait_for_timeout(800)
-                step = "bấm Tiếp"
+                self._wait(page, 800)
+                step = "chờ video tải xong"
                 deadline = time.time() + upload_timeout
-                shared = False
+                shared, nexts = False, 0
                 while time.time() < deadline:
-                    share = page.get_by_role("button", name=SHARE_RE)
-                    if share.count() and share.last.is_enabled():
+                    self._dismiss_popups(page)
+                    f = self._footer(page)
+                    if f and not f["disabled"]:
+                        if f["kind"] == "next":
+                            step = "bấm Tiếp"
+                            if nexts == 0:
+                                prog("tai", "done", "Đã tải video lên")
+                                prog("tai", "doing", "Qua các bước của Facebook (Tạo → Chỉnh sửa → Chia sẻ)")
+                            page.locator("[data-scout-act]").first.click(timeout=10000)
+                            nexts += 1
+                            self._wait(page, 2000)
+                            if nexts > 6:
+                                raise BrowserError("Bấm 'Tiếp' nhiều lần mà chưa tới bước Chia sẻ", self._shot(page, "tiep"))
+                            continue
                         step = "bấm Chia sẻ"
-                        share.last.click()
+                        prog("tai", "done", "Đã tải video lên")
+                        prog("dang", "doing", f"Bấm '{f.get('text') or 'Chia sẻ'}'")
+                        page.locator("[data-scout-act]").first.click(timeout=15000)
                         shared = True
                         break
-                    nxt = page.get_by_role("button", name=NEXT_RE)
-                    if nxt.count() and nxt.last.is_enabled():
-                        nxt.last.click()
-                        page.wait_for_timeout(1500)
-                        continue
-                    page.wait_for_timeout(2000)          # video còn đang tải lên → nút còn mờ
+                    self._wait(page, 2000)          # video còn đang tải lên / kiểm tra bản quyền → nút còn mờ
                 if not shared:
-                    raise BrowserError("Hết thời gian chờ video tải lên/nút Chia sẻ", self._shot(page, "timeout"))
+                    raise BrowserError("Hết thời gian chờ video tải lên / nút Chia sẻ" + self._where(page), self._shot(page, "timeout"))
+                prog("dang", "done", "Đã bấm Chia sẻ")
                 step = "chờ Facebook xác nhận"
+                prog("xacnhan", "doing", "Chờ Facebook báo đăng xong")
                 end = time.time() + 300
                 start_url = page.url
                 while time.time() < end:
                     txt = page.locator("body").inner_text(timeout=10000)
-                    if DONE_RE.search(txt) or page.url != start_url:
-                        page.wait_for_timeout(2000)
+                    gone = self._footer(page) is None and not re.search(r"Tạo thước phim|Tạo bài viết|Create reel|Create post", txt)
+                    if DONE_RE.search(txt) or page.url != start_url or gone:
+                        self._wait(page, 2000)
+                        prog("xacnhan", "done", "Facebook đã nhận bài")
                         return {"url": f"https://www.facebook.com/{page_id}/{'reels' if kind == 'reel' else 'videos'}/",
                                 "video_id": ""}
-                    page.wait_for_timeout(2000)
+                    self._wait(page, 2000)
                 raise BrowserError("Đã bấm Chia sẻ nhưng chưa thấy Facebook xác nhận – kiểm tra Page trước khi đăng lại",
                                    self._shot(page, "confirm"))
             except BrowserError:
@@ -448,7 +703,9 @@ class BrowserWorker:
                 raise BrowserError(f"Lỗi ở bước {step}: {type(e).__name__}: {str(e)[:160]}{self._where(page)}",
                                    self._shot(page, step))
             finally:
-                ctx.close()
+                self._snap(key, page, force=True)
+                self._live_key = ""
+                self._close(key, ctx)
         return self.call(f"Đăng {label} · {Path(video).name}", run)
 
 

@@ -346,3 +346,10 @@ sample_data/                 Dữ liệu minh họa
 input/                       mẫu CSV trống cho dữ liệu thật
 tests/                       kiểm thử
 ```
+
+## Đăng bài: các bước, hẹn giờ, nút Gửi tin nhắn, trình duyệt trong app (1.3.46)
+- **Các bước đăng** hiện ở Duyệt nội dung và Tiến trình: Chọn video → Lên lịch → Tải video lên → Hẹn lịch → Đăng video → Xác nhận đăng xong (✓ xong, ⟳ đang làm, ✕ lỗi – rê chuột để xem chi tiết).
+- **Hẹn giờ**: Post bài → Thời gian đăng → *Hẹn giờ* (chọn giờ bài đầu + số phút giữa các bài); hoặc ở Duyệt nội dung: hẹn từng bài / tick nhiều bài → *Hẹn giờ & duyệt đã chọn*. App tự đăng khi tới giờ – để app mở hoặc chạy ở khay.
+- **Video dọc trong trình soạn bài viết**: Facebook tự chuyển sang *Tạo thước phim* (Tạo → Chỉnh sửa → Chia sẻ); app bấm *Tiếp* ở chân trang tới bước cuối rồi mới bấm *Chia sẻ*, tự tắt các cửa sổ gợi ý ("Xong").
+- **Nút Gửi tin nhắn (Messenger)**: Cài đặt đăng (Giới hạn đăng bài) → tick *Gắn nút Gửi tin nhắn*. Áp dụng cho *Video dạng bài viết* (Reels không có nút này). App đăng qua Graph API bằng phiên Chrome của tài khoản; không gắn được thì tự đăng thường và ghi chú.
+- **Trình duyệt trong app**: Acc FB → *🖥 Trình duyệt trong app*: xem và thao tác Chrome của tài khoản ngay trong app (lùi/tới/tải lại/trang chủ, ô địa chỉ, *Làm mới*, *Kiểm tra lại tài khoản*, *Đăng nhập lại*). Khi đang đăng, khung này hiện trực tiếp từng bước.

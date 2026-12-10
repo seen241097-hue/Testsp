@@ -45,7 +45,7 @@ DEFAULT_PAGE_SETTINGS = {
 }
 DATE_DIR_RE = re.compile(r"(?<!\d)(\d{1,2})[-._ ](\d{1,2})[-._ ](\d{4}|\d{2})(?!\d)")
 DEFAULT_SETTINGS = {"caption_variants": 4, "gap_jitter": True, "shuffle_pages": True, "daily_all_pages": True, "daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
-                    "browser_visible": False, "msg_link": True}
+                    "browser_visible": False, "msg_link": True, "msg_button": True}
 
 
 def fingerprint(path: str | Path) -> str:
@@ -374,7 +374,9 @@ class Store:
         item = {"id": uuid.uuid4().hex[:12], "page_id": page_id, "path": str(path), "file": Path(path).name,
                 "post_type": post_type or self.data["pages"].get(page_id, {}).get("post_type") or "reel",
                 "fingerprint": fp, "status": ST_WRITING, "title": "", "caption": "", "error": "",
-                "created": fmt_vn(now_vn()), "created_by": by, "posted_at": "", "video_id": "", "url": ""}
+                "created": fmt_vn(now_vn()), "created_by": by, "posted_at": "", "video_id": "", "url": "",
+                "scheduled_at": "", "steps": {"chon": {"st": "done", "note": f"Lấy {Path(path).name} từ {Path(path).parent.name}",
+                                                       "at": fmt_vn(now_vn())}}}
         with self.lock:
             self.data["queue"].append(item)
             self.save()
@@ -391,6 +393,35 @@ class Store:
             q.update(fields)
             self.save()
             return q
+
+    def set_step(self, item_id: str, key: str, st: str, note: str = ""):
+        """Bước đăng: chon · lich · tai · hen · dang · xacnhan – st: done / doing / wait / skip / error."""
+        with self.lock:
+            q = self.get_item(item_id)
+            if q is None:
+                return
+            q.setdefault("steps", {})[key] = {"st": st, "note": note[:200], "at": fmt_vn(now_vn())}
+            self.save()
+
+    def set_schedule(self, ids, start: str = "", every_min: int = 0) -> int:
+        """Hẹn giờ đăng cho các bài: bài thứ i đăng lúc start + i × every_min phút. start rỗng = bỏ hẹn (đăng ngay)."""
+        from datetime import datetime, timedelta
+        base = None
+        if start:
+            base = datetime.strptime(start.replace("T", " ")[:16], "%Y-%m-%d %H:%M")
+        n = 0
+        with self.lock:
+            for i, q in enumerate([q for q in self.data["queue"] if q["id"] in set(ids)]):
+                if q["status"] in (ST_POSTING, ST_DONE):
+                    continue
+                when = (base + timedelta(minutes=i * max(0, int(every_min or 0)))).strftime("%Y-%m-%d %H:%M") if base else ""
+                q["scheduled_at"] = when
+                q.setdefault("steps", {})["lich"] = {
+                    "st": "done", "note": f"Hẹn đăng lúc {when[11:]} ngày {when[8:10]}/{when[5:7]}" if when else "Đăng ngay khi tới lượt",
+                    "at": fmt_vn(now_vn())}
+                n += 1
+            self.save()
+        return n
 
     def remove_item(self, item_id: str):
         with self.lock:
