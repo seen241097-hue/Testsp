@@ -1,4 +1,4 @@
-"""Chỉnh ảnh bằng Google Gemini (Nano Banana) ngay trong app – dùng khóa Gemini trong Cài đặt.
+"""Chỉnh ảnh bằng AI Muse (Meta Muse Image) ngay trong app – dùng khóa Meta Model API trong Cài đặt.
 
 * Mặc định giữ nguyên sản phẩm 100% – chỉ được đổi phông nền / ánh sáng / bối cảnh.
 * Sau khi chỉnh, AI đối chiếu ảnh mới với ảnh gốc (màu, kiểu dáng, chi tiết, kích thước) và chấm điểm giống;
@@ -19,6 +19,10 @@ from pathlib import Path
 
 from .util import fmt_vn, now_vn
 
+# AI Muse (Meta Model API – tương thích OpenAI): Muse Image chỉnh ảnh, Muse Spark đối chiếu ảnh
+META_URL = os.environ.get("SCOUT_META_URL", "https://api.meta.ai/v1")
+MUSE_IMAGE_MODELS = [m for m in [os.environ.get("SCOUT_MUSE_IMAGE_MODEL", "")] if m] + ["muse-image-1.0"]
+MUSE_VISION_MODELS = ["muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1"]
 GEMINI_URL = os.environ.get("SCOUT_GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
 GEMINI_IMAGE_MODELS = [m for m in [os.environ.get("SCOUT_GEMINI_IMAGE_MODEL", "")] if m] + [
     "gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"]
@@ -89,7 +93,7 @@ def out_dir() -> Path:
 def _post(url: str, body: bytes, headers: dict, timeout: int = 360) -> tuple[int, dict]:
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 – URL cố định của Google
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 – URL cố định (Meta / Google)
             return r.status, json.loads(r.read().decode() or "{}")
     except urllib.error.HTTPError as e:
         try:
@@ -97,7 +101,7 @@ def _post(url: str, body: bytes, headers: dict, timeout: int = 360) -> tuple[int
         except json.JSONDecodeError:
             return e.code, {"error": {"message": str(e)}}
     except (TimeoutError, OSError) as e:
-        return 599, {"error": {"message": f"Gemini trả lời quá lâu hoặc mất mạng ({e})"}}
+        return 599, {"error": {"message": f"AI trả lời quá lâu hoặc mất mạng ({e})"}}
 
 
 def _ctype(name: str, data: bytes) -> str:
@@ -113,16 +117,96 @@ def _post_json(url: str, body: dict, headers: dict, timeout: int = 360) -> tuple
 
 
 def provider() -> str:
-    """'gemini' nếu có khóa Gemini, '' nếu chưa có."""
-    return "gemini" if os.environ.get("GEMINI_API_KEY") else ""
+    """'muse' nếu có khóa AI Muse (Meta Model API), '' nếu chưa có."""
+    return "muse" if os.environ.get("META_API_KEY") else ""
 
 
 def edit(images: list[tuple[str, bytes]], prompt: str, size: str = "auto", quality: str = "auto", n: int = 1,
          post=None, key: str | None = None) -> tuple[list[bytes], str]:
-    """Chỉnh ảnh bằng Gemini. Trả về (danh sách ảnh, tên mẫu đã dùng)."""
+    """Chỉnh ảnh bằng AI Muse (Muse Image). Trả về (danh sách ảnh, tên mẫu đã dùng)."""
     if not (prompt or "").strip():
         raise ValueError("Hãy chọn hoặc gõ yêu cầu chỉnh ảnh")
-    return edit_gemini(images, prompt, size, n, post=post, key=key)
+    return edit_muse(images, prompt, size, n, post=post, key=key)
+
+
+def _multipart(fields: list[tuple[str, str]], files: list[tuple[str, str, bytes, str]]) -> tuple[bytes, str]:
+    b = "----mkt" + uuid.uuid4().hex
+    out = []
+    for k, v in fields:
+        out.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+    for k, fn, data, ct in files:
+        out.append(f'--{b}\r\nContent-Disposition: form-data; name="{k}"; filename="{fn}"\r\nContent-Type: {ct}\r\n\r\n'.encode())
+        out.append(data + b"\r\n")
+    out.append(f"--{b}--\r\n".encode())
+    return b"".join(out), f"multipart/form-data; boundary={b}"
+
+
+def _muse_err(status: int, data: dict) -> str:
+    e = data.get("error")
+    msg = (e.get("message") if isinstance(e, dict) else str(e or "")) or data.get("detail") or f"HTTP {status}"
+    if status in (401, 403):
+        return "Khóa AI Muse sai, hết hạn hoặc chưa được dùng Muse Image – vào Cài đặt nhập lại khóa từ dev.meta.ai. " + str(msg)[:150]
+    if status == 402 or re.search(r"billing|credit|payment|insufficient", str(msg), re.I):
+        return "Tài khoản AI Muse hết tiền / chưa bật thanh toán – nạp tại dev.meta.ai. " + str(msg)[:150]
+    if status == 429:
+        return "AI Muse đang giới hạn số lần gọi – đợi 1 phút rồi thử lại. " + str(msg)[:150]
+    return str(msg)[:400]
+
+
+def edit_muse(images, prompt: str, size: str = "auto", n: int = 1, post=None, key: str | None = None) -> tuple[list[bytes], str]:
+    """Muse Image qua POST {META_URL}/images/edits (multipart giống OpenAI) – ảnh trả về ở data[i].b64_json."""
+    key = key or os.environ.get("META_API_KEY", "")
+    if not key:
+        raise RuntimeError("Chưa có khóa AI Muse – vào Cài đặt nhập khóa Meta Model API (dev.meta.ai)")
+    if not images:
+        raise ValueError("Chưa có ảnh nào")
+    post = post or _post
+    n = max(1, min(int(n or 1), 4))
+    imgs = images[:10]
+    files = [("image" if len(imgs) == 1 else "image[]", f"anh{i}.{_ctype(nm, d).split('/')[1]}", d, _ctype(nm, d))
+             for i, (nm, d) in enumerate(imgs, start=1)]
+    last, status = "", 0
+    for model in MUSE_IMAGE_MODELS:
+        outs: list[bytes] = []
+        for _ in range(3):                                  # Muse có thể trả ít ảnh hơn n → gọi thêm
+            fields = [("model", model), ("prompt", prompt.strip()[:4000]), ("n", str(n - len(outs)))]
+            if size in ASPECT:
+                fields.append(("size", size))
+            body, ct = _multipart(fields, files)
+            data = {}
+            for attempt in range(2):
+                status, data = post(f"{META_URL}/images/edits", body, {"Authorization": f"Bearer {key}", "Content-Type": ct})
+                if status in (500, 502, 503, 504, 599) and attempt == 0:
+                    continue
+                break
+            if status != 200:
+                last = _muse_err(status, data)
+                break
+            got = []
+            for it in data.get("data") or []:
+                if it.get("b64_json"):
+                    got.append(base64.b64decode(it["b64_json"]))
+                elif it.get("url"):
+                    try:
+                        with urllib.request.urlopen(it["url"], timeout=120) as r:  # noqa: S310 – link ảnh Meta trả về
+                            got.append(r.read())
+                    except OSError:
+                        pass
+            if not got:
+                why = data.get("error") or data.get("revised_prompt") or ""
+                last = f"AI Muse không trả ảnh ({why or 'không rõ lý do'})"
+                if re.search(r"safety|policy|block|moderat", str(data), re.I):
+                    raise RuntimeError("AI Muse từ chối vì chính sách nội dung – thử diễn đạt khác.")
+                break
+            outs += got
+            if len(outs) >= n:
+                break
+        if outs:
+            return outs[:n], model
+        if status in (400, 404) and re.search(r"model", last, re.I):
+            continue
+        break
+    raise RuntimeError(f"AI Muse chưa chỉnh được ảnh: {last}")
 
 
 def _gem_err(status: int, data: dict) -> str:
@@ -200,6 +284,27 @@ COMPARE_PROMPT = (
 def compare(orig: bytes, new: bytes, post=None) -> dict:
     """AI đối chiếu sản phẩm giữa ảnh gốc và ảnh mới. {"score", "differences", "model"} – score None nếu không chấm được."""
     post = post or _post_json
+    mk = os.environ.get("META_API_KEY", "")
+    if mk:
+        durl = lambda b: f"data:{_ctype('x', b)};base64,{base64.b64encode(b).decode()}"  # noqa: E731
+        body = {"messages": [{"role": "user", "content": [
+            {"type": "text", "text": "Ảnh 1 (GỐC):"}, {"type": "image_url", "image_url": {"url": durl(orig)}},
+            {"type": "text", "text": "Ảnh 2 (ĐÃ CHỈNH):"}, {"type": "image_url", "image_url": {"url": durl(new)}},
+            {"type": "text", "text": COMPARE_PROMPT + " Chỉ trả về JSON, không giải thích."}]}], "temperature": 0}
+        for model in MUSE_VISION_MODELS:
+            st, data = post(f"{META_URL}/chat/completions", {**body, "model": model}, {"Authorization": f"Bearer {mk}"})
+            if st == 200:
+                try:
+                    c = data["choices"][0]["message"]["content"]
+                    txt = c if isinstance(c, str) else " ".join(x.get("text", "") for x in c if isinstance(x, dict))
+                    out = _parse_cmp(txt, model)
+                    if out["score"] is not None:
+                        return out
+                except (KeyError, IndexError, TypeError):
+                    pass
+                continue
+            if st not in (400, 404):
+                break
     gk = os.environ.get("GEMINI_API_KEY", "")
     if gk:
         body = {"contents": [{"role": "user", "parts": [
@@ -216,7 +321,7 @@ def compare(orig: bytes, new: bytes, post=None) -> dict:
                     continue
             if st not in (400, 404):
                 break
-    return {"score": None, "differences": ["Chưa có khóa Gemini để đối chiếu"], "model": ""}
+    return {"score": None, "differences": ["AI Muse chưa đối chiếu được ảnh này"], "model": ""}
 
 
 def _parse_cmp(txt: str, model: str) -> dict:
@@ -269,7 +374,7 @@ class Studio:
         if not (prompt or "").strip():
             raise ValueError("Hãy gõ yêu cầu chỉnh ảnh")
         if not provider() and not self._custom:
-            raise ValueError("Chưa có khóa Gemini – vào Cài đặt nhập Google Gemini API key")
+            raise ValueError("Chưa có khóa AI Muse – vào Cài đặt nhập khóa Meta Model API (dev.meta.ai)")
         groups = [[im] for im in images[:30]] if separate and len(images) > 1 else [images[:16]]
         jobs = []
         for g in groups:
@@ -343,6 +448,49 @@ class Studio:
         with self.lock:
             self.jobs = [j for j in self.jobs if j["id"] != jid]
             self._save()
+
+    def remove_outputs(self, paths: list[str]) -> int:
+        """Xoá các ảnh đã chỉnh được chọn (khỏi lịch sử và khỏi ổ đĩa). Việc không còn ảnh nào thì xoá luôn."""
+        want = {str(Path(p).resolve()) for p in paths if p}
+        n = 0
+        with self.lock:
+            for j in self.jobs:
+                keep_o, keep_c = [], []
+                for k, o in enumerate(j.get("outputs") or []):
+                    if str(Path(o).resolve()) in want:
+                        sp = self.safe_path(o)
+                        if sp:
+                            try:
+                                sp.unlink()
+                            except OSError:
+                                pass
+                        n += 1
+                    else:
+                        keep_o.append(o)
+                        keep_c.append((j.get("checks") or [None] * (k + 1))[k] if k < len(j.get("checks") or []) else None)
+                j["outputs"], j["checks"] = keep_o, keep_c
+            self.jobs = [j for j in self.jobs if j.get("outputs") or j.get("status") != "Xong"]
+            self._save()
+        return n
+
+    @staticmethod
+    def copy_to(paths: list[str], folder: str) -> int:
+        import shutil
+        dst = Path(folder)
+        dst.mkdir(parents=True, exist_ok=True)
+        n = 0
+        for p in paths:
+            sp = Studio.safe_path(p)
+            if not sp:
+                continue
+            t = dst / sp.name
+            i = 1
+            while t.exists():
+                t = dst / f"{sp.stem}_{i}{sp.suffix}"
+                i += 1
+            shutil.copy2(sp, t)
+            n += 1
+        return n
 
     @staticmethod
     def safe_path(p: str) -> Path | None:

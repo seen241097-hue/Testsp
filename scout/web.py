@@ -318,6 +318,7 @@ def _settings_status():
     return {
         "apify": _mask(os.environ.get("APIFY_TOKEN")), "ai": _mask(os.environ.get("ANTHROPIC_API_KEY")),
         "gemini": _mask(os.environ.get("GEMINI_API_KEY")), "openai": _mask(os.environ.get("OPENAI_API_KEY")),
+        "muse": _mask(os.environ.get("META_API_KEY")),
         "openai_model": os.environ.get("OPENAI_MODEL", ""),
         "ai_provider": os.environ.get("SCOUT_AI_PROVIDER", "auto"), "ai_active": ai.provider(load_config(CFG_PATH)) or "",
         "sheet_id": os.environ.get("GOOGLE_SHEET_ID", ""), "sa_email": email,
@@ -669,6 +670,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"root": _s8.set_img_folder(f)})
                 except OSError as e:
                     return self._send(400, {"error": f"Không dùng được thư mục này: {e}"})
+            if act == "delfiles":
+                return self._send(200, {"ok": True, "deleted": ie.studio().remove_outputs([str(x) for x in body.get("paths") or []])})
+            if act == "copy":
+                from .facebook import service as fbs
+                paths = [str(x) for x in body.get("paths") or []]
+                if not paths:
+                    return self._send(400, {"error": "Chưa chọn ảnh nào"})
+                f = fbs.pick_folder(str(ie.out_dir()))
+                if not f:
+                    return self._send(200, {"cancel": True})
+                try:
+                    return self._send(200, {"copied": ie.Studio.copy_to(paths, f), "folder": f})
+                except OSError as e:
+                    return self._send(400, {"error": f"Không chép được vào thư mục này: {e}"})
             if act == "delete":
                 ie.studio().delete(str(body.get("id") or ""))
                 return self._send(200, {"ok": True})
@@ -1126,7 +1141,7 @@ class Handler(BaseHTTPRequestHandler):
         values = {
             "APIFY_TOKEN": body.get("apify"), "ANTHROPIC_API_KEY": body.get("ai"),
             "GEMINI_API_KEY": body.get("gemini"), "OPENAI_API_KEY": body.get("openai"),
-            "OPENAI_MODEL": body.get("openai_model"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
+            "META_API_KEY": body.get("muse"), "OPENAI_MODEL": body.get("openai_model"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
             "GOOGLE_SHEET_ID": _sheet_id(body.get("sheet_id")), "SCOUT_SINK": body.get("sink"),
         }
         sa = body.get("sa_json")
@@ -1144,7 +1159,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "settings": _settings_status()})
 
 
-SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
+SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "META_API_KEY", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
 
 
 def export_config() -> dict:
@@ -1441,7 +1456,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <a data-nav="ads"><i>📊</i>Trình quản lý QC</a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
-  <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh Gemini <span id="nimg" class="cnt"></span></a>
+  <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh AI Muse <span id="nimg" class="cnt"></span></a>
   <a data-nav="dltt"><i>⬇</i>Tải TikTok <span id="ndltt" class="cnt"></span></a><a data-nav="dldy"><i>⬇</i>Tải Douyin <span id="ndldy" class="cnt"></span></a>
  </nav>
  <div class="sidefoot"><a data-nav="set"><i>⚙</i>Cài đặt</a>
@@ -1787,8 +1802,8 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
 </div>
 <div id="v_imged" class="hide">
  <div class="card">
-  <h2>Chỉnh ảnh bằng Gemini <span class="badge" id="ie_prov"></span></h2>
-  <div class="muted">Thêm 1 hoặc nhiều ảnh, chọn yêu cầu, bấm <b>Chỉnh ảnh</b>. Dùng Google Gemini (Nano Banana) với khóa Gemini trong Cài đặt.</div>
+  <h2>Chỉnh ảnh bằng AI Muse <span class="badge" id="ie_prov"></span></h2>
+  <div class="muted">Thêm 1 hoặc nhiều ảnh, chọn yêu cầu, bấm <b>Chỉnh ảnh</b>. Dùng <b>AI Muse</b> (Meta Muse Image) với khóa AI Muse trong Cài đặt.</div>
   <div class="frow"><span class="flab">📁 Lưu ảnh vào</span><input id="ie_root" style="max-width:460px" readonly>
    <button class="ghost sm imgpick" style="width:auto;margin:0;padding:6px 12px">Chọn thư mục…</button>
    <button class="ghost sm imgopen" style="width:auto;margin:0;padding:6px 12px">📂 Mở</button>
@@ -1816,6 +1831,11 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  </div>
  <div class="card" style="margin-top:14px"><div class="frow" style="margin-top:0"><h2 style="margin:0">Ảnh đã chỉnh</h2>
   <button class="ghost sm" id="ie_open" style="width:auto;margin:0 0 0 auto;padding:6px 12px">📂 Mở thư mục ảnh</button></div>
+  <div class="frow" id="ie_selbar"><label class="chk" style="margin:0"><input type="checkbox" id="ie_all"> <b>Chọn tất cả</b></label>
+   <span class="muted" id="ie_pcnt" style="font-size:12.5px"></span>
+   <button class="ghost sm" id="ie_redo" style="width:auto;margin:0;padding:6px 12px">✎ Chỉnh tiếp ảnh đã chọn</button>
+   <button class="ghost sm" id="ie_copy" style="width:auto;margin:0;padding:6px 12px">📁 Lưu ảnh đã chọn vào thư mục…</button>
+   <button class="ghost sm" id="ie_delsel" style="width:auto;margin:0;padding:6px 12px">🗑 Xoá ảnh đã chọn</button></div>
   <div id="ie_jobs"><div class="muted">Chưa có.</div></div></div>
 </div>
 <div id="authov" class="hide">
@@ -1860,6 +1880,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <h2>Khóa truy cập</h2>
   <label>Apify API token <span class="muted" id="s_apify"></span></label><input id="apify" type="password" placeholder="apify_api_…" autocomplete="off">
   <label>Google Gemini API key – AI nhận diện sản phẩm, <b>miễn phí</b> <span class="muted" id="s_gem"></span></label><input id="gem" type="password" placeholder="AIza…" autocomplete="off">
+  <label>AI Muse (Meta Model API) – <b>chỉnh ảnh sản phẩm</b> <span class="muted" id="s_muse"></span></label><input id="muse" type="password" placeholder="Khóa từ dev.meta.ai" autocomplete="off">
   <label>OpenAI (ChatGPT) API key – bộ não của 2 agent, trả phí theo lượt dùng <span class="muted" id="s_oai"></span></label><input id="oai" type="password" placeholder="sk-…" autocomplete="off">
   <label>Mẫu ChatGPT cho agent <span class="muted">(bỏ trống = gpt-5.4-mini, rẻ và đủ dùng)</span></label><input id="oaim" placeholder="gpt-5.4-mini">
   <label>Anthropic (Claude) API key – AI trả phí, không bắt buộc <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
@@ -1880,6 +1901,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <h2>Hướng dẫn nhanh</h2>
   <ol class="steps">
     <li><b>Apify</b>: đăng ký apify.com → Settings → API &amp; Integrations → copy Personal API token.</li>
+    <li><b>AI Muse (chỉnh ảnh)</b>: dev.meta.ai → đăng nhập tài khoản Meta → API keys → tạo khóa → copy (khoảng 0,01 USD/ảnh). Dán vào ô AI Muse.</li>
     <li><b>Gemini (miễn phí)</b>: aistudio.google.com/apikey → đăng nhập Google → Create API key → copy. Dùng để tách đúng từng mẫu sản phẩm từ video.</li>
     <li><b>Claude (tùy chọn, trả phí)</b>: console.anthropic.com → Billing nạp credit → API Keys → Create key.</li>
     <li><b>Google Sheets</b>: Google Cloud → bật Google Sheets API → tạo Service account → Keys → JSON. Chọn file JSON ở đây, rồi chia sẻ file Sheets cho email service account (quyền Người chỉnh sửa).</li>
@@ -1925,7 +1947,7 @@ const NAV={
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
  vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
- s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},imged:{t:"Chỉnh ảnh bằng Gemini",v:"imged"}};
+ s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},imged:{t:"Chỉnh ảnh bằng AI Muse",v:"imged"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
 function nav(key,sub){const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
@@ -1948,7 +1970,7 @@ document.querySelectorAll("[data-nav]").forEach(a=>a.onclick=e=>{e.preventDefaul
 $("chname2").onclick=e=>{e.preventDefault();$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
-  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";
+  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("s_muse").textContent=s.muse?`(đã lưu ${s.muse})`:"(chưa có)";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";
   $("sheet").value=s.sheet_id||"";$("s_sa").innerHTML=s.sa_email?`Đã lưu. Chia sẻ Google Sheets cho: <b>${esc(s.sa_email)}</b>`:"Chưa có file service account.";
   if(s.sink)$("s_sink").value=s.sink;$("ddir").textContent=s.data_dir;
   $("who").textContent=s.user||"Chưa đặt tên";$("meav").textContent=(s.user||"?").trim().slice(0,1).toUpperCase();if(!s.user)$("namebox").classList.remove("hide");else $("namebox").classList.add("hide");
@@ -1966,7 +1988,7 @@ fetch("/api/config").then(r=>r.json()).then(c=>{
   if(!c.settings.apify&&c.run.mode!=="sample")$("mode").value="sample";
 });
 $("save").onclick=async()=>{
-  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
+  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,muse:$("muse").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
   const f=$("sa").files[0];if(f)b.sa_json=await f.text();
   const r=await post("/api/settings",b);const j=await r.json();
   if(!r.ok){$("saved").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
@@ -2662,12 +2684,12 @@ function s8DetRender(){const d=S8.det,all=[...d.main_images.map(u=>[u,"Ảnh ch�
     <div style="margin-top:8px"><button class="ghost sm" style="width:auto" id="s8_tr">🌐 Dịch sang tiếng Việt (Gemini)</button></div><div id="s8_vi" style="white-space:pre-wrap;font-size:13px;margin-top:6px">${esc(d.vi||"")}</div></details>
    <div class="frow"><b>${all.length} ảnh</b> <span class="muted">(${d.main_images.length} ảnh chính · ${d.desc_images.length} ảnh mô tả)</span>
     <label class="chk" style="margin:0"><input type="checkbox" id="s8_all" checked> Chọn tất cả</label>
-    <button class="ghost" style="width:auto;margin:0 0 0 auto" id="s8_ai">🎨 Chuyển ảnh đã chọn sang chỉnh ảnh Gemini</button>
+    <button class="ghost" style="width:auto;margin:0 0 0 auto" id="s8_ai">🎨 Chuyển ảnh đã chọn sang chỉnh ảnh AI Muse</button>
     <button style="width:auto;margin:0" id="s8_dl">⬇ Tải ảnh đã chọn về máy</button></div>
    <div class="frow" style="margin-top:4px"><span class="flab">📁 Lưu vào</span><input class="s8root" style="max-width:420px" readonly value="${esc(S8.root||"")}">
     <button class="ghost sm imgpick" style="width:auto;margin:0;padding:6px 12px">Chọn thư mục…</button><button class="ghost sm imgopen" style="width:auto;margin:0;padding:6px 12px">📂 Mở</button></div>
    <div class="igrid">${all.map(([u,k],i)=>`<div class="ic"><input type="checkbox" class="s8c" data-u="${esc(u)}" checked><img src="${esc(s8img(u))}" loading="lazy" onclick="window.open(this.src)" title="${k}">
-    <div class="ia"><span class="muted" style="font-size:11px">${i+1}·${k}</span><a class="ghost" href="${esc(s8img(u))}&dl=1" title="Tải ảnh này">⬇</a><button class="ghost" onclick="ieFromUrl('${esc(u)}')" title="Chỉnh ảnh này bằng Gemini">🎨</button></div></div>`).join("")}</div>`;
+    <div class="ia"><span class="muted" style="font-size:11px">${i+1}·${k}</span><a class="ghost" href="${esc(s8img(u))}&dl=1" title="Tải ảnh này">⬇</a><button class="ghost" onclick="ieFromUrl('${esc(u)}')" title="Chỉnh ảnh này bằng AI Muse">🎨</button></div></div>`).join("")}</div>`;
   $("s8_ai").onclick=()=>{const urls=[...document.querySelectorAll(".s8c:checked")].map(c=>c.dataset.u);if(!urls.length){alert("Chưa chọn ảnh nào");return}
     IE.imgs=urls.slice(0,30);nav("imged");$("ie_sep").checked=true;$("ie_prompt").focus()};
   imgRootUI();
@@ -2682,7 +2704,7 @@ const IE={imgs:[],timer:null,presets:[]};
 async function ieAdd(files){for(const f of files.slice(0,30-IE.imgs.length))IE.imgs.push(await shrink(await toData(f),2048));ieThumbs()}
 window.ieFromUrl=u=>{IE.imgs.push(u);nav("imged");ieThumbs()};
 window.ieFromFile=p=>{IE.imgs=[p];ieThumbs();window.scrollTo({top:0,behavior:"smooth"})};
-function ieThumbs(){$("ie_imgs").innerHTML=IE.imgs.map((s,i)=>`<div class="thumb"><img src="${esc(s.startsWith("http")?s8img(s):s.startsWith("data:")?s:"/api/img/file?p="+encodeURIComponent(s))}"><b onclick="IE.imgs.splice(${i},1);ieThumbs()">✕</b></div>`).join("")||'<span class="muted">Chưa có ảnh</span>'}
+function ieThumbs(){$("ie_imgs").innerHTML=IE.imgs.map((s,i)=>`<div class="thumb"><img src="${esc(s.startsWith("http")?s8img(s):s.startsWith("data:")?s:"/api/img/file?p="+encodeURIComponent(s))}"><b onclick="IE.imgs.splice(${i},1);ieThumbs()">✕</b></div>`).join("")+(IE.imgs.length>1?`<button class="ghost sm" style="width:auto;margin:0;padding:5px 10px" onclick="IE.imgs=[];ieThumbs()">Bỏ hết ${IE.imgs.length} ảnh</button>`:"")||'<span class="muted">Chưa có ảnh</span>'}
 dropZone($("ie_drop"),$("ie_file"),fs=>ieAdd(fs));
 async function imgRootUI(){try{const d=await (await fetch("/api/img/jobs")).json();S8.root=d.root;
   document.querySelectorAll(".s8root,#ie_root").forEach(i=>i.value=d.root)}catch(e){}}
@@ -2690,9 +2712,9 @@ document.addEventListener("click",async e=>{if(e.target.classList.contains("imgp
   if(!r.ok){alert(j.error||"Lỗi");return}if(j.cancel)return;S8.root=j.root;document.querySelectorAll(".s8root,#ie_root").forEach(i=>i.value=j.root)}
   if(e.target.classList.contains("imgopen"))post("/api/img/open",{path:S8.root||""})});
 async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();IE.presets=d.presets;S8.root=d.root;$("ie_root").value=d.root;
-  $("ie_prov").textContent=d.provider?"Gemini (Nano Banana)":"Chưa có khóa Gemini";
+  $("ie_prov").textContent=d.provider?"AI Muse (Muse Image)":"Chưa có khóa AI Muse";
   $("ie_prov").className="badge"+(d.provider?"":" bad");
-  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa Gemini – vào <b>Cài đặt</b> nhập <b>Google Gemini API key</b> để chỉnh ảnh.";
+  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa AI Muse – vào <b>Cài đặt</b> nhập khóa <b>AI Muse (Meta Model API)</b> lấy ở dev.meta.ai để chỉnh ảnh.";
   IE.groups=d.groups||[];if(!IE.sel)IE.sel=new Set();ieChips();
   ieThumbs();
   const fu=p=>"/api/img/file?p="+encodeURIComponent(p);
@@ -2702,9 +2724,10 @@ async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();IE.
     ${j.error?`<div class="LỖI" style="font-size:13px">${esc(j.error)}</div>`:""}
     <div class="igrid">${j.sources.map(p=>`<div class="ic" style="opacity:.6"><img src="${fu(p)}" title="Ảnh gốc"><div class="ia"><span class="muted" style="font-size:11px">Ảnh gốc</span></div></div>`).join("")}
      ${j.status==="Đang chỉnh"?`<div class="ic" style="display:flex;align-items:center;justify-content:center;min-height:150px;padding:8px;text-align:center">⟳ ${esc(j.note||"AI đang chỉnh…")}</div>`:""}
-     ${j.outputs.map((p,k)=>{const c=(j.checks||[])[k];return `<div class="ic"><img src="${fu(p)}" onclick="window.open(this.src)">
+     ${j.outputs.map((p,k)=>{const c=(j.checks||[])[k];return `<div class="ic"><input type="checkbox" class="iec" data-p="${esc(p)}" ${IE.pick.has(p)?"checked":""}><img src="${fu(p)}" onclick="window.open(this.src)">
       ${c&&c.score!=null?`<div style="padding:4px 6px;font-size:12px" title="${esc((c.differences||[]).join("; "))}"><span class="badge ${c.ok?"":"bad"}">${c.ok?"✓":"⚠"} Giống gốc ${c.score}%</span>${c.retries?` <span class="muted">· chỉnh lại ${c.retries} lần</span>`:""}${!c.ok&&c.differences.length?`<div class="LỖI" style="font-size:11.5px">${esc(c.differences.join("; "))}</div>`:""}</div>`:""}
       <div class="ia"><a class="ghost" href="${fu(p)}&dl=1">⬇ Tải</a><button class="ghost" onclick="ieFromFile('${esc(p.replace(/\\/g,"\\\\"))}')">✎ Chỉnh tiếp</button></div></div>`}).join("")}</div></div>`).join("")||'<div class="muted">Chưa có.</div>';
+  IE.outs=d.jobs.flatMap(j=>j.outputs);for(const p of [...IE.pick])if(!IE.outs.includes(p))IE.pick.delete(p);iePickUI();
   const run=d.jobs.filter(j=>j.status==="Đang chỉnh").length;$("nimg").textContent=run||"";
   clearTimeout(IE.timer);if(run)IE.timer=setTimeout(imgLoad,4000)}
 
@@ -2725,6 +2748,17 @@ $("ie_prompt").addEventListener("input",ieCompose);
 $("ie_clear").onclick=()=>{IE.sel.clear();ieChips()};
 $("ie_save").onclick=()=>{const t=ieCompose();if(!t){alert("Chọn hoặc gõ yêu cầu trước");return}
   const l=prompt("Đặt tên cho mẫu này (ví dụ: Ảnh chính Shopee nền trắng):");if(!l)return;const m=ieMine().filter(x=>x.l!==l);m.push({l:l.slice(0,40),t});ieMineSave(m);ieChips()};
+IE.pick=new Set();IE.outs=[];
+function iePickUI(){const n=IE.pick.size,t=IE.outs.length;$("ie_selbar").classList.toggle("hide",!t);
+  $("ie_all").checked=t>0&&n===t;$("ie_all").indeterminate=n>0&&n<t;$("ie_pcnt").textContent=t?`Đã chọn ${n}/${t} ảnh`:"";
+  ["ie_redo","ie_copy","ie_delsel"].forEach(id=>$(id).disabled=!n)}
+$("ie_jobs").addEventListener("change",e=>{if(!e.target.classList.contains("iec"))return;const p=e.target.dataset.p;e.target.checked?IE.pick.add(p):IE.pick.delete(p);iePickUI()});
+$("ie_all").onchange=()=>{IE.pick=new Set($("ie_all").checked?IE.outs:[]);document.querySelectorAll(".iec").forEach(c=>c.checked=IE.pick.has(c.dataset.p));iePickUI()};
+$("ie_redo").onclick=()=>{if(!IE.pick.size)return;IE.imgs=[...IE.pick].slice(0,30);$("ie_sep").checked=true;ieThumbs();window.scrollTo({top:0,behavior:"smooth"});$("ie_prompt").focus()};
+$("ie_copy").onclick=async()=>{const r=await post("/api/img/copy",{paths:[...IE.pick]});const j=await r.json().catch(()=>({}));
+  if(!r.ok){alert(j.error||"Lỗi");return}if(!j.cancel)alert(`Đã lưu ${j.copied} ảnh vào ${j.folder}`)};
+$("ie_delsel").onclick=async()=>{const n=IE.pick.size;if(!n||!confirm(`Xoá ${n} ảnh đã chọn khỏi máy? Không khôi phục được.`))return;
+  await post("/api/img/delfiles",{paths:[...IE.pick]});IE.pick.clear();imgLoad()};
 window.imgDel=async id=>{await post("/api/img/delete",{id});imgLoad()};
 $("ie_open").onclick=()=>post("/api/img/open",{});
 $("ie_go").onclick=async()=>{if(!IE.imgs.length){alert("Thêm ít nhất 1 ảnh");return}const p=ieCompose();if(!p){alert("Chọn ít nhất 1 yêu cầu hoặc gõ yêu cầu");return}

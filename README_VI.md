@@ -385,3 +385,12 @@ tests/                       kiểm thử
 - Gõ `/loi` trên Telegram: xem các bài đang lỗi + nút **Đăng lại TẤT CẢ bài lỗi**.
 - Chỉ tài khoản Telegram đã liên kết mới bấm được nút. App phải đang mở thì mới nhận lệnh đăng lại.
 - Mỗi máy dùng 1 bot riêng (Telegram chỉ cho 1 chương trình nhận tin của 1 bot). Mã bot chỉ lưu trên máy, không đi theo file "Xuất cấu hình".
+
+## Chỉnh ảnh bằng AI Muse + Chọn tất cả (1.3.62)
+
+- Chỉnh ảnh dùng **AI Muse** (Meta Muse Image, `api.meta.ai/v1/images/edits`, mẫu `muse-image-1.0`, khoảng 0,01 USD/ảnh) thay cho Gemini.
+- Lấy khóa: dev.meta.ai → đăng nhập → API keys → tạo khóa → Cài đặt → ô **AI Muse (Meta Model API)** → Lưu cài đặt.
+- AI đối chiếu ảnh mới với ảnh gốc bằng **Muse Spark**; nếu Muse Spark không chấm được mà máy có khóa Gemini thì dùng Gemini để đối chiếu (Gemini không còn dùng để chỉnh ảnh).
+- Khóa AI Muse đi theo file "Xuất cấu hình" cho nhân viên.
+- **Ảnh đã chỉnh**: tick từng ảnh hoặc **Chọn tất cả** → ✎ Chỉnh tiếp ảnh đã chọn / 📁 Lưu ảnh đã chọn vào thư mục… / 🗑 Xoá ảnh đã chọn.
+- Ô ảnh cần chỉnh có nút **Bỏ hết ảnh** khi có từ 2 ảnh.

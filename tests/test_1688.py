@@ -179,17 +179,66 @@ class TestImageEdit(unittest.TestCase):
     def tearDown(self):
         os.environ.pop("PRODUCT_SCOUT_DATA", None)
 
-    def test_only_gemini(self):
-        self.assertFalse(hasattr(ie, "EDIT_URL"))                          # không còn đường chỉnh ảnh bằng ChatGPT
-        os.environ.pop("GEMINI_API_KEY", None)
-        os.environ["OPENAI_API_KEY"] = "sk-x"
+    def test_muse_edit_and_compare(self):
+        calls = []
+
+        def post(url, body, headers):
+            calls.append((url, body, headers))
+            self.assertEqual(url, "https://api.meta.ai/v1/images/edits")
+            self.assertEqual(headers["Authorization"], "Bearer LLM|k")
+            self.assertTrue(headers["Content-Type"].startswith("multipart/form-data; boundary="))
+            self.assertIn(b'name="model"\r\n\r\nmuse-image-1.0', body)
+            self.assertIn('name="prompt"\r\n\r\nnền trắng'.encode(), body)
+            self.assertIn(b'name="size"\r\n\r\n1024x1024', body)
+            self.assertIn(b"\x89PNG", body)
+            return 200, {"data": [{"b64_json": base64.b64encode(b"M").decode()}]}   # Muse trả 1 ảnh/lần → app gọi thêm
+        out, model = ie.edit_muse([("a", PNG)], "nền trắng", "1024x1024", 2, post=post, key="LLM|k")
+        self.assertEqual((out, model), ([b"M", b"M"], "muse-image-1.0"))
+        self.assertEqual(len(calls), 2)
+        self.assertIn(b'name="image"; filename="anh1.png"', calls[0][1])
+        # nhiều ảnh tham khảo → image[]
+        ie.edit_muse([("a", PNG), ("b", PNG)], "ghép", post=lambda u, b, h: (calls.append(b) or 200, {"data": [{"b64_json": "TQ=="}]}), key="k")
+        self.assertIn(b'name="image[]"', calls[-1])
+        self.assertNotIn(b'name="size"', calls[-1])                       # Tự động → không gửi khổ ảnh
+        with self.assertRaises(RuntimeError) as c:
+            ie.edit_muse([("a", PNG)], "x", post=lambda *a: (401, {"error": {"message": "Invalid key"}}), key="k")
+        self.assertIn("Khóa AI Muse sai", str(c.exception))
+        # đối chiếu bằng Muse Spark (chat/completions, ảnh dạng data URL)
+        os.environ["META_API_KEY"] = "LLM|k"
         try:
-            self.assertEqual(ie.provider(), "")                            # khóa OpenAI không được dùng cho chỉnh ảnh
+            seen = []
+
+            def cpost(url, body, headers):
+                seen.append(body["model"])
+                self.assertTrue(url.endswith("/chat/completions"))
+                parts = body["messages"][0]["content"]
+                self.assertTrue(parts[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+                if body["model"] == "muse-spark-1.3":
+                    return 404, {"error": {"message": "model not found"}}
+                return 200, {"choices": [{"message": {"content": '```json {"score": 93, "differences": []}```'}}]}
+            r = ie.compare(PNG, PNG, post=cpost)
+            self.assertEqual((r["score"], r["model"]), (93, "muse-spark-1.2"))
+            self.assertEqual(seen, ["muse-spark-1.3", "muse-spark-1.2"])
+        finally:
+            os.environ.pop("META_API_KEY", None)
+        self.assertEqual(ie._parse_cmp('```json {"score": 88, "differences": ["khoá kéo khác"]}```', "m")["score"], 88)
+
+    def test_only_muse(self):
+        self.assertFalse(hasattr(ie, "EDIT_URL"))                          # không còn đường chỉnh ảnh bằng ChatGPT
+        os.environ.pop("META_API_KEY", None)
+        os.environ["GEMINI_API_KEY"] = "g"
+        try:
+            self.assertEqual(ie.provider(), "")                            # khóa Gemini không còn dùng để chỉnh ảnh
             with self.assertRaises(RuntimeError) as c:
                 ie.edit([("a", PNG)], "nền trắng")
-            self.assertIn("Gemini", str(c.exception))
+            self.assertIn("AI Muse", str(c.exception))
+            with self.assertRaises(ValueError):
+                ie.Studio().start([("a", PNG)], "nền trắng")
+            os.environ["META_API_KEY"] = "LLM|k"
+            self.assertEqual(ie.provider(), "muse")
         finally:
-            os.environ.pop("OPENAI_API_KEY", None)
+            os.environ.pop("GEMINI_API_KEY", None)
+            os.environ.pop("META_API_KEY", None)
 
     def test_studio_job(self):
         home = self.tmp / "home"
@@ -197,7 +246,7 @@ class TestImageEdit(unittest.TestCase):
         old = os.environ.get("HOME"), os.environ.get("USERPROFILE")
         os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
         try:
-            st = ie.Studio(edit_fn=lambda imgs, p, size, q, n: ([PNG] * n, "gemini-3-pro-image"),
+            st = ie.Studio(edit_fn=lambda imgs, p, size, q, n: ([PNG] * n, "muse-image-1.0"),
                            compare_fn=lambda o, n: {"score": 97, "differences": [], "model": "fake"})
             job = st.start([("a", PNG)], "xoá chữ", n=2)
             for _ in range(300):
@@ -209,8 +258,16 @@ class TestImageEdit(unittest.TestCase):
             self.assertEqual([c["score"] for c in j["checks"]], [97, 97])
             self.assertTrue(ie.Studio.safe_path(j["outputs"][0]))
             self.assertIsNone(ie.Studio.safe_path(str(self.tmp / "khac.png")))  # ngoài thư mục ảnh → không cho đọc
-            st.delete(job["id"])
-            self.assertEqual(st.public(), [])
+            # chọn tất cả → lưu vào thư mục khác, rồi xoá ảnh đã chọn
+            dst = home / "Pictures" / "chon"
+            self.assertEqual(ie.Studio.copy_to(j["outputs"] + [str(self.tmp / "khac.png")], str(dst)), 2)
+            self.assertEqual(len(list(dst.iterdir())), 2)
+            self.assertEqual(st.remove_outputs([j["outputs"][0]]), 1)
+            self.assertFalse(Path(j["outputs"][0]).exists())
+            self.assertEqual(st.public()[0]["outputs"], [j["outputs"][1]])
+            self.assertEqual(st.public()[0]["checks"][0]["score"], 97)
+            self.assertEqual(st.remove_outputs([j["outputs"][1]]), 1)
+            self.assertEqual(st.public(), [])                              # hết ảnh → bỏ luôn việc đó
         finally:
             for k, v in zip(("HOME", "USERPROFILE"), old):
                 if v is None:
