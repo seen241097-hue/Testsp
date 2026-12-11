@@ -1434,6 +1434,7 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 #bpanel .bi .m{color:#9aa0a6;font-size:12px;margin:2px 0 0;padding:0}#bpanel .bi .f{margin:0;padding:0}.dots{display:flex;align-items:center;gap:0;margin-top:6px}.dots i{width:9px;height:9px;border-radius:50%;background:#3a3d43;display:inline-block}
 .dots b{height:2px;width:18px;background:#3a3d43;display:inline-block}.dots i.done,.dots b.done{background:#4cc38a}.dots i.doing{background:#8ab4ff;box-shadow:0 0 0 3px rgba(138,180,255,.25)}.dots i.error{background:#ff7b72}
 #bpanel .bf{display:flex;gap:8px;padding:8px 12px 12px;border-top:1px solid #26282d}
+#swarn{position:fixed;left:50%;transform:translateX(-50%);top:10px;z-index:950;background:#3a1416;border:1px solid #e5484d;color:#ffd7d8;border-radius:10px;padding:9px 14px;font-size:13px;max-width:760px;box-shadow:0 6px 18px rgba(0,0,0,.5)}#swarn b{color:#fff}
 #bpill{position:fixed;right:18px;bottom:18px;z-index:900;background:#1b1c20;border:1px solid #33363c;border-radius:22px;padding:9px 16px;font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.4)}
 .calstats{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}.calstats div{background:#1d1f23;border-radius:10px;padding:10px 12px}.calstats b{font-size:22px;display:block}
 .calstats .g b{color:#4cc38a}.calstats .r b{color:#ff7b72}.calstats .o b{color:#e8a33d}.calstats span{color:#9aa0a6;font-size:12.5px}
@@ -1870,7 +1871,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div id="us_list" style="margin-top:10px"></div>
  </div>
 </div>
-<div id="bpanel" class="hide"></div><div id="bpill" class="hide"></div>
+<div id="bpanel" class="hide"></div><div id="bpill" class="hide"></div><div id="swarn" class="hide"></div>
 <div id="v_ag" class="hide">
  <div class="note" style="margin:0 0 14px" id="agnote"></div>
  <div class="ag" id="aglist"></div>
@@ -2133,7 +2134,7 @@ function renderFb(){const d=F.data;if(!d)return;
     $("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
   $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
   fillSelects(d);if(vis("fb_mgr"))renderMgr(d);if(vis("fb_groups"))renderGroups(d);if(vis("fb_staff"))renderStaff(d);if(vis("fb_post"))renderPost(d);
-  if(vis("fb_sched"))renderSched(d);if(vis("fb_plan")){if(!F.planAt||Date.now()-F.planAt>5000){F.planAt=Date.now();loadPlan()}else renderPlan()}if(vis("fb_prog"))renderProg(d);if(vis("fb_cal"))calRender(d);bpRender(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
+  if(vis("fb_sched"))renderSched(d);if(vis("fb_plan")){if(!F.planAt||Date.now()-F.planAt>5000){F.planAt=Date.now();loadPlan()}else renderPlan()}if(vis("fb_prog"))renderProg(d);if(vis("fb_cal"))calRender(d);bpRender(d);swRender(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
 }
 function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">${p.picture?`<img src="${esc(p.picture)}" referrerpolicy="no-referrer">`:'<img>'}
  <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token||p.method==="browser"?"":'<span class="badge no">Mất token</span>'}</h3>
@@ -2190,6 +2191,12 @@ function tgRender(d){const b=$("tg_body");let h="";
    try{tgRender(await fbpost("telegram/token",{token:t}))}catch(e){$("tg_save").disabled=false}};
  ["tg_on","tg_story"].forEach(k=>{if($(k))$(k).onchange=async()=>tgRender(await fbpost("telegram/opts",{[k]:$(k).checked}))})}
 window.tgDo=async a=>{if(a==="remove"&&!confirm("Xoá bot Telegram khỏi app? (Có thể thêm lại bằng mã bot)"))return;const d=await fbpost("telegram/"+a,{});if(a==="test")alert("Đã gửi tin thử – kiểm tra Telegram");tgRender(d)};
+function swRender(d){const now=d.now_full||"";const it=(d.queue||[]).filter(q=>q.status==="Đã duyệt – chờ đăng"&&q.fb_sched_fail&&q.scheduled_at);
+  const el=$("swarn");if(!it.length||sessionStorage.getItem("sw_x")===String(it.length)){el.classList.add("hide");return}
+  const ts=[...new Set(it.map(q=>q.scheduled_at.slice(11,16)+" "+q.scheduled_at.slice(8,10)+"/"+q.scheduled_at.slice(5,7)))].sort();
+  el.innerHTML=`⚠ <b>${it.length} bài KHÔNG hẹn được trên Facebook</b> – app phải tự đăng, <b>cần mở máy + app</b> lúc ${esc(ts.slice(0,6).join(", "))}${ts.length>6?"…":""}.
+   <span class="muted">Lý do: ${esc(it[0].fb_sched_fail.slice(0,120))}</span> <a href="#" onclick="sessionStorage.setItem('sw_x','${it.length}');$('swarn').classList.add('hide');return false" style="color:#ffd7d8;margin-left:6px">Ẩn</a>`;
+  el.classList.remove("hide")}
 window.fbStory=async id=>{const r=await fbpost("items/story",{ids:[id]});if(r&&r.error)alert(r.error);loadFb()};
 function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==="Đã hẹn trên Facebook"||q.status==="Đang đăng"||q.status==="Đang viết nội dung";
  return `<div class="qi" data-id="${id}"><div>${locked?"":`<label class="chk" style="margin:0 0 6px;font-size:13px"><input type="checkbox" data-qs="${id}" ${F.qsel.has(q.id)?"checked":""}> Chọn bài này</label>`}<input id="qt_${id}" value="${esc(q.title)}" placeholder="Tiêu đề video" ${locked?"disabled":""}>

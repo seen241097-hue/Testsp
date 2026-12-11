@@ -32,6 +32,9 @@ def pick_variant(gen: dict, page_id: str) -> dict:
     return {**gen, "caption": opts[i], "variant": i}
 
 
+# lỗi quyền của Facebook khi hẹn Reels qua API → chuyển sang hẹn dạng video bài viết
+PERM_RE = re.compile(r"\(#(10|200|3)\)|permission|không có quyền|not authorized|capability", re.I)
+
 class Poster:
     def __init__(self, store: Store, graph: Graph | None = None, writer=None, sheet_logger=None,
                  user: str = "", sleep=time.sleep, browser=None):
@@ -284,8 +287,10 @@ class Poster:
         n = 0
         with self.busy:
             cands = []
+            retry_perm = self.store.data["settings"].get("reel_sched_fallback", True)
             for q in [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED and q.get("scheduled_at")
-                      and not q.get("fb_sched_fail")]:
+                      and (not q.get("fb_sched_fail") or (retry_perm and PERM_RE.search(q["fb_sched_fail"])
+                                                          and not q.get("fb_sched_retried")))]:
                 page = self.store.data["pages"].get(q["page_id"]) or {}
                 kind = q.get("post_type") or page.get("post_type") or "reel"
                 if page.get("method") != "browser" or not page.get("browser_account"):
@@ -311,8 +316,27 @@ class Poster:
                 cur = self.store.get_item(q["id"])
                 if not cur or cur["status"] != ST_APPROVED or not Path(cur["path"]).exists():
                     continue
+                if cur.get("fb_sched_fail"):            # lần trước bị từ chối quyền Reels → thử lại 1 lần bằng cách mới
+                    self.store.update_item(cur["id"], fb_sched_retried=True, fb_sched_fail="")
                 n += self._fb_schedule_one(cur, page, br, t)
+            self._warn_app_side([q["id"] for q in cands])
         return n
+
+    def _warn_app_side(self, ids: list[str]):
+        """Báo (Telegram + nhật ký) khi có bài KHÔNG hẹn được trên Facebook → phải mở máy lúc tới giờ."""
+        items = [self.store.get_item(i) for i in ids]
+        items = [q for q in items if q and q["status"] == ST_APPROVED and q.get("fb_sched_fail")]
+        if not items:
+            return
+        times = sorted({q["scheduled_at"][11:16] + " " + q["scheduled_at"][8:10] + "/" + q["scheduled_at"][5:7] for q in items})
+        why = items[0]["fb_sched_fail"][:160]
+        text = (f"⚠️ <b>{len(items)} bài KHÔNG hẹn được trên Facebook</b>\nCác bài này app phải tự đăng → "
+                f"<b>cần mở máy + app</b> lúc: {', '.join(times[:12])}{'…' if len(times) > 12 else ''}\n❗ {why}")
+        for h in list(self.store.hooks):
+            try:
+                h("text", {"text": text})
+            except Exception:  # noqa: BLE001
+                pass
 
     def _fb_schedule_one(self, item: dict, page: dict, br, t) -> int:
         acc = self.store.data["accounts"].get(page["browser_account"]) or {}
@@ -326,18 +350,38 @@ class Poster:
         self.store.update_item(item["id"], status=ST_POSTING, error="")
         self.store.set_step(item["id"], "hen", "doing", f"Tải lên trước rồi hẹn {t:%H:%M} trên Facebook")
         kind = item.get("post_type") or page.get("post_type") or "reel"
+        S = self.store.data["settings"]
+        denied = (S.get("reel_sched_denied") or {}).get(page["browser_account"], 0)
+        as_video = kind == "reel" and S.get("reel_sched_fallback", True) and time.time() - float(denied or 0) < 7 * 86400
         try:
-            if kind == "reel":
-                res = br.post_reel_api(key, page["id"], item["path"], item.get("caption") or "",
-                                       page_token=self.store.page_token(page["id"]) or "", progress=progress,
-                                       schedule_ts=int(t.timestamp()))
-            else:
+            if kind == "reel" and not as_video:
+                try:
+                    res = br.post_reel_api(key, page["id"], item["path"], item.get("caption") or "",
+                                           page_token=self.store.page_token(page["id"]) or "", progress=progress,
+                                           schedule_ts=int(t.timestamp()))
+                except Exception as e:  # noqa: BLE001
+                    # Facebook không cho tài khoản này hẹn Reels qua API → hẹn dạng video bài viết (vẫn do Facebook tự đăng)
+                    if sent["finish"] or not S.get("reel_sched_fallback", True) or not PERM_RE.search(str(e)):
+                        raise
+                    with self.store.lock:
+                        S.setdefault("reel_sched_denied", {})[page["browser_account"]] = time.time()
+                        self.store.save()
+                    self._event(f"{page['name']}: Facebook không cho hẹn Reels ({str(e)[:80]}) → chuyển sang hẹn dạng video bài viết")
+                    as_video = True
+            if as_video:
+                self.store.set_step(item["id"], "hen", "doing", f"Facebook không cho hẹn Reels → hẹn dạng video bài viết lúc {t:%H:%M}")
+            if kind != "reel" or as_video:
                 res = br.post_video_cta(key, page["id"], item["path"], item.get("caption") or "", item.get("title") or "",
                                         page_token=self.store.page_token(page["id"]) or "", progress=progress,
                                         cta=bool(self.store.data["settings"].get("msg_button", True)),
                                         schedule_ts=int(t.timestamp()))
             self.store.mark_posted(item, res.get("video_id", ""), res.get("url", ""), self.user, status=ST_FBSCHED)
-            self._event(f"{page['name']}: đã hẹn {item['file']} lúc {t:%H:%M %d/%m} trên Facebook (Facebook tự đăng)")
+            if as_video:
+                self.store.update_item(item["id"], sched_as="video")
+                self.store.set_step(item["id"], "hen", "done", f"Đã hẹn {t:%H:%M} trên Facebook dạng video bài viết "
+                                    "(Facebook không cho hẹn Reels) – máy tắt vẫn đăng")
+            self._event(f"{page['name']}: đã hẹn {item['file']} lúc {t:%H:%M %d/%m} trên Facebook (Facebook tự đăng)"
+                        + (" – dạng video bài viết" if as_video else ""))
             if self.story_on():
                 self.store.update_item(item["id"], story={"st": "wait", "due": f"{t:%Y-%m-%d %H:%M}", "tries": 0})
                 self.store.set_step(item["id"], "story", "wait",

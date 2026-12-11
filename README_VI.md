@@ -394,3 +394,10 @@ tests/                       kiểm thử
 - Khóa AI Muse đi theo file "Xuất cấu hình" cho nhân viên.
 - **Ảnh đã chỉnh**: tick từng ảnh hoặc **Chọn tất cả** → ✎ Chỉnh tiếp ảnh đã chọn / 📁 Lưu ảnh đã chọn vào thư mục… / 🗑 Xoá ảnh đã chọn.
 - Ô ảnh cần chỉnh có nút **Bỏ hết ảnh** khi có từ 2 ảnh.
+
+## Hẹn Reels bị Facebook từ chối quyền (1.3.63)
+
+- Một số tài khoản bị Facebook trả `(#10) Permission Denied` khi hẹn Reels qua API → trước đây app chuyển sang tự đăng (cần mở máy).
+- Từ 1.3.63: gặp lỗi quyền này, app **hẹn trên Facebook dạng video bài viết** (kèm nút Gửi tin nhắn) → Facebook tự đăng, tắt máy được. App nhớ tài khoản bị từ chối 7 ngày nên các bài sau đi thẳng cách này.
+- Bài đã bị từ chối ở bản cũ (còn giờ hẹn phía trước) được hẹn lại tự động 1 lần.
+- Bài nào vẫn không hẹn được trên Facebook: hiện **cảnh báo đỏ** đầu màn hình + gửi **Telegram** "N bài KHÔNG hẹn được trên Facebook – cần mở máy lúc …".

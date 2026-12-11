@@ -133,6 +133,10 @@ class Telegram:
 
     def notify(self, kind: str, item: dict):
         """Gọi từ kho Facebook khi bài chuyển sang Lỗi / Story lỗi hẳn – chỉ xếp hàng, không chặn."""
+        if kind == "text":
+            if self.enabled():
+                self.q.put((kind, dict(item)))
+            return
         if self.enabled() and (kind != "story" or self.S.get("tg_story", True)):
             self.q.put((kind, dict(item)))
 
@@ -142,6 +146,8 @@ class Telegram:
     def _msg(self, kind: str, it: dict) -> tuple[str, list]:
         page, f = _esc(self._page(it)), _esc(it.get("file"))
         when = it.get("scheduled_at") or ""
+        if kind == "text":
+            return it.get("text", ""), []
         if kind == "story":
             err = _esc((it.get("story") or {}).get("err") or "")
             return (f"⚠️ <b>Story lỗi</b>\n📄 Page: <b>{page}</b>\n🎬 {f}\n❗ {err[:600]}",

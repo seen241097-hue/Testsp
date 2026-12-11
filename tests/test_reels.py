@@ -185,6 +185,64 @@ class TestReelsFlow(Base):
         self.assertEqual((a["status"], a["steps"]["hen"]["st"]), (ST_APPROVED, "error"))
         self.assertTrue(a.get("fb_sched_fail"))
 
+    def test_reel_permission_denied_falls_back_to_fb_video_schedule(self):
+        """Facebook từ chối hẹn Reels ((#10) Permission Denied) → vẫn hẹn trên Facebook dạng video bài viết (máy tắt vẫn đăng)."""
+        from datetime import timedelta
+        from scout.util import now_vn
+        d1 = self.root / "rp"
+        d1.mkdir(parents=True)
+        for i in range(4):
+            make_video(d1, f"r{i}.mp4", f"r{i}".encode() * 900)
+        self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="reel")
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=9, fb_schedule=False, story=False)
+
+        class DenyReels(FakeBrowser):
+            def __init__(self):
+                super().__init__()
+                self.reel_calls, self.cta, self.cta_fail = 0, [], False
+
+            def post_reel_api(self, key, page_id, video, caption, page_token="", progress=None, schedule_ts=0):
+                self.reel_calls += 1
+                raise fbb.BrowserError("Facebook từ chối: (#10) Permission Denied")
+
+            def post_video_cta(self, key, page_id, video, caption, title="", page_token="", progress=None, cta=True, schedule_ts=0):
+                if self.cta_fail:
+                    raise fbb.BrowserError("Không lấy được quyền đăng của Page")
+                self.cta.append((Path(video).name, schedule_ts, cta))
+                return {"url": "u", "video_id": "V"}
+        fb = DenyReels()
+        texts = []
+        self.st.hooks.append(lambda ev, q: texts.append(q.get("text")) if ev == "text" else None)
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
+        later = (now_vn() + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")
+        poster.batch(["501"], 3, caption_mode="original", publish=True, schedule_start=later, schedule_every=60)
+        q = sorted(self.st.data["queue"], key=lambda x: x["scheduled_at"])
+        # bài cũ đã bị từ chối quyền (bản trước) → được hẹn lại 1 lần bằng cách mới
+        self.st.update_item(q[2]["id"], fb_sched_fail="Facebook từ chối: (#10) Permission Denied")
+        self.st.data["settings"]["fb_schedule"] = True
+        self.assertEqual(poster.fb_schedule_pending(), 3)
+        self.assertEqual(fb.reel_calls, 1)                       # từ chối 1 lần → các bài sau đi thẳng dạng video
+        self.assertEqual(len(fb.cta), 3)
+        self.assertTrue(all(ts > 0 and cta for _, ts, cta in fb.cta))      # hẹn giờ thật trên Facebook + nút Gửi tin nhắn
+        for x in q:
+            it = self.st.get_item(x["id"])
+            self.assertEqual((it["status"], it.get("sched_as")), ("Đã hẹn trên Facebook", "video"))
+            self.assertIn("dạng video bài viết", it["steps"]["hen"]["note"])
+        self.assertEqual(texts, [])
+        # lỗi khác (không phải quyền) → app tự đăng, báo Telegram 1 tin tổng hợp
+        fb.cta_fail = True
+        poster.batch(["501"], 1, caption_mode="original", publish=True,
+                     schedule_start=(now_vn() + timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M"))
+        self.assertEqual(poster.fb_schedule_pending(), 0)
+        old_ids = {x["id"] for x in q}
+        z = next(x for x in self.st.data["queue"] if x["id"] not in old_ids)
+        self.assertEqual(z["status"], ST_APPROVED)
+        self.assertEqual(len(texts), 1)
+        self.assertIn("1 bài KHÔNG hẹn được trên Facebook", texts[0])
+        self.assertIn("cần mở máy", texts[0])
+        self.assertEqual(poster.fb_schedule_pending(), 0)        # không thử lại liên tục, không báo lặp
+        self.assertEqual(len(texts), 1)
+
     def test_story_always_with_post(self):
         from datetime import timedelta
         from scout.util import now_vn
