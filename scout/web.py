@@ -1460,7 +1460,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh AI Muse <span id="nimg" class="cnt"></span></a>
   <a data-nav="dltt"><i>⬇</i>Tải TikTok <span id="ndltt" class="cnt"></span></a><a data-nav="dldy"><i>⬇</i>Tải Douyin <span id="ndldy" class="cnt"></span></a>
  </nav>
- <div class="sidefoot"><a data-nav="set"><i>⚙</i>Cài đặt</a>
+ <div class="sidefoot"><a data-nav="tg"><i>📨</i>Thông báo Telegram</a><a data-nav="set"><i>⚙</i>Cài đặt</a>
   <div class="me"><span class="av" id="meav">?</span><div><b id="who">Chưa đặt tên</b><div class="muted" style="font-size:11px" id="mesub">MKT-TALLC · <span id="chname2" style="color:var(--acc);cursor:pointer">đổi tên</span></div>
    <div class="muted hide" style="font-size:11px" id="meauth"><span id="merole"></span> · <span id="mepw" style="color:var(--acc);cursor:pointer">đổi mật khẩu</span> · <span id="meout" style="color:#ff8a80;cursor:pointer">đăng xuất</span></div></div></div></div>
 </aside>
@@ -1654,16 +1654,16 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <div><label>Số bài tối đa mỗi Page mỗi ngày</label><input id="lm_max" type="number" min="0"><div class="muted">0 = không giới hạn. Bài vượt mức tự chuyển sang ngày sau.</div></div>
    <div><label>Giãn cách giữa hai lần đăng (giây) – nên 120–180</label><input id="lm_gap" type="number" min="0"></div>
    <div><label>Số phiên bản mô tả ChatGPT viết cho mỗi video (1–6)</label><input id="lm_var" type="number" min="1" max="6"><div class="muted">Mỗi Page nhận 1 phiên bản → cùng video nhưng chữ khác nhau giữa các Page.</div></div></div>
-  <label class="chk"><input type="checkbox" id="lm_jit"> Thời gian chờ ngẫu nhiên quanh mức giãn cách (60%–160%) cho nhịp đăng tự nhiên</label>
-  <label class="chk"><input type="checkbox" id="lm_shuf"> Đảo ngẫu nhiên thứ tự Page mỗi đợt / mỗi khung giờ</label>
-  <label class="chk"><input type="checkbox" id="lm_trash"> Video đã đăng thành công thì chuyển vào Thùng rác</label>
-  <label class="chk"><input type="checkbox" id="lm_vis"> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</label>
-  <label class="chk"><input type="checkbox" id="lm_msg"> Thêm dòng "📩 Nhắn tin cho shop: m.me/…" cuối mô tả</label>
-  <label class="chk"><input type="checkbox" id="lm_story"> <b>Bắt buộc đăng kèm Story</b>: mỗi video đăng lên Page cũng được đăng lên <b>Story</b> của Page (cùng lúc với bài). Facebook không cho hẹn giờ Story, nên với bài đã hẹn trên Facebook, app tự đăng Story đúng giờ hẹn – <b>cần mở app lúc đó</b> (app tắt thì Story được đăng bù khi mở lại, quá 12 giờ thì bỏ). Story cần video 3–90 giây, dọc 9:16.</label>
-  <label class="chk"><input type="checkbox" id="lm_fbs"> <b>Hẹn giờ thẳng trên Facebook</b>: bài hẹn giờ (Reels và Video dạng bài viết, hẹn ≥ 12 phút nữa) được tải lên ngay và đặt lịch trên Meta – <b>Facebook tự đăng, tắt máy được</b>.</label>
-  <label class="chk"><input type="checkbox" id="lm_btn"> Gắn nút <b>Gửi tin nhắn</b> (Messenger) dưới video – áp dụng cho <b>Video dạng bài viết</b> (Reels không có nút này)</label>
+  <label class="chk"><input type="checkbox" id="lm_jit"><span> Thời gian chờ ngẫu nhiên quanh mức giãn cách (60%–160%) cho nhịp đăng tự nhiên</span></label>
+  <label class="chk"><input type="checkbox" id="lm_shuf"><span> Đảo ngẫu nhiên thứ tự Page mỗi đợt / mỗi khung giờ</span></label>
+  <label class="chk"><input type="checkbox" id="lm_trash"><span> Video đã đăng thành công thì chuyển vào Thùng rác</span></label>
+  <label class="chk"><input type="checkbox" id="lm_vis"><span> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</span></label>
+  <label class="chk"><input type="checkbox" id="lm_msg"><span> Thêm dòng "📩 Nhắn tin cho shop: m.me/…" cuối mô tả</span></label>
+  <label class="chk"><input type="checkbox" id="lm_story"><span> <b>Bắt buộc đăng kèm Story</b>: mỗi video đăng lên Page cũng được đăng lên <b>Story</b> của Page (cùng lúc với bài). Facebook không cho hẹn giờ Story, nên với bài đã hẹn trên Facebook, app tự đăng Story đúng giờ hẹn – <b>cần mở app lúc đó</b> (app tắt thì Story được đăng bù khi mở lại, quá 12 giờ thì bỏ). Story cần video 3–90 giây, dọc 9:16.</span></label>
+  <label class="chk"><input type="checkbox" id="lm_fbs"><span> <b>Hẹn giờ thẳng trên Facebook</b>: bài hẹn giờ (Reels và Video dạng bài viết, hẹn ≥ 12 phút nữa) được tải lên ngay và đặt lịch trên Meta – <b>Facebook tự đăng, tắt máy được</b>.</span></label>
+  <label class="chk"><input type="checkbox" id="lm_btn"><span> Gắn nút <b>Gửi tin nhắn</b> (Messenger) dưới video – áp dụng cho <b>Video dạng bài viết</b> (Reels không có nút này)</span></label>
   <label class="chk"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label>
-  <label class="chk"><input type="checkbox" id="lm_money"> Bỏ Page đang bật kiếm tiền khỏi đăng bài (không hiện ở Tạo bài đăng, lịch và Agent bỏ qua)</label>
+  <label class="chk"><input type="checkbox" id="lm_money"><span> Bỏ Page đang bật kiếm tiền khỏi đăng bài (không hiện ở Tạo bài đăng, lịch và Agent bỏ qua)</span></label>
   <button id="lm_save" style="width:auto;padding:9px 20px">Lưu</button>
   <div class="card" id="tgcard" style="margin-top:16px"><h2>📨 Thông báo Telegram</h2>
    <div class="muted" style="font-size:13px">Báo về Telegram khi <b>bài đăng bị lỗi</b> (và Story lỗi), kèm nút <b>🔁 Đăng lại</b> bấm ngay trên điện thoại. Mỗi máy dùng 1 bot riêng.</div>
@@ -1876,7 +1876,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  <div class="note" style="margin:0 0 14px" id="agnote"></div>
  <div class="ag" id="aglist"></div>
 </div>
-<div id="v_set" class="hide"><div class="grid">
+<div id="v_set" class="hide"><div class="card" style="margin-bottom:14px;display:flex;align-items:center;gap:12px"><div style="flex:1"><b>📨 Thông báo Telegram</b> <span class="muted" style="font-size:13px">– nhận báo bài đăng lỗi + nút 🔁 Đăng lại trên điện thoại</span></div><button style="width:auto;margin:0" onclick="nav('tg')">Kết nối Telegram</button></div><div class="grid">
 <section class="card">
   <h2>Khóa truy cập</h2>
   <label>Apify API token <span class="muted" id="s_apify"></span></label><input id="apify" type="password" placeholder="apify_api_…" autocomplete="off">
@@ -1926,7 +1926,7 @@ const $=id=>document.getElementById(id);
 const AUTH={st:null};
 (()=>{const _f=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _f(...a);
   if(r.status===401){try{const j=await r.clone().json();if(j.auth==="login"&&AUTH.st){AUTH.st.need_login=true;AUTH.st.user=null;authApply()}}catch(e){}}return r}})();
-const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users"};
+const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",tg:"post"};
 function authCan(key){const st=AUTH.st;if(!st||!st.enabled)return key!=="users"||true;if(!st.user)return false;return (st.user.perms||[]).includes(NAVPERM[key]||"")}
 function authFirst(){return [...document.querySelectorAll("[data-nav]")].map(a=>a.dataset.nav).find(k=>authCan(k))}
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -1951,7 +1951,9 @@ const NAV={
  s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},imged:{t:"Chỉnh ảnh bằng AI Muse",v:"imged"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
-function nav(key,sub){const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
+function nav(key,sub){if(key==="tg"){nav("post",3);document.querySelectorAll(".sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav==="tg"));
+  setTimeout(()=>{const c=$("tgcard");if(c){c.scrollIntoView({behavior:"smooth",block:"start"});c.style.outline="2px solid #2aabee";setTimeout(()=>c.style.outline="",2500)}},300);return}
+  const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
   if(AUTH.st&&AUTH.st.enabled&&AUTH.st.user&&!authCan(key)){const f=authFirst();if(f&&f!==key)return nav(f);}
   for(const v of ["vid","run","set","fb","ag","ads","dl","s1688","imged","users"])$("v_"+v).classList.toggle("hide",v!==n.v);
