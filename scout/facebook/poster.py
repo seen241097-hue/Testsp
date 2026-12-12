@@ -33,6 +33,12 @@ def pick_variant(gen: dict, page_id: str) -> dict:
 
 
 # lỗi quyền của Facebook khi hẹn Reels qua API → chuyển sang hẹn dạng video bài viết
+# Facebook tạm chặn vì thao tác quá nhanh → chờ rồi hẹn lại (không phải lỗi quyền)
+RATE_RE = re.compile(r"quá nhanh|tạm thời (đã )?bị chặn|temporarily blocked|going too fast|too fast|rate limit|"
+                     r"too many|\(#(4|17|32|368|613)\)|spam", re.I)
+RATE_WAIT_MIN = 45        # chờ sau khi bị chặn
+RATE_MAX_TRIES = 4        # số lần hẹn lại tối đa cho mỗi bài
+SCHED_GAP_S = 25          # nghỉ giữa 2 lần tải video lên (tránh bị Facebook chặn vì quá nhanh)
 PERM_RE = re.compile(r"\(#(10|200|3)\)|permission|không có quyền|not authorized|capability|Error loading application|OAuthException|Invalid OAuth|mã quyền", re.I)
 
 class Poster:
@@ -291,7 +297,9 @@ class Poster:
             retry_perm = self.store.data["settings"].get("reel_sched_fallback", True)
             for q in [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED and q.get("scheduled_at")
                       and (not q.get("fb_sched_fail") or (retry_perm and PERM_RE.search(q["fb_sched_fail"])
-                                                          and not q.get("fb_sched_retried")))]:
+                                                          and not RATE_RE.search(q["fb_sched_fail"])
+                                                          and not q.get("fb_sched_retried"))
+                           or (RATE_RE.search(q["fb_sched_fail"]) and int(q.get("fb_rate_tries") or 0) < RATE_MAX_TRIES))]:
                 page = self.store.data["pages"].get(q["page_id"]) or {}
                 kind = q.get("post_type") or page.get("post_type") or "reel"
                 if page.get("method") != "browser" or not page.get("browser_account"):
@@ -303,7 +311,13 @@ class Poster:
                     cands.append(q)
             # theo thứ tự app đăng đã chọn ở bước Lịch đăng (so le / hết Page này), bài khác theo giờ hẹn
             cands.sort(key=lambda q: (q.get("plan_at") or q["scheduled_at"], q.get("seq") or 0, q["scheduled_at"]))
+            rate = self.store.data["settings"].setdefault("fb_rate_until", {})
+            ts_now = (fixed_now or now_vn()).timestamp()
+            cands = [q for q in cands if rate.get((self.store.data["pages"].get(q["page_id"]) or {}).get("browser_account"), 0) <= ts_now]
+            if not cands:
+                return 0
             self._batch([q["id"] for q in cands], "hen")
+            uploaded = 0
             for q in cands:
                 page = self.store.data["pages"].get(q["page_id"]) or {}
                 kind = q.get("post_type") or page.get("post_type") or "reel"
@@ -318,9 +332,27 @@ class Poster:
                 cur = self.store.get_item(q["id"])
                 if not cur or cur["status"] != ST_APPROVED or not Path(cur["path"]).exists():
                     continue
-                if cur.get("fb_sched_fail"):            # lần trước bị từ chối quyền Reels → thử lại 1 lần bằng cách mới
-                    self.store.update_item(cur["id"], fb_sched_retried=True, fb_sched_fail="")
+                acc = page["browser_account"]
+                if rate.get(acc, 0) > (fixed_now or now_vn()).timestamp():
+                    continue                     # tài khoản đang bị Facebook tạm chặn → để lượt sau (sau thời gian chờ)
+                if cur.get("fb_sched_fail"):
+                    if RATE_RE.search(cur["fb_sched_fail"]):     # bị chặn vì quá nhanh → hẹn lại sau khi chờ
+                        self.store.update_item(cur["id"], fb_rate_tries=int(cur.get("fb_rate_tries") or 0) + 1, fb_sched_fail="")
+                    else:                                        # lần trước bị từ chối quyền → thử lại 1 lần bằng cách mới
+                        self.store.update_item(cur["id"], fb_sched_retried=True, fb_sched_fail="")
+                if uploaded and not fixed_now and self.due_scheduled():
+                    break                        # có bài tới giờ đăng → nhường cho việc đăng, lượt sau hẹn tiếp
+                if uploaded and not fixed_now:
+                    self.sleep(int(self.store.data["settings"].get("sched_gap_s", SCHED_GAP_S)))
+                uploaded += 1
                 n += self._fb_schedule_one(cur, page, br, t)
+                last = self.store.get_item(cur["id"]) or {}
+                if RATE_RE.search(last.get("fb_sched_fail") or ""):
+                    with self.store.lock:
+                        rate[acc] = (fixed_now or now_vn()).timestamp() + RATE_WAIT_MIN * 60
+                        self.store.save()
+                    self._event(f"Facebook tạm chặn tài khoản {acc} vì hẹn quá nhanh → nghỉ {RATE_WAIT_MIN} phút rồi tự hẹn "
+                                "tiếp các bài còn lại (bài nào sát giờ thì app tự đăng đúng giờ)", "LỖI")
             self._warn_app_side([q["id"] for q in cands])
         return n
 
@@ -332,6 +364,8 @@ class Poster:
             return
         times = sorted({q["scheduled_at"][11:16] + " " + q["scheduled_at"][8:10] + "/" + q["scheduled_at"][5:7] for q in items})
         why = items[0]["fb_sched_fail"][:160]
+        if all(RATE_RE.search(q["fb_sched_fail"]) for q in items):
+            why += f" → app tự hẹn lại sau {RATE_WAIT_MIN} phút, bài nào không kịp thì app tự đăng đúng giờ"
         text = (f"⚠️ <b>{len(items)} bài KHÔNG hẹn được trên Facebook</b>\nCác bài này app phải tự đăng → "
                 f"<b>cần mở máy + app</b> lúc: {', '.join(times[:12])}{'…' if len(times) > 12 else ''}\n❗ {why}")
         for h in list(self.store.hooks):
@@ -396,6 +430,10 @@ class Poster:
                                        f"Nội dung đã lên lịch trước khi hẹn lại ({e})")
                 return 0
             self.store.update_item(item["id"], status=ST_APPROVED, fb_sched_fail=str(e)[:300])
+            if RATE_RE.search(str(e)):
+                self.store.set_step(item["id"], "hen", "wait", f"Facebook tạm chặn vì hẹn quá nhanh – app chờ {RATE_WAIT_MIN} phút rồi "
+                                    f"tự hẹn lại (nếu không kịp, app tự đăng lúc {t:%H:%M})")
+                return 0
             self.store.set_step(item["id"], "hen", "error", f"Không hẹn được trên Facebook ({str(e)[:120]}) – app sẽ tự đăng lúc "
                                 f"{t:%H:%M}, cần để máy mở")
             self._event(f"{page['name']}: không hẹn được {item['file']} trên Facebook – {e}. App tự đăng đúng giờ.", "LỖI")

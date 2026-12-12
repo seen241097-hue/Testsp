@@ -243,6 +243,41 @@ class TestReelsFlow(Base):
         self.assertEqual(poster.fb_schedule_pending(), 0)        # không thử lại liên tục, không báo lặp
         self.assertEqual(len(texts), 1)
 
+    def test_rate_block_pauses_then_reschedules(self):
+        """Facebook chặn tạm vì hẹn quá nhanh → dừng tài khoản đó, chờ rồi tự hẹn tiếp các bài còn lại."""
+        from datetime import timedelta
+        from scout.util import now_vn
+        d1 = self.root / "rt"
+        d1.mkdir(parents=True)
+        for i in range(4):
+            make_video(d1, f"t{i}.mp4", f"t{i}".encode() * 900)
+        self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="video")
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=9, fb_schedule=False, story=False)
+
+        class Rate(FakeBrowser):
+            calls, block = 0, True
+
+            def post_video_cta(self, key, page_id, video, caption, title="", page_token="", progress=None, cta=True, schedule_ts=0):
+                Rate.calls += 1
+                if self.block and Rate.calls == 2:
+                    raise fbb.BrowserError("Facebook từ chối: Có vẻ như bạn đang dùng nhầm tính năng này do sử dụng quá nhanh. "
+                                           "Bạn tạm thời đã bị chặn sử dụng nó.")
+                return {"url": "u", "video_id": "V"}
+        fb = Rate()
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
+        poster.batch(["501"], 4, caption_mode="original", publish=True,
+                     schedule_start=(now_vn() + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M"), schedule_every=60)
+        self.st.data["settings"]["fb_schedule"] = True
+        t0 = now_vn()
+        self.assertEqual(poster.fb_schedule_pending(now=t0), 1)
+        self.assertEqual(Rate.calls, 2)                               # dừng ngay khi bị chặn, không dội tiếp
+        q = sorted(self.st.data["queue"], key=lambda x: x["scheduled_at"])
+        self.assertEqual(self.st.get_item(q[1]["id"])["steps"]["hen"]["st"], "wait")
+        self.assertEqual(poster.fb_schedule_pending(now=t0 + timedelta(minutes=10)), 0)   # còn trong thời gian chờ
+        self.assertEqual(Rate.calls, 2)
+        self.assertEqual(poster.fb_schedule_pending(now=t0 + timedelta(minutes=50)), 3)   # hết chờ → hẹn tiếp cả bài bị chặn
+        self.assertTrue(all(self.st.get_item(x["id"])["status"] == "Đã hẹn trên Facebook" for x in q))
+
     def test_story_always_with_post(self):
         from datetime import timedelta
         from scout.util import now_vn

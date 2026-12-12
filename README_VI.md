@@ -454,3 +454,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.71 – Sửa lỗi "Error loading application" khi hẹn bài
 - Khi hẹn video/Reels/Story, đọc hoặc gửi tin nhắn Page, app **thử lần lượt mọi mã quyền** lấy được (mã đã lưu, Trang, Business Suite, Ads Manager, Lịch nội dung, Creator Studio). Mã nào thuộc ứng dụng Facebook bị từ chối ("Error loading application", #10, OAuth…) thì chuyển sang mã sau.
 - Bài đã hỏng vì lỗi này được tự hẹn lại lên Facebook **1 lần** sau khi cập nhật.
+
+## v1.3.72 – Facebook chặn tạm vì hẹn quá nhanh
+- Khi Facebook báo "sử dụng quá nhanh / tạm thời bị chặn", app **dừng hẹn ngay** với tài khoản đó, nghỉ 45 phút rồi tự hẹn tiếp các bài còn lại (mỗi bài thử tối đa 4 lần). Bài nào không kịp thì app tự đăng đúng giờ.
+- Nghỉ 25 giây giữa 2 lần tải video lên để không bị chặn; nhường ngay cho việc đăng nếu có bài tới giờ.
