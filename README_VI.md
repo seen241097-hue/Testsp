@@ -450,3 +450,7 @@ tests/                       kiểm thử
 - Dùng quyền Page của tài khoản Facebook trong app (Graph API). Facebook chỉ cho trả lời trong 24 giờ kể từ tin cuối của khách.
 
 Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
+
+## v1.3.71 – Sửa lỗi "Error loading application" khi hẹn bài
+- Khi hẹn video/Reels/Story, đọc hoặc gửi tin nhắn Page, app **thử lần lượt mọi mã quyền** lấy được (mã đã lưu, Trang, Business Suite, Ads Manager, Lịch nội dung, Creator Studio). Mã nào thuộc ứng dụng Facebook bị từ chối ("Error loading application", #10, OAuth…) thì chuyển sang mã sau.
+- Bài đã hỏng vì lỗi này được tự hẹn lại lên Facebook **1 lần** sau khi cập nhật.

@@ -1,0 +1,40 @@
+import pytest
+from scout.facebook.browser import BrowserWorker, BrowserError, APP_ERR_RE
+from scout.facebook.poster import PERM_RE
+
+
+def _bw(tokens):
+    bw = BrowserWorker.__new__(BrowserWorker)
+    bw._page_tokens = lambda page, pid, tok: iter(tokens)
+    return bw
+
+
+def test_tries_next_token_on_app_error():
+    tried = []
+
+    def start(tok):
+        tried.append(tok)
+        if tok != "good":
+            raise BrowserError("Facebook từ chối: Error loading application")
+        return {"video_id": "1"}
+    tok, res = _bw(["stale", "other", "good", "never"])._with_tokens(None, "p", "", start, "đăng bài")
+    assert tok == "good" and res["video_id"] == "1" and tried == ["stale", "other", "good"]
+
+
+def test_other_errors_stop_immediately():
+    def start(tok):
+        raise BrowserError("Facebook từ chối: video quá dài")
+    with pytest.raises(BrowserError, match="quá dài"):
+        _bw(["a", "b"])._with_tokens(None, "p", "", start, "x")
+
+
+def test_all_fail_reports_count():
+    def start(tok):
+        raise BrowserError("Facebook từ chối: Error loading application")
+    with pytest.raises(BrowserError, match="2 mã quyền"):
+        _bw(["a", "b"])._with_tokens(None, "p", "", start, "x")
+
+
+def test_patterns():
+    for m in ["Error loading application", "(#10) Permission Denied", "Invalid OAuth access token"]:
+        assert APP_ERR_RE.search(m) and PERM_RE.search(m)

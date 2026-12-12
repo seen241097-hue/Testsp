@@ -33,7 +33,7 @@ def pick_variant(gen: dict, page_id: str) -> dict:
 
 
 # lỗi quyền của Facebook khi hẹn Reels qua API → chuyển sang hẹn dạng video bài viết
-PERM_RE = re.compile(r"\(#(10|200|3)\)|permission|không có quyền|not authorized|capability", re.I)
+PERM_RE = re.compile(r"\(#(10|200|3)\)|permission|không có quyền|not authorized|capability|Error loading application|OAuthException|Invalid OAuth|mã quyền", re.I)
 
 class Poster:
     def __init__(self, store: Store, graph: Graph | None = None, writer=None, sheet_logger=None,

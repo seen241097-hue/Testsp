@@ -31,7 +31,11 @@ ADD_MEDIA_RE = re.compile(r"(Thêm ảnh\/video|Ảnh\/video|Thêm video|Add pho
 PAGES_URL = os.environ.get("SCOUT_FB_PAGES_URL", "https://business.facebook.com/content_management")
 ADS_URLS = ["https://adsmanager.facebook.com/adsmanager/manage/campaigns", "https://business.facebook.com/adsmanager/manage/campaigns"]
 TOKEN_URLS = [PAGES_URL, "https://business.facebook.com/latest/home", "https://business.facebook.com/business_locations",
-              "https://adsmanager.facebook.com/adsmanager/manage/campaigns"]
+              "https://adsmanager.facebook.com/adsmanager/manage/campaigns", "https://business.facebook.com/latest/content_calendar",
+              "https://www.facebook.com/creatorstudio/home"]
+# lỗi do ỨNG DỤNG của mã quyền (không phải do video/bài) → thử mã của ứng dụng khác
+APP_ERR_RE = re.compile(r"Error loading application|\(#10\)|\(#200\)|\(#3\)|permission|not authorized|OAuthException|"
+                        r"Invalid OAuth|Session has expired|application does not have|App not installed|Unsupported post request", re.I)
 HOME_URL = os.environ.get("SCOUT_FB_HOME", "https://www.facebook.com/")
 GRAPH = "https://graph.facebook.com/v21.0"
 PROFILE_URL = "https://www.facebook.com/profile.php?id={uid}"
@@ -410,6 +414,48 @@ class BrowserWorker:
                     return tok
         return ""
 
+    def _page_tokens(self, page, page_id: str, page_token: str = ""):
+        """Lần lượt các mã quyền Page lấy được (mã đã lưu, rồi mã từ từng trang Business Suite / Trang / Ads Manager).
+        Mỗi mã thuộc một ứng dụng Facebook khác nhau – ứng dụng này bị từ chối ('Error loading application', #10…)
+        thì thử mã sau."""
+        seen = set()
+        if page_token:
+            seen.add(page_token)
+            yield page_token
+        for url in TOKEN_URLS:
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                page.wait_for_timeout(3500)
+            except Exception:  # noqa: BLE001
+                continue
+            if "checkpoint" in page.url:
+                raise BrowserError("Facebook yêu cầu xác minh tài khoản (checkpoint) – bấm 'Hiện trình duyệt' để xử lý",
+                                   self._shot(page, "checkpoint"))
+            if BLOCK_RE.search(page.url):
+                continue
+            for utok in dict.fromkeys(re.findall(r"(EAA[A-Za-z0-9]{30,})", page.content())):
+                if utok in seen:
+                    continue
+                seen.add(utok)
+                ptok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
+                if ptok and ptok not in seen:
+                    seen.add(ptok)
+                    yield ptok
+
+    def _with_tokens(self, page, page_id: str, page_token: str, start_fn, what: str):
+        """Gọi start_fn(tok) với từng mã cho tới khi Facebook nhận. Trả về (tok, kết quả)."""
+        errs = []
+        for tok in self._page_tokens(page, page_id, page_token):
+            try:
+                return tok, start_fn(tok)
+            except BrowserError as e:
+                errs.append(str(e))
+                if not APP_ERR_RE.search(str(e)):
+                    raise
+        if errs:
+            raise BrowserError(f"{errs[-1]} (đã thử {len(errs)} mã quyền khác nhau)")
+        raise BrowserError(f"Không lấy được quyền {what} của Page (đăng nhập lại Facebook trong app)")
+
     def ads_token(self, key: str, headless: bool = True) -> dict:
         """Quyền đọc Trình quản lý quảng cáo từ phiên đăng nhập: {"token", "cookie", "ua"}.
         Mã của Ads Manager gắn với phiên trình duyệt → mọi lời gọi sau phải gửi kèm cookie phiên đó."""
@@ -547,25 +593,19 @@ class BrowserWorker:
             self._live_key = key
             try:
                 prog("tai", "doing", "Lấy mã đăng của Page từ phiên đăng nhập", sub="Lấy quyền đăng của Page")
-                tok = page_token
-                if not tok:
-                    utok = self._find_token(page)
-                    if not utok:
-                        raise BrowserError("Không lấy được quyền đăng của Page để gắn nút Gửi tin nhắn")
-                    tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
-                if not tok:
-                    raise BrowserError("Tài khoản không có quyền đăng bài qua API cho Page này (thiếu mã Page)")
-                prog("tai", "done", "", sub="Lấy quyền đăng của Page")
                 url = f"{GRAPH}/{page_id}/videos"
                 size = Path(video).stat().st_size
+                T = {"tok": ""}
 
-                def post(form):
-                    r = page.request.post(url, multipart={**form, "access_token": tok}, timeout=600000)
+                def post(form, tok=None):
+                    r = page.request.post(url, multipart={**form, "access_token": tok or T["tok"]}, timeout=600000)
                     data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
                     if not r.ok or "error" in data:
                         raise BrowserError(f"Facebook từ chối: {(data.get('error') or {}).get('message') or r.status}")
                     return data
-                st = post({"upload_phase": "start", "file_size": str(size)})
+                T["tok"], st = self._with_tokens(page, page_id, page_token,
+                                                 lambda tok: post({"upload_phase": "start", "file_size": str(size)}, tok), "đăng bài")
+                prog("tai", "done", "", sub="Lấy quyền đăng của Page")
                 sess, vid = st["upload_session_id"], st.get("video_id", "")
                 a, b = int(st["start_offset"]), int(st["end_offset"])
                 with open(video, "rb") as fh:
@@ -617,23 +657,19 @@ class BrowserWorker:
             page = self._tab(ctx)
             try:
                 prog("tai", "doing", "Lấy mã đăng của Page từ phiên đăng nhập", sub="Lấy quyền đăng của Page")
-                tok = page_token
-                if not tok:
-                    utok = self._find_token(page)
-                    if not utok:
-                        raise BrowserError("Không lấy được quyền đăng của Page để hẹn Reels")
-                    tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
-                if not tok:
-                    raise BrowserError("Tài khoản không có quyền đăng Reels qua API cho Page này (thiếu mã Page)")
-                prog("tai", "done", "", sub="Lấy quyền đăng của Page")
+                T = {"tok": ""}
 
-                def call(url, form):
-                    r = page.request.post(url, form={**form, "access_token": tok}, timeout=600000)
+                def call(url, form, tok=None):
+                    r = page.request.post(url, form={**form, "access_token": tok or T["tok"]}, timeout=600000)
                     data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
                     if not r.ok or "error" in data or data.get("success") is False:
                         raise BrowserError(f"Facebook từ chối: {(data.get('error') or {}).get('message') or data or r.status}")
                     return data
-                st = call(f"{GRAPH}/{page_id}/video_reels", {"upload_phase": "start"})
+                T["tok"], st = self._with_tokens(page, page_id, page_token,
+                                                 lambda tok: call(f"{GRAPH}/{page_id}/video_reels", {"upload_phase": "start"}, tok),
+                                                 "đăng Reels")
+                tok = T["tok"]
+                prog("tai", "done", "", sub="Lấy quyền đăng của Page")
                 vid = st.get("video_id")
                 if not vid:
                     raise BrowserError(f"Facebook không cấp mã tải Reels: {st}")
@@ -687,15 +723,17 @@ class BrowserWorker:
             ctx = self._open(key, headless=True)
             page = self._tab(ctx)
             try:
-                tok = self._page_token_in(page, page_id, page_token)
-                url = (f"{GRAPH}/{page_id}/conversations?platform=messenger&limit={int(limit)}"
-                       "&fields=id,updated_time,unread_count,participants,messages.limit(8){id,message,from,created_time}"
-                       f"&access_token={tok}")
-                data = self._gget(page, url)
-                if data.get("error"):
-                    e = data["error"]
-                    e = (e.get("error") or e) if isinstance(e, dict) else {"message": str(e)}
-                    raise BrowserError(f"Facebook từ chối đọc tin nhắn: {e.get('message') or e}")
+                def read(tok):
+                    url = (f"{GRAPH}/{page_id}/conversations?platform=messenger&limit={int(limit)}"
+                           "&fields=id,updated_time,unread_count,participants,messages.limit(8){id,message,from,created_time}"
+                           f"&access_token={tok}")
+                    data = self._gget(page, url)
+                    if data.get("error"):
+                        e = data["error"]
+                        e = (e.get("error") or e) if isinstance(e, dict) else {"message": str(e)}
+                        raise BrowserError(f"Facebook từ chối đọc tin nhắn: {e.get('message') or e}")
+                    return data
+                _tok, data = self._with_tokens(page, page_id, page_token, read, "đọc tin nhắn")
                 out = []
                 for c in data.get("data") or []:
                     who = [p for p in ((c.get("participants") or {}).get("data") or []) if str(p.get("id")) != str(page_id)]
@@ -720,16 +758,18 @@ class BrowserWorker:
             ctx = self._open(key, headless=True)
             page = self._tab(ctx)
             try:
-                tok = self._page_token_in(page, page_id, page_token)
-                r = page.request.post(f"{GRAPH}/{page_id}/messages", form={
-                    "recipient": _json.dumps({"id": psid}), "message": _json.dumps({"text": text[:1900]}),
-                    "messaging_type": "RESPONSE", "access_token": tok}, timeout=60000)
-                data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
-                if not r.ok or "error" in data:
-                    msg = str((data.get("error") or {}).get("message") or data or r.status)
-                    if "24" in msg and ("window" in msg.lower() or "hour" in msg.lower()):
-                        msg += " – Facebook chỉ cho trả lời trong 24 giờ kể từ tin nhắn cuối của khách"
-                    raise BrowserError(f"Facebook chưa gửi được tin nhắn: {msg[:300]}")
+                def send(tok):
+                    r = page.request.post(f"{GRAPH}/{page_id}/messages", form={
+                        "recipient": _json.dumps({"id": psid}), "message": _json.dumps({"text": text[:1900]}),
+                        "messaging_type": "RESPONSE", "access_token": tok}, timeout=60000)
+                    data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
+                    if not r.ok or "error" in data:
+                        msg = str((data.get("error") or {}).get("message") or data or r.status)
+                        if "24" in msg and ("window" in msg.lower() or "hour" in msg.lower()):
+                            msg += " – Facebook chỉ cho trả lời trong 24 giờ kể từ tin nhắn cuối của khách"
+                        raise BrowserError(f"Facebook chưa gửi được tin nhắn: {msg[:300]}")
+                    return data
+                _tok, data = self._with_tokens(page, page_id, page_token, send, "gửi tin nhắn")
                 return {"message_id": data.get("message_id", ""), "recipient": data.get("recipient_id", psid)}
             finally:
                 self._close(key, ctx, page)
@@ -780,23 +820,19 @@ class BrowserWorker:
             page = self._tab(ctx)
             try:
                 prog("story", "doing", "", sub="Story: lấy quyền đăng của Page")
-                tok = page_token
-                if not tok:
-                    utok = self._find_token(page)
-                    if not utok:
-                        raise BrowserError("Không lấy được quyền đăng của Page để đăng Story")
-                    tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
-                if not tok:
-                    raise BrowserError("Tài khoản không có quyền đăng Story cho Page này (thiếu mã Page)")
-                prog("story", "done", "", sub="Story: lấy quyền đăng của Page")
+                T = {"tok": ""}
 
-                def call(url, form):
-                    r = page.request.post(url, form={**form, "access_token": tok}, timeout=600000)
+                def call(url, form, tok=None):
+                    r = page.request.post(url, form={**form, "access_token": tok or T["tok"]}, timeout=600000)
                     data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
                     if not r.ok or "error" in data or data.get("success") is False:
                         raise BrowserError(f"Facebook từ chối Story: {(data.get('error') or {}).get('message') or data or r.status}")
                     return data
-                st = call(f"{GRAPH}/{page_id}/video_stories", {"upload_phase": "start"})
+                T["tok"], st = self._with_tokens(page, page_id, page_token,
+                                                 lambda tok: call(f"{GRAPH}/{page_id}/video_stories", {"upload_phase": "start"}, tok),
+                                                 "đăng Story")
+                tok = T["tok"]
+                prog("story", "done", "", sub="Story: lấy quyền đăng của Page")
                 vid = st.get("video_id")
                 if not vid:
                     raise BrowserError(f"Facebook không cấp mã tải Story: {st}")
