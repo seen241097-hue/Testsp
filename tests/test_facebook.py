@@ -226,7 +226,9 @@ class TestGeminiVideo(unittest.TestCase):
             if method == "DELETE":
                 return {}
             raise AssertionError(url)
-        out = content.GeminiVideo(key="k", transport=t, sleep=lambda s: None).write(v, {"name": "Shop"})
+        g = content.GeminiVideo(key="k", transport=t, sleep=lambda s: None)
+        g.INLINE_MAX = 1000                                                # video lớn → tải lên Files API
+        out = g.write(v, {"name": "Shop"})
         self.assertEqual(out["caption"], "C")
         self.assertEqual(calls[-1][0], "DELETE")                          # xóa video trên Gemini sau khi dùng
 

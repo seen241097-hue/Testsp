@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -37,9 +38,14 @@ def _http(url: str, headers: dict, body: dict, timeout: int = 300) -> tuple[int,
 def _hint(status: int, msg: str) -> str:
     if status == 401:
         return "Khóa OpenAI sai hoặc đã bị thu hồi – vào Cài đặt nhập lại khóa API (bắt đầu bằng sk-)"
-    if status == 429 and "quota" in msg.lower():
+    if status in (402, 429) and re.search(r"quota|credit|billing|insufficient", msg, re.I):
         return "Tài khoản OpenAI API hết tiền/hạn mức – nạp thêm tại platform.openai.com → Billing (gói ChatGPT Plus không dùng cho API)"
     return msg
+
+
+def is_billing(msg: str) -> bool:
+    """Lỗi hết tiền / hết hạn mức: thử lại cũng vô ích → báo ngay."""
+    return bool(re.search(r"quota|credit|billing|insufficient|hết tiền", msg or "", re.I))
 
 
 class OpenAIChat:
@@ -83,7 +89,11 @@ class OpenAIChat:
                     return data["choices"][0]["message"]
                 msg = (data.get("error") or {}).get("message", "") or f"HTTP {status}"
                 last = _hint(status, msg)
-                if status in (429, 500, 502, 503, 599) and "quota" not in msg.lower() and attempt < 2:
+                if status == 400 and "reasoning_effort" in body and re.search(r"reasoning", msg, re.I):
+                    body.pop("reasoning_effort", None)    # mẫu không hỗ trợ mức suy nghĩ → gọi lại không kèm
+                    extra.pop("reasoning_effort", None)
+                    continue
+                if status in (429, 500, 502, 503, 599) and not is_billing(msg) and attempt < 2:
                     self.sleep(3 * (attempt + 1))
                     continue
                 break

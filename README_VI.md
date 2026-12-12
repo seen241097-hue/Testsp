@@ -426,3 +426,11 @@ tests/                       kiểm thử
    - **Xếp lịch N Reels** / **Đăng ngay N Reels** tạo đúng các bài đã xem; **Chỉ tạo hàng chờ** để duyệt trước.
 
 **Lịch đăng (Quản lý bài)**: ô chọn từng bài + chọn tất cả; 🔁 Thử lại bài lỗi · ⏱ Dời lịch (phút, số âm = sớm hơn) · ⊘ Huỷ lịch · 🗑 Xoá khỏi danh sách. Bài đã hẹn trên Facebook: Dời lịch đổi giờ ngay trên Facebook, Huỷ lịch xoá bài hẹn trên Facebook (video dùng lại được). Lọc Hôm nay / Ngày mai / 7 ngày tới / 7 ngày qua / khoảng ngày, loại bài, sắp xếp.
+
+## Viết mô tả nhanh hơn (1.3.68)
+
+- Cài đặt → **AI viết mô tả bài đăng**: Tự động (ChatGPT; hết tiền/khóa lỗi thì tự chuyển Gemini 30 phút) / Luôn Gemini / Luôn ChatGPT.
+- ChatGPT hết tiền: báo ngay, không thử lại 3 lần; video đang viết được Gemini viết lại luôn.
+- ChatGPT: chụp khung hình và chép lời chạy cùng lúc; Chrome chụp khung hình mở sẵn (tự đóng sau 5 phút rảnh); 6 khung hình; mức suy nghĩ thấp.
+- Gemini: video ≤ 18MB gửi thẳng (không tải lên + chờ xử lý); video lớn vẫn tải lên như cũ nhưng kiểm tra trạng thái mỗi 2 giây.
+- Viết song song 4 video. Bước 2 của Tạo bài đăng hiện AI nào đang viết mô tả.

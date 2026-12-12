@@ -60,6 +60,15 @@ def _fb_bg(label: str, fn, *args):
     return True
 
 
+def _writer_status() -> dict:
+    try:
+        from .facebook import service as fbs
+        w = fbs.poster().writer
+        return w.status() if hasattr(w, "status") else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def _busy_msg() -> str:
     with FB_LOCK:
         jobs = sorted(FB_BUSY.items(), key=lambda kv: kv[1])
@@ -152,7 +161,8 @@ def _fb_payload():
                       "waiting": sum(1 for i in bitems if i["status"] in (ST_APPROVED, ST_REVIEW, ST_WRITING))},
             "browser": {"current": fbb.worker().current if fbb._worker else "", "pending": fbb._worker.pending() if fbb._worker else 0,
                         "missing": fbb.available()},
-            "gemini": bool(os.environ.get("GEMINI_API_KEY")), "now": time.strftime("%H:%M")}
+            "gemini": bool(os.environ.get("GEMINI_API_KEY")), "now": time.strftime("%H:%M"),
+            "writer": _writer_status()}
 
 
 VSTATE = {"running": False, "msg": "", "logs": [], "error": None, "platforms": {}, "started": 0.0}
@@ -318,7 +328,7 @@ def _settings_status():
     return {
         "apify": _mask(os.environ.get("APIFY_TOKEN")), "ai": _mask(os.environ.get("ANTHROPIC_API_KEY")),
         "gemini": _mask(os.environ.get("GEMINI_API_KEY")), "openai": _mask(os.environ.get("OPENAI_API_KEY")),
-        "muse": _mask(os.environ.get("META_API_KEY")), "vercel": _mask(os.environ.get("AI_GATEWAY_API_KEY")),
+        "muse": _mask(os.environ.get("META_API_KEY")), "caption_ai": os.environ.get("CAPTION_AI", "auto"), "vercel": _mask(os.environ.get("AI_GATEWAY_API_KEY")),
         "vercel_img": os.environ.get("VERCEL_IMG_MODEL", ""), "vercel_check": os.environ.get("VERCEL_CHECK_MODEL", ""),
         "openai_model": os.environ.get("OPENAI_MODEL", ""),
         "ai_provider": os.environ.get("SCOUT_AI_PROVIDER", "auto"), "ai_active": ai.provider(load_config(CFG_PATH)) or "",
@@ -1264,7 +1274,7 @@ class Handler(BaseHTTPRequestHandler):
         values = {
             "APIFY_TOKEN": body.get("apify"), "ANTHROPIC_API_KEY": body.get("ai"),
             "GEMINI_API_KEY": body.get("gemini"), "OPENAI_API_KEY": body.get("openai"),
-            "META_API_KEY": body.get("muse"), "AI_GATEWAY_API_KEY": body.get("vercel"),
+            "META_API_KEY": body.get("muse"), "CAPTION_AI": body.get("caption_ai"), "AI_GATEWAY_API_KEY": body.get("vercel"),
             "VERCEL_IMG_MODEL": body.get("vercel_img"), "VERCEL_CHECK_MODEL": body.get("vercel_check"), "OPENAI_MODEL": body.get("openai_model"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
             "GOOGLE_SHEET_ID": _sheet_id(body.get("sheet_id")), "SCOUT_SINK": body.get("sink"),
         }
@@ -1283,7 +1293,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "settings": _settings_status()})
 
 
-SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "META_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_IMG_MODEL", "VERCEL_CHECK_MODEL", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
+SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "CAPTION_AI", "META_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_IMG_MODEL", "VERCEL_CHECK_MODEL", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
 
 
 def export_config() -> dict:
@@ -1763,7 +1773,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
       <div class="muted" style="font-size:12.5px;margin-top:8px">Chỉ 1 khung giờ thì mọi video trong ngày lên cùng khung đó. Từ 2 khung trở lên, mỗi khung 1 video (hết khung thì sang ngày sau).<br>
        Giờ hẹn ≥ 12 phút nữa được đặt trong mục hẹn lịch của Facebook – tới giờ Facebook tự đăng, <b>không cần mở app</b>.</div></div>
      <div id="rp_nowbox" class="muted hide" style="font-size:13px;margin-top:10px">App đăng lần lượt từng bài ngay bây giờ, giãn cách theo cài đặt ở <b>Giới hạn đăng bài</b>. Cần để app mở tới khi đăng xong.</div>
-     <h2 style="margin-top:16px">Nội dung</h2>
+     <h2 style="margin-top:16px">Nội dung <span class="badge" id="rp_writer" style="font-weight:500"></span></h2>
      <div class="frow" style="margin-top:0;display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center"><span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select>
      <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">ChatGPT xem video và viết kịch bản mô tả</option></select></div></div>
     <div class="card"><h2 style="margin-top:0">Thứ tự app đăng</h2>
@@ -2068,6 +2078,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <option value="google/gemini-3-flash">Gemini 3 Flash</option></select></div></div>
   <label>AI Muse (Meta Model API) – <b>chỉnh ảnh sản phẩm</b> (dùng khi không có khóa Vercel) <span class="muted" id="s_muse"></span></label><input id="muse" type="password" placeholder="Khóa từ dev.meta.ai" autocomplete="off">
   <label>OpenAI (ChatGPT) API key – bộ não của 2 agent, trả phí theo lượt dùng <span class="muted" id="s_oai"></span></label><input id="oai" type="password" placeholder="sk-…" autocomplete="off">
+  <label>AI viết mô tả bài đăng</label><select id="capai"><option value="auto">Tự động – ChatGPT; ChatGPT hết tiền/khóa lỗi thì tự chuyển Gemini</option><option value="gemini">Luôn dùng Gemini (miễn phí, nhanh)</option><option value="openai">Luôn dùng ChatGPT</option></select>
   <label>Mẫu ChatGPT cho agent <span class="muted">(bỏ trống = gpt-5.4-mini, rẻ và đủ dùng)</span></label><input id="oaim" placeholder="gpt-5.4-mini">
   <label>Anthropic (Claude) API key – AI trả phí, không bắt buộc <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
   <label>AI dùng để nhận diện</label><select id="aiprov"><option value="auto">Tự động (có Claude thì dùng Claude, không thì Gemini)</option><option value="gemini">Luôn dùng Gemini (miễn phí)</option><option value="claude">Luôn dùng Claude</option></select>
@@ -2159,7 +2170,7 @@ document.querySelectorAll("[data-nav]").forEach(a=>a.onclick=e=>{e.preventDefaul
 $("chname2").onclick=e=>{e.preventDefault();$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
-  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("s_muse").textContent=s.muse?`(đã lưu ${s.muse})`:"(chưa có)";$("s_vercel").textContent=s.vercel?`(đã lưu ${s.vercel})`:"(chưa có)";$("vercel_img").value=s.vercel_img||"meta/muse-image-1.0";$("vercel_check").value=s.vercel_check||"anthropic/claude-haiku-5.5";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";
+  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("s_muse").textContent=s.muse?`(đã lưu ${s.muse})`:"(chưa có)";$("s_vercel").textContent=s.vercel?`(đã lưu ${s.vercel})`:"(chưa có)";$("vercel_img").value=s.vercel_img||"meta/muse-image-1.0";$("vercel_check").value=s.vercel_check||"anthropic/claude-haiku-5.5";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";$("capai").value=s.caption_ai||"auto";
   $("sheet").value=s.sheet_id||"";$("s_sa").innerHTML=s.sa_email?`Đã lưu. Chia sẻ Google Sheets cho: <b>${esc(s.sa_email)}</b>`:"Chưa có file service account.";
   if(s.sink)$("s_sink").value=s.sink;$("ddir").textContent=s.data_dir;
   $("who").textContent=s.user||"Chưa đặt tên";$("meav").textContent=(s.user||"?").trim().slice(0,1).toUpperCase();if(!s.user)$("namebox").classList.remove("hide");else $("namebox").classList.add("hide");
@@ -2177,7 +2188,7 @@ fetch("/api/config").then(r=>r.json()).then(c=>{
   if(!c.settings.apify&&c.run.mode!=="sample")$("mode").value="sample";
 });
 $("save").onclick=async()=>{
-  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,muse:$("muse").value,vercel:$("vercel").value,vercel_img:$("vercel_img").value,vercel_check:$("vercel_check").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
+  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,muse:$("muse").value,vercel:$("vercel").value,vercel_img:$("vercel_img").value,vercel_check:$("vercel_check").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,caption_ai:$("capai").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
   const f=$("sa").files[0];if(f)b.sa_json=await f.text();
   const r=await post("/api/settings",b);const j=await r.json();
   if(!r.ok){$("saved").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
@@ -2701,7 +2712,9 @@ async function rpPreview(){if(F.rpStep!==2)return;const seq=(F.rpSeq=(F.rpSeq||0
   $("rp_review").innerHTML='<div class="muted">Đang tính…</div>';
   let d;try{d=await fbpost("plan/preview",{page_ids:[...F.rp],per_page:Math.max(1,+$("rp_per").value||1),mode:F.rpMode,day:$("rp_day").value,times:F.rpTimes,order:F.rpOrder,post_type:$("rp_type").value})}catch(e){return}
   if(seq!==F.rpSeq||!d||d.error)return;F.rpPlan=d;rpReview()}
-function rpReview(){const d=F.rpPlan;if(!d)return;const fv=p=>"/api/fb/vfile?p="+encodeURIComponent(p);
+function rpWriterUI(){const w=(F.data&&F.data.writer)||{};const el=$("rp_writer");if(!el)return;
+  el.textContent=w.writer?("AI viết mô tả: "+w.writer+(w.gpt_dead?" (ChatGPT hết tiền – đang dùng Gemini)":"")):"Chưa có khóa AI viết mô tả";el.className="badge"+(w.writer?(w.gpt_dead?" mid":""):" bad");el.title=w.why||""}
+function rpReview(){rpWriterUI();const d=F.rpPlan;if(!d)return;const fv=p=>"/api/fb/vfile?p="+encodeURIComponent(p);
   $("rp_rvn").textContent=d.total;const np=d.pages.filter(p=>p.videos.length).length;
   $("rp_sum").textContent=`${np} Page · ${d.total} Reels`;
   $("rp_go").textContent=F.rpMode==="sched"?`🗓 Xếp lịch ${d.total} Reels`:`⚡ Đăng ngay ${d.total} Reels`;

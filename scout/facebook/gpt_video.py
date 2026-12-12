@@ -12,11 +12,13 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import time
+import threading
 import uuid
 from pathlib import Path
 
 from .. import ai
-from ..agents.openai_client import OpenAIChat, OpenAIError
+from ..agents.openai_client import OpenAIChat, OpenAIError, is_billing
 
 TRANSCRIBE_URL = "https://api.openai.com/v1/audio/transcriptions"
 TRANSCRIBE_MODELS = ["gpt-4o-mini-transcribe", "whisper-1"]
@@ -55,18 +57,21 @@ def extract_frames(path: str | Path, n: int = 8, worker=None) -> dict:
     ctype = "video/mp4"   # MOV/M4V thường cũng là H.264 – Chrome phát được khi gọi là mp4
 
     def run():
-        browser = None
-        last = None
-        for ch in ([w.channel] if w.channel not in ("auto", "") else ["chrome", None]):
-            try:
-                browser = w._pw.chromium.launch(**({"headless": True, "channel": ch} if ch else {"headless": True}))
-                break
-            except Exception as e:  # noqa: BLE001
-                last = e
-        if browser is None:
-            raise RuntimeError(f"Không mở được Google Chrome: {last}")
+        browser = getattr(w, "_media_browser", None)
+        if browser is None or not browser.is_connected():
+            browser, last = None, None
+            for ch in ([w.channel] if w.channel not in ("auto", "") else ["chrome", None]):
+                try:
+                    browser = w._pw.chromium.launch(**({"headless": True, "channel": ch} if ch else {"headless": True}))
+                    break
+                except Exception as e:  # noqa: BLE001
+                    last = e
+            if browser is None:
+                raise RuntimeError(f"Không mở được Google Chrome: {last}")
+            w._media_browser = browser          # giữ Chrome mở cho video sau (nhanh hơn), tự đóng khi rảnh 5 phút
+        w._media_used = time.time()
+        page = browser.new_page()
         try:
-            page = browser.new_page()
             page.route(f"{MEDIA_ORIGIN}/v", lambda r: r.fulfill(path=str(p), content_type=ctype))
             page.route(f"{MEDIA_ORIGIN}/", lambda r: r.fulfill(
                 body="<html><body><video id='v' muted playsinline preload='auto' src='/v'></video></body></html>",
@@ -74,11 +79,35 @@ def extract_frames(path: str | Path, n: int = 8, worker=None) -> dict:
             page.goto(f"{MEDIA_ORIGIN}/")
             return page.evaluate(FRAMES_JS, n)
         finally:
-            browser.close()
+            try:
+                page.close()
+            except Exception:  # noqa: BLE001
+                pass
+            _schedule_close(w)
     return w.call("Xem video (chụp khung hình)", run, timeout=300)
 
 
 _mw = None
+
+
+def _schedule_close(w, idle: int = 300):
+    """Đóng Chrome chụp khung hình khi không dùng 5 phút (chạy trên luồng của trình duyệt)."""
+    def later():
+        def close():
+            b = getattr(w, "_media_browser", None)
+            if b is not None and time.time() - getattr(w, "_media_used", 0) >= idle - 1:
+                try:
+                    b.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                w._media_browser = None
+        try:
+            w.call("Đóng Chrome chụp khung hình", close, timeout=60)
+        except Exception:  # noqa: BLE001
+            pass
+    t = threading.Timer(idle, later)
+    t.daemon = True
+    t.start()
 
 
 def _media_worker():
@@ -157,7 +186,7 @@ def variants_spec(n: int) -> str:
 class ChatGPTVideo:
     """Cùng giao diện với GeminiVideo: write(path, page, product_hint) → {title, caption, hashtags, ...}."""
 
-    def __init__(self, chat: OpenAIChat | None = None, frames_fn=None, transcribe_post=None, n_frames: int = 8,
+    def __init__(self, chat: OpenAIChat | None = None, frames_fn=None, transcribe_post=None, n_frames: int = 6,
                  variants: int = 0):
         self.variants = variants
         self.chat = chat or OpenAIChat()
@@ -188,14 +217,21 @@ class ChatGPTVideo:
     def write(self, path: Path, page: dict, product_hint: str = "") -> dict:
         path = Path(path)
         notes = []
-        try:
-            meta = self.frames_fn(path, self.n) or {}
-        except Exception as e:  # noqa: BLE001
-            meta, _ = {}, notes.append(f"không chụp được khung hình ({e})")
-        try:
-            transcript = self.transcribe(path)
-        except Exception as e:  # noqa: BLE001
-            transcript, _ = "", notes.append(f"không chép được lời ({e})")
+        # chụp khung hình và chép lời CÙNG LÚC (trước đây làm lần lượt)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_meta = ex.submit(self.frames_fn, path, self.n)
+            f_tr = ex.submit(self.transcribe, path)
+            try:
+                meta = f_meta.result() or {}
+            except Exception as e:  # noqa: BLE001
+                meta, _ = {}, notes.append(f"không chụp được khung hình ({e})")
+            try:
+                transcript = f_tr.result()
+            except Exception as e:  # noqa: BLE001
+                transcript, _ = "", notes.append(f"không chép được lời ({e})")
+                if is_billing(str(e)):
+                    raise OpenAIError(str(e)) from None     # hết tiền: báo ngay để chuyển sang Gemini
         original = ""
         for ext in (".txt", ".description"):
             if path.with_suffix(ext).exists():
@@ -209,7 +245,8 @@ class ChatGPTVideo:
         for f in frames:
             content.append({"type": "text", "text": f"Khung hình lúc {f['t']}s:"})
             content.append({"type": "image_url", "image_url": {"url": f["img"], "detail": "low"}})
-        msg = self.chat.chat([{"role": "user", "content": content}], None, response_format={"type": "json_object"})
+        msg = self.chat.chat([{"role": "user", "content": content}], None, response_format={"type": "json_object"},
+                             reasoning_effort="low")       # viết mô tả không cần suy nghĩ lâu → trả lời nhanh hơn
         out = ai._extract_json(msg.get("content") or "")
         if not isinstance(out, dict) or not out.get("caption"):
             raise RuntimeError("ChatGPT trả kết quả không đúng định dạng")
@@ -220,20 +257,32 @@ class ChatGPTVideo:
 
 
 class AutoWriter:
-    """Chọn AI viết lúc chạy: ChatGPT nếu có khóa OpenAI, không thì Gemini, không có khóa nào → None."""
+    """Chọn AI viết mô tả lúc chạy. CAPTION_AI: auto (mặc định) | gemini | openai.
+    auto: ChatGPT nếu có khóa OpenAI; ChatGPT hết tiền / khóa sai → tự chuyển sang Gemini (nếu có khóa) trong 30 phút,
+    không chờ lỗi từng video."""
+
+    DEAD_SEC = 1800
 
     def __init__(self):
         self._gpt = None
+        self.gpt_dead_until = 0.0
+        self.gpt_dead_why = ""
 
-    def pick(self):
-        if os.environ.get("OPENAI_API_KEY"):
-            if self._gpt is None:
-                self._gpt = ChatGPTVideo()
-            return self._gpt
+    def _gemini(self):
         if os.environ.get("GEMINI_API_KEY"):
             from .content import GeminiVideo
             return GeminiVideo()
         return None
+
+    def pick(self):
+        want = (os.environ.get("CAPTION_AI") or "auto").lower()
+        if want == "gemini":
+            return self._gemini()
+        if os.environ.get("OPENAI_API_KEY") and (want == "openai" or time.time() >= self.gpt_dead_until):
+            if self._gpt is None:
+                self._gpt = ChatGPTVideo()
+            return self._gpt
+        return self._gemini()
 
     def __bool__(self):
         return self.pick() is not None
@@ -241,5 +290,28 @@ class AutoWriter:
     def write(self, path, page, product_hint=""):
         w = self.pick()
         if w is None:
-            raise RuntimeError("Chưa có khóa OpenAI (ChatGPT) hoặc Gemini trong Cài đặt")
-        return w.write(path, page, product_hint)
+            raise RuntimeError(self.gpt_dead_why or "Chưa có khóa OpenAI (ChatGPT) hoặc Gemini trong Cài đặt")
+        try:
+            out = w.write(path, page, product_hint)
+        except OpenAIError as e:
+            want = (os.environ.get("CAPTION_AI") or "auto").lower()
+            bad_key = "Khóa OpenAI sai" in str(e)
+            if want == "openai" or not (is_billing(str(e)) or bad_key):
+                raise
+            self.gpt_dead_until = time.time() + self.DEAD_SEC
+            self.gpt_dead_why = f"ChatGPT: {e}"
+            g = self._gemini()
+            if g is None:
+                raise
+            out = g.write(path, page, product_hint)            # viết lại ngay bằng Gemini, không bỏ video này
+            if isinstance(out, dict):
+                out["writer"] = "Gemini (ChatGPT hết tiền/khóa lỗi – tự chuyển)"
+            return out
+        if isinstance(out, dict) and w is not self._gpt and not out.get("writer"):
+            out["writer"] = "Gemini"
+        return out
+
+    def status(self) -> dict:
+        w = self.pick()
+        return {"writer": "ChatGPT" if (w is not None and w is self._gpt) else ("Gemini" if w is not None else ""),
+                "gpt_dead": time.time() < self.gpt_dead_until, "why": self.gpt_dead_why}

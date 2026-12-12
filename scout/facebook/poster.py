@@ -67,7 +67,7 @@ class Poster:
             items.append(self._write(item, page, product_hint, approve, caption_mode) if write else item)
         return items
 
-    def prewarm(self, items: list[dict], caption_mode: str | None = None, workers: int = 3):
+    def prewarm(self, items: list[dict], caption_mode: str | None = None, workers: int = 4):
         """ChatGPT viết mô tả cho các video KHÁC NHAU cùng lúc (mỗi video 1 lần) trước khi điền vào từng bài."""
         if not self.writer:
             return
@@ -80,15 +80,16 @@ class Poster:
         todo = {fp: pth for fp, pth in todo.items() if not (cache.get(fp) or {}).get("caption")}
         if not todo:
             return
-        self._event(f"ChatGPT đang viết mô tả cho {len(todo)} video (chạy song song {min(workers, len(todo))} video)…")
+        who = (self.writer.status().get("writer") if hasattr(self.writer, "status") else "") or "AI"
+        self._event(f"{who} đang viết mô tả cho {len(todo)} video (chạy song song {min(workers, len(todo))} video)…")
 
         def one(fp_path):
             fp, pth = fp_path
             try:
                 self.ai_caption(pth, fp)
-                self._event(f"ChatGPT đã viết xong mô tả {pth.name}")
+                self._event(f"Đã viết xong mô tả {pth.name}")
             except Exception as e:  # noqa: BLE001  – lỗi sẽ được báo lại ở từng bài khi điền nội dung
-                self._event(f"ChatGPT chưa viết được {pth.name}: {e}", "LỖI")
+                self._event(f"AI chưa viết được {pth.name}: {e}", "LỖI")
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=max(1, min(workers, len(todo)))) as ex:
             list(ex.map(one, todo.items()))
@@ -120,7 +121,7 @@ class Poster:
                 gen = pick_variant(self.ai_caption(path, item["fingerprint"], product_hint, force), page["id"])
                 if not gen.get("caption"):
                     gen = {**content_mod.fallback(path, page), **{k: v for k, v in gen.items() if v}}
-                note = gen["writer"] if str(gen.get("writer", "")).startswith("ChatGPT (") else ""
+                note = gen["writer"] if str(gen.get("writer", "")).startswith("ChatGPT (") or "tự chuyển" in str(gen.get("writer", "")) else ""
             except Exception as e:  # noqa: BLE001
                 gen, note = content_mod.fallback(path, page), f"AI chưa viết được ({type(e).__name__}: {e}) – dùng nội dung mẫu"
         else:

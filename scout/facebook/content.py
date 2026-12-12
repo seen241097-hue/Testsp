@@ -48,12 +48,12 @@ class GeminiVideo:
             info = self.t("POST", up_url, data=f, timeout=1800, headers={
                 "Content-Length": str(size), "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"})
         file = info.get("file", info)
-        for _ in range(120):                       # chờ tối đa ~10 phút
+        for _ in range(300):                       # chờ tối đa ~10 phút
             if file.get("state") == "ACTIVE":
                 return file
             if file.get("state") == "FAILED":
                 raise RuntimeError("Gemini xử lý video thất bại")
-            self.sleep(5)
+            self.sleep(2)
             file = self.t("GET", f"{API}/{file['name']}", headers={"x-goog-api-key": self.key})
         raise RuntimeError("Gemini xử lý video quá lâu")
 
@@ -63,11 +63,20 @@ class GeminiVideo:
         except Exception:  # noqa: BLE001 – file tự xóa sau 48 giờ
             pass
 
+    INLINE_MAX = 18 * 1024 * 1024        # Gemini nhận video gửi thẳng trong câu hỏi khi cả yêu cầu < 20MB
+
     def write(self, path: Path, page: dict, product_hint: str = "") -> dict:
-        file = self.upload(path)
+        path = Path(path)
+        if path.stat().st_size <= self.INLINE_MAX:
+            import base64
+            file = None                       # video nhỏ: gửi thẳng, không phải tải lên rồi chờ Gemini xử lý
+            vpart = {"inline_data": {"mime_type": video_mime(path), "data": base64.b64encode(path.read_bytes()).decode()}}
+        else:
+            file = self.upload(path)
+            vpart = {"file_data": {"mime_type": file.get("mimeType") or "video/mp4", "file_uri": file["uri"]}}
         try:
             body = {"contents": [{"role": "user", "parts": [
-                {"file_data": {"mime_type": file.get("mimeType") or "video/mp4", "file_uri": file["uri"]}},
+                vpart,
                 {"text": prompt(page, product_hint)}]}],
                     "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}}
             res, last = None, None
@@ -91,7 +100,8 @@ class GeminiVideo:
             out = ai._extract_json("".join(p.get("text", "") for p in parts))
             return out if isinstance(out, dict) else {}
         finally:
-            self.delete(file)
+            if file:
+                self.delete(file)
 
 
 def prompt(page: dict, product_hint: str = "") -> str:
