@@ -318,7 +318,8 @@ def _settings_status():
     return {
         "apify": _mask(os.environ.get("APIFY_TOKEN")), "ai": _mask(os.environ.get("ANTHROPIC_API_KEY")),
         "gemini": _mask(os.environ.get("GEMINI_API_KEY")), "openai": _mask(os.environ.get("OPENAI_API_KEY")),
-        "muse": _mask(os.environ.get("META_API_KEY")),
+        "muse": _mask(os.environ.get("META_API_KEY")), "vercel": _mask(os.environ.get("AI_GATEWAY_API_KEY")),
+        "vercel_img": os.environ.get("VERCEL_IMG_MODEL", ""), "vercel_check": os.environ.get("VERCEL_CHECK_MODEL", ""),
         "openai_model": os.environ.get("OPENAI_MODEL", ""),
         "ai_provider": os.environ.get("SCOUT_AI_PROVIDER", "auto"), "ai_active": ai.provider(load_config(CFG_PATH)) or "",
         "sheet_id": os.environ.get("GOOGLE_SHEET_ID", ""), "sa_email": email,
@@ -477,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
                 from . import sourcing1688 as _s8
                 return self._send(200, {"jobs": ie.studio().public(), "presets": ie.PRESETS, "groups": ie.PRESET_GROUPS, "folder": str(ie.out_dir()),
                                         "root": str(_s8.out_root()), "default_root": str(_s8.default_root()),
-                                        "provider": ie.provider()})
+                                        "provider": ie.provider(), "provider_label": ie.provider_label()})
             if self.path.startswith("/api/img/file"):
                 from . import imageedit as ie
                 fp = ie.Studio.safe_path((qs.get("p") or [""])[0])
@@ -1141,7 +1142,8 @@ class Handler(BaseHTTPRequestHandler):
         values = {
             "APIFY_TOKEN": body.get("apify"), "ANTHROPIC_API_KEY": body.get("ai"),
             "GEMINI_API_KEY": body.get("gemini"), "OPENAI_API_KEY": body.get("openai"),
-            "META_API_KEY": body.get("muse"), "OPENAI_MODEL": body.get("openai_model"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
+            "META_API_KEY": body.get("muse"), "AI_GATEWAY_API_KEY": body.get("vercel"),
+            "VERCEL_IMG_MODEL": body.get("vercel_img"), "VERCEL_CHECK_MODEL": body.get("vercel_check"), "OPENAI_MODEL": body.get("openai_model"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
             "GOOGLE_SHEET_ID": _sheet_id(body.get("sheet_id")), "SCOUT_SINK": body.get("sink"),
         }
         sa = body.get("sa_json")
@@ -1159,7 +1161,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "settings": _settings_status()})
 
 
-SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "META_API_KEY", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
+SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "META_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_IMG_MODEL", "VERCEL_CHECK_MODEL", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
 
 
 def export_config() -> dict:
@@ -1803,7 +1805,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
 </div>
 <div id="v_imged" class="hide">
  <div class="card">
-  <h2>Chỉnh ảnh bằng AI Muse <span class="badge" id="ie_prov"></span></h2>
+  <h2>Chỉnh ảnh bằng AI <span class="badge" id="ie_prov"></span></h2>
   <div class="muted">Thêm 1 hoặc nhiều ảnh, chọn yêu cầu, bấm <b>Chỉnh ảnh</b>. Dùng <b>AI Muse</b> (Meta Muse Image) với khóa AI Muse trong Cài đặt.</div>
   <div class="frow"><span class="flab">📁 Lưu ảnh vào</span><input id="ie_root" style="max-width:460px" readonly>
    <button class="ghost sm imgpick" style="width:auto;margin:0;padding:6px 12px">Chọn thư mục…</button>
@@ -1881,7 +1883,16 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <h2>Khóa truy cập</h2>
   <label>Apify API token <span class="muted" id="s_apify"></span></label><input id="apify" type="password" placeholder="apify_api_…" autocomplete="off">
   <label>Google Gemini API key – AI nhận diện sản phẩm, <b>miễn phí</b> <span class="muted" id="s_gem"></span></label><input id="gem" type="password" placeholder="AIza…" autocomplete="off">
-  <label>AI Muse (Meta Model API) – <b>chỉnh ảnh sản phẩm</b> <span class="muted" id="s_muse"></span></label><input id="muse" type="password" placeholder="Khóa từ dev.meta.ai" autocomplete="off">
+  <label>Vercel AI Gateway – <b>chỉnh ảnh + kiểm tra ảnh</b> (ưu tiên dùng nếu có) <span class="muted" id="s_vercel"></span></label><input id="vercel" type="password" placeholder="Khóa vck_… từ vercel.com → AI Gateway → API Keys" autocomplete="off">
+  <div class="frow" style="margin-top:6px"><div style="flex:1"><label style="margin-top:0">Mô hình chỉnh ảnh (Vercel)</label><select id="vercel_img">
+   <option value="meta/muse-image-1.0">AI Muse – Muse Image (rẻ nhất, 0,01 USD/ảnh)</option>
+   <option value="google/gemini-3.1-flash-image">Google Nano Banana 2 – Gemini 3.1 Flash Image</option>
+   <option value="openai/gpt-image-2">OpenAI GPT Image 2</option></select></div>
+   <div style="flex:1"><label style="margin-top:0">AI kiểm tra ảnh (Vercel)</label><select id="vercel_check">
+   <option value="anthropic/claude-haiku-5.5">Claude Haiku 5.5 (rẻ, nhanh)</option>
+   <option value="anthropic/claude-sonnet-5.5">Claude Sonnet 5.5 (soi kỹ hơn)</option>
+   <option value="google/gemini-3-flash">Gemini 3 Flash</option></select></div></div>
+  <label>AI Muse (Meta Model API) – <b>chỉnh ảnh sản phẩm</b> (dùng khi không có khóa Vercel) <span class="muted" id="s_muse"></span></label><input id="muse" type="password" placeholder="Khóa từ dev.meta.ai" autocomplete="off">
   <label>OpenAI (ChatGPT) API key – bộ não của 2 agent, trả phí theo lượt dùng <span class="muted" id="s_oai"></span></label><input id="oai" type="password" placeholder="sk-…" autocomplete="off">
   <label>Mẫu ChatGPT cho agent <span class="muted">(bỏ trống = gpt-5.4-mini, rẻ và đủ dùng)</span></label><input id="oaim" placeholder="gpt-5.4-mini">
   <label>Anthropic (Claude) API key – AI trả phí, không bắt buộc <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
@@ -1902,6 +1913,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <h2>Hướng dẫn nhanh</h2>
   <ol class="steps">
     <li><b>Apify</b>: đăng ký apify.com → Settings → API &amp; Integrations → copy Personal API token.</li>
+    <li><b>Vercel AI Gateway (chỉnh ảnh + Claude kiểm tra)</b>: vercel.com → Sign Up (đăng nhập Google/GitHub) → menu <b>AI Gateway</b> → <b>API Keys</b> → <b>Create Key</b> → copy khóa dán vào ô Vercel. Chưa nạp tiền vẫn có 5 USD dùng thử mỗi 30 ngày.</li>
     <li><b>AI Muse (chỉnh ảnh)</b>: dev.meta.ai → đăng nhập tài khoản Meta → API keys → tạo khóa → copy (khoảng 0,01 USD/ảnh). Dán vào ô AI Muse.</li>
     <li><b>Gemini (miễn phí)</b>: aistudio.google.com/apikey → đăng nhập Google → Create API key → copy. Dùng để tách đúng từng mẫu sản phẩm từ video.</li>
     <li><b>Claude (tùy chọn, trả phí)</b>: console.anthropic.com → Billing nạp credit → API Keys → Create key.</li>
@@ -1973,7 +1985,7 @@ document.querySelectorAll("[data-nav]").forEach(a=>a.onclick=e=>{e.preventDefaul
 $("chname2").onclick=e=>{e.preventDefault();$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
-  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("s_muse").textContent=s.muse?`(đã lưu ${s.muse})`:"(chưa có)";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";
+  $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("s_muse").textContent=s.muse?`(đã lưu ${s.muse})`:"(chưa có)";$("s_vercel").textContent=s.vercel?`(đã lưu ${s.vercel})`:"(chưa có)";$("vercel_img").value=s.vercel_img||"meta/muse-image-1.0";$("vercel_check").value=s.vercel_check||"anthropic/claude-haiku-5.5";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";
   $("sheet").value=s.sheet_id||"";$("s_sa").innerHTML=s.sa_email?`Đã lưu. Chia sẻ Google Sheets cho: <b>${esc(s.sa_email)}</b>`:"Chưa có file service account.";
   if(s.sink)$("s_sink").value=s.sink;$("ddir").textContent=s.data_dir;
   $("who").textContent=s.user||"Chưa đặt tên";$("meav").textContent=(s.user||"?").trim().slice(0,1).toUpperCase();if(!s.user)$("namebox").classList.remove("hide");else $("namebox").classList.add("hide");
@@ -1991,7 +2003,7 @@ fetch("/api/config").then(r=>r.json()).then(c=>{
   if(!c.settings.apify&&c.run.mode!=="sample")$("mode").value="sample";
 });
 $("save").onclick=async()=>{
-  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,muse:$("muse").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
+  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,muse:$("muse").value,vercel:$("vercel").value,vercel_img:$("vercel_img").value,vercel_check:$("vercel_check").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
   const f=$("sa").files[0];if(f)b.sa_json=await f.text();
   const r=await post("/api/settings",b);const j=await r.json();
   if(!r.ok){$("saved").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
@@ -2721,9 +2733,9 @@ document.addEventListener("click",async e=>{if(e.target.classList.contains("imgp
   if(!r.ok){alert(j.error||"Lỗi");return}if(j.cancel)return;S8.root=j.root;document.querySelectorAll(".s8root,#ie_root").forEach(i=>i.value=j.root)}
   if(e.target.classList.contains("imgopen"))post("/api/img/open",{path:S8.root||""})});
 async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();IE.presets=d.presets;S8.root=d.root;$("ie_root").value=d.root;
-  $("ie_prov").textContent=d.provider?"AI Muse (Muse Image)":"Chưa có khóa AI Muse";
+  $("ie_prov").textContent=d.provider?(d.provider_label||d.provider):"Chưa có khóa chỉnh ảnh";
   $("ie_prov").className="badge"+(d.provider?"":" bad");
-  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa AI Muse – vào <b>Cài đặt</b> nhập khóa <b>AI Muse (Meta Model API)</b> lấy ở dev.meta.ai để chỉnh ảnh.";
+  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa chỉnh ảnh – vào <b>Cài đặt</b> nhập khóa <b>Vercel AI Gateway</b> (vercel.com → AI Gateway → API Keys, có 5 USD dùng thử mỗi 30 ngày) hoặc khóa AI Muse.";
   IE.groups=d.groups||[];if(!IE.sel)IE.sel=new Set();ieChips();
   ieThumbs();
   const fu=p=>"/api/img/file?p="+encodeURIComponent(p);

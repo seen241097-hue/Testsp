@@ -401,3 +401,10 @@ tests/                       kiểm thử
 - Từ 1.3.63: gặp lỗi quyền này, app **hẹn trên Facebook dạng video bài viết** (kèm nút Gửi tin nhắn) → Facebook tự đăng, tắt máy được. App nhớ tài khoản bị từ chối 7 ngày nên các bài sau đi thẳng cách này.
 - Bài đã bị từ chối ở bản cũ (còn giờ hẹn phía trước) được hẹn lại tự động 1 lần.
 - Bài nào vẫn không hẹn được trên Facebook: hiện **cảnh báo đỏ** đầu màn hình + gửi **Telegram** "N bài KHÔNG hẹn được trên Facebook – cần mở máy lúc …".
+
+## Chỉnh ảnh qua Vercel AI Gateway (1.3.65)
+
+- Cài đặt → ô **Vercel AI Gateway**: 1 khóa dùng cho cả chỉnh ảnh và kiểm tra ảnh. Có khóa Vercel thì app ưu tiên Vercel, không thì dùng khóa AI Muse (Meta).
+- Mô hình chỉnh ảnh: AI Muse – Muse Image (mặc định, 0,01 USD/ảnh) / Google Nano Banana 2 / OpenAI GPT Image 2.
+- AI kiểm tra ảnh: Claude Haiku 5.5 (mặc định) / Claude Sonnet 5.5 / Gemini 3 Flash — mẫu nào bị Vercel từ chối thì app thử mẫu sau, cuối cùng dùng Gemini (khóa Gemini miễn phí) nếu có.
+- Lấy khóa: vercel.com → Sign Up → AI Gateway → API Keys → Create Key. Tài khoản chưa nạp tiền có 5 USD dùng thử mỗi 30 ngày (một số mô hình có thể cần nạp).

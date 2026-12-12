@@ -23,6 +23,12 @@ from .util import fmt_vn, now_vn
 META_URL = os.environ.get("SCOUT_META_URL", "https://api.meta.ai/v1")
 MUSE_IMAGE_MODELS = [m for m in [os.environ.get("SCOUT_MUSE_IMAGE_MODEL", "")] if m] + ["muse-image-1.0"]
 MUSE_VISION_MODELS = ["muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1"]
+# Vercel AI Gateway (cùng chuẩn OpenAI): 1 khóa dùng Muse Image / Nano Banana để chỉnh, Claude để kiểm tra
+VERCEL_URL = os.environ.get("SCOUT_VERCEL_URL", "https://ai-gateway.vercel.sh/v1")
+VERCEL_IMAGE_MODELS = {"meta/muse-image-1.0": "AI Muse – Muse Image (0,01 USD/ảnh)",
+                       "google/gemini-3.1-flash-image": "Google Nano Banana 2 – Gemini 3.1 Flash Image",
+                       "openai/gpt-image-2": "OpenAI GPT Image 2"}
+VERCEL_CHECK_MODELS = ["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "google/gemini-3-flash", "meta/muse-spark-1.2"]
 GEMINI_URL = os.environ.get("SCOUT_GEMINI_URL", "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
 GEMINI_IMAGE_MODELS = [m for m in [os.environ.get("SCOUT_GEMINI_IMAGE_MODEL", "")] if m] + [
     "gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"]
@@ -117,16 +123,54 @@ def _post_json(url: str, body: dict, headers: dict, timeout: int = 360) -> tuple
 
 
 def provider() -> str:
-    """'muse' nếu có khóa AI Muse (Meta Model API), '' nếu chưa có."""
+    """'vercel' nếu có khóa Vercel AI Gateway, 'muse' nếu có khóa Meta, '' nếu chưa có."""
+    if os.environ.get("AI_GATEWAY_API_KEY"):
+        return "vercel"
     return "muse" if os.environ.get("META_API_KEY") else ""
+
+
+def vercel_model() -> str:
+    m = (os.environ.get("VERCEL_IMG_MODEL") or "").strip()
+    return m or "meta/muse-image-1.0"
+
+
+def provider_label() -> str:
+    p = provider()
+    if p == "vercel":
+        return "Vercel AI Gateway · " + VERCEL_IMAGE_MODELS.get(vercel_model(), vercel_model()).split(" (")[0]
+    return "AI Muse (Muse Image)" if p == "muse" else ""
 
 
 def edit(images: list[tuple[str, bytes]], prompt: str, size: str = "auto", quality: str = "auto", n: int = 1,
          post=None, key: str | None = None) -> tuple[list[bytes], str]:
-    """Chỉnh ảnh bằng AI Muse (Muse Image). Trả về (danh sách ảnh, tên mẫu đã dùng)."""
+    """Chỉnh ảnh qua Vercel AI Gateway (nếu có khóa) hoặc AI Muse của Meta. Trả về (danh sách ảnh, tên mẫu)."""
     if not (prompt or "").strip():
         raise ValueError("Hãy chọn hoặc gõ yêu cầu chỉnh ảnh")
+    if provider() == "vercel" and not key:
+        return edit_vercel(images, prompt, size, n, post=post)
     return edit_muse(images, prompt, size, n, post=post, key=key)
+
+
+def edit_vercel(images, prompt: str, size: str = "auto", n: int = 1, post=None, key: str | None = None,
+                model: str | None = None) -> tuple[list[bytes], str]:
+    key = key or os.environ.get("AI_GATEWAY_API_KEY", "")
+    if not key:
+        raise RuntimeError("Chưa có khóa Vercel AI Gateway – vào Cài đặt nhập khóa (vercel.com → AI Gateway → API Keys)")
+    m = model or vercel_model()
+    return _images_edit(VERCEL_URL, key, [m], images, prompt, size, n, post, "Vercel", _vercel_err)
+
+
+def _vercel_err(status: int, data: dict) -> str:
+    e = data.get("error")
+    msg = (e.get("message") if isinstance(e, dict) else str(e or "")) or f"HTTP {status}"
+    if status == 401:
+        return "Khóa Vercel AI Gateway sai hoặc đã bị xoá – tạo khóa mới ở vercel.com → AI Gateway → API Keys. " + msg[:120]
+    if status == 402 or re.search(r"credit|balance|insufficient|payment|free tier", msg, re.I):
+        return ("Hết tiền dùng thử trên Vercel hoặc mô hình này không nằm trong gói miễn phí – vào vercel.com → AI Gateway "
+                "xem số dư, hoặc đổi mô hình chỉnh ảnh trong Cài đặt. " + msg[:150])
+    if status == 429:
+        return "Vercel đang giới hạn số lần gọi (gói miễn phí thấp hơn) – đợi 1 phút rồi thử lại. " + msg[:120]
+    return msg[:400]
 
 
 def _multipart(fields: list[tuple[str, str]], files: list[tuple[str, str, bytes, str]]) -> tuple[bytes, str]:
@@ -158,6 +202,12 @@ def edit_muse(images, prompt: str, size: str = "auto", n: int = 1, post=None, ke
     key = key or os.environ.get("META_API_KEY", "")
     if not key:
         raise RuntimeError("Chưa có khóa AI Muse – vào Cài đặt nhập khóa Meta Model API (dev.meta.ai)")
+    return _images_edit(META_URL, key, MUSE_IMAGE_MODELS, images, prompt, size, n, post, "AI Muse", _muse_err)
+
+
+def _images_edit(base: str, key: str, models: list[str], images, prompt: str, size: str, n: int, post, who: str,
+                 err_fn) -> tuple[list[bytes], str]:
+    """POST {base}/images/edits dạng multipart chuẩn OpenAI (Meta và Vercel đều dùng)."""
     if not images:
         raise ValueError("Chưa có ảnh nào")
     post = post or _post
@@ -166,37 +216,41 @@ def edit_muse(images, prompt: str, size: str = "auto", n: int = 1, post=None, ke
     files = [("image" if len(imgs) == 1 else "image[]", f"anh{i}.{_ctype(nm, d).split('/')[1]}", d, _ctype(nm, d))
              for i, (nm, d) in enumerate(imgs, start=1)]
     last, status = "", 0
-    for model in MUSE_IMAGE_MODELS:
+    for model in models:
         outs: list[bytes] = []
-        for _ in range(3):                                  # Muse có thể trả ít ảnh hơn n → gọi thêm
+        for _ in range(3):                                  # có mẫu trả ít ảnh hơn n → gọi thêm
             fields = [("model", model), ("prompt", prompt.strip()[:4000]), ("n", str(n - len(outs)))]
             if size in ASPECT:
                 fields.append(("size", size))
             body, ct = _multipart(fields, files)
             data = {}
             for attempt in range(2):
-                status, data = post(f"{META_URL}/images/edits", body, {"Authorization": f"Bearer {key}", "Content-Type": ct})
+                status, data = post(f"{base}/images/edits", body, {"Authorization": f"Bearer {key}", "Content-Type": ct})
                 if status in (500, 502, 503, 504, 599) and attempt == 0:
                     continue
                 break
             if status != 200:
-                last = _muse_err(status, data)
+                last = err_fn(status, data)
                 break
             got = []
             for it in data.get("data") or []:
                 if it.get("b64_json"):
                     got.append(base64.b64decode(it["b64_json"]))
                 elif it.get("url"):
+                    u = it["url"]
+                    if u.startswith("data:"):
+                        got.append(base64.b64decode(u.split(",", 1)[1]))
+                        continue
                     try:
-                        with urllib.request.urlopen(it["url"], timeout=120) as r:  # noqa: S310 – link ảnh Meta trả về
+                        with urllib.request.urlopen(u, timeout=120) as r:  # noqa: S310 – link ảnh dịch vụ trả về
                             got.append(r.read())
                     except OSError:
                         pass
             if not got:
                 why = data.get("error") or data.get("revised_prompt") or ""
-                last = f"AI Muse không trả ảnh ({why or 'không rõ lý do'})"
+                last = f"{who} không trả ảnh ({why or 'không rõ lý do'})"
                 if re.search(r"safety|policy|block|moderat", str(data), re.I):
-                    raise RuntimeError("AI Muse từ chối vì chính sách nội dung – thử diễn đạt khác.")
+                    raise RuntimeError(f"{who} từ chối vì chính sách nội dung – thử diễn đạt khác.")
                 break
             outs += got
             if len(outs) >= n:
@@ -206,7 +260,7 @@ def edit_muse(images, prompt: str, size: str = "auto", n: int = 1, post=None, ke
         if status in (400, 404) and re.search(r"model", last, re.I):
             continue
         break
-    raise RuntimeError(f"AI Muse chưa chỉnh được ảnh: {last}")
+    raise RuntimeError(f"{who} chưa chỉnh được ảnh: {last}")
 
 
 def _gem_err(status: int, data: dict) -> str:
@@ -284,15 +338,20 @@ COMPARE_PROMPT = (
 def compare(orig: bytes, new: bytes, post=None) -> dict:
     """AI đối chiếu sản phẩm giữa ảnh gốc và ảnh mới. {"score", "differences", "model"} – score None nếu không chấm được."""
     post = post or _post_json
-    mk = os.environ.get("META_API_KEY", "")
-    if mk:
-        durl = lambda b: f"data:{_ctype('x', b)};base64,{base64.b64encode(b).decode()}"  # noqa: E731
-        body = {"messages": [{"role": "user", "content": [
-            {"type": "text", "text": "Ảnh 1 (GỐC):"}, {"type": "image_url", "image_url": {"url": durl(orig)}},
-            {"type": "text", "text": "Ảnh 2 (ĐÃ CHỈNH):"}, {"type": "image_url", "image_url": {"url": durl(new)}},
-            {"type": "text", "text": COMPARE_PROMPT + " Chỉ trả về JSON, không giải thích."}]}], "temperature": 0}
-        for model in MUSE_VISION_MODELS:
-            st, data = post(f"{META_URL}/chat/completions", {**body, "model": model}, {"Authorization": f"Bearer {mk}"})
+    durl = lambda b: f"data:{_ctype('x', b)};base64,{base64.b64encode(b).decode()}"  # noqa: E731
+    body = {"messages": [{"role": "user", "content": [
+        {"type": "text", "text": "Ảnh 1 (GỐC):"}, {"type": "image_url", "image_url": {"url": durl(orig)}},
+        {"type": "text", "text": "Ảnh 2 (ĐÃ CHỈNH):"}, {"type": "image_url", "image_url": {"url": durl(new)}},
+        {"type": "text", "text": COMPARE_PROMPT + " Chỉ trả về JSON, không giải thích."}]}], "temperature": 0}
+    routes = []
+    if os.environ.get("AI_GATEWAY_API_KEY"):
+        pref = (os.environ.get("VERCEL_CHECK_MODEL") or "").strip()
+        routes.append((VERCEL_URL, os.environ["AI_GATEWAY_API_KEY"], ([pref] if pref else []) + [m for m in VERCEL_CHECK_MODELS if m != pref]))
+    if os.environ.get("META_API_KEY"):
+        routes.append((META_URL, os.environ["META_API_KEY"], MUSE_VISION_MODELS))
+    for base, mk, models in routes:
+        for model in models:
+            st, data = post(f"{base}/chat/completions", {**body, "model": model}, {"Authorization": f"Bearer {mk}"})
             if st == 200:
                 try:
                     c = data["choices"][0]["message"]["content"]
@@ -303,7 +362,7 @@ def compare(orig: bytes, new: bytes, post=None) -> dict:
                 except (KeyError, IndexError, TypeError):
                     pass
                 continue
-            if st not in (400, 404):
+            if st not in (400, 402, 403, 404):
                 break
     gk = os.environ.get("GEMINI_API_KEY", "")
     if gk:
@@ -374,7 +433,7 @@ class Studio:
         if not (prompt or "").strip():
             raise ValueError("Hãy gõ yêu cầu chỉnh ảnh")
         if not provider() and not self._custom:
-            raise ValueError("Chưa có khóa AI Muse – vào Cài đặt nhập khóa Meta Model API (dev.meta.ai)")
+            raise ValueError("Chưa có khóa chỉnh ảnh – vào Cài đặt nhập khóa Vercel AI Gateway (hoặc AI Muse)")
         groups = [[im] for im in images[:30]] if separate and len(images) > 1 else [images[:16]]
         jobs = []
         for g in groups:

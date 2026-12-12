@@ -223,6 +223,45 @@ class TestImageEdit(unittest.TestCase):
             os.environ.pop("META_API_KEY", None)
         self.assertEqual(ie._parse_cmp('```json {"score": 88, "differences": ["khoá kéo khác"]}```', "m")["score"], 88)
 
+    def test_vercel_edit_and_claude_check(self):
+        calls = []
+
+        def post(url, body, headers):
+            calls.append((url, body))
+            self.assertEqual(url, "https://ai-gateway.vercel.sh/v1/images/edits")
+            self.assertEqual(headers["Authorization"], "Bearer vck_test")
+            self.assertIn(b'name="model"\r\n\r\nmeta/muse-image-1.0', body)
+            return 200, {"data": [{"b64_json": base64.b64encode(b"V").decode()}]}
+        os.environ["AI_GATEWAY_API_KEY"] = "vck_test"
+        os.environ["META_API_KEY"] = "LLM|k"
+        try:
+            self.assertEqual(ie.provider(), "vercel")                        # có khóa Vercel → ưu tiên Vercel
+            self.assertIn("Vercel AI Gateway", ie.provider_label())
+            out, model = ie.edit([("a", PNG)], "nền trắng", "1024x1024", 1, post=post)
+            self.assertEqual((out, model), ([b"V"], "meta/muse-image-1.0"))
+            os.environ["VERCEL_IMG_MODEL"] = "google/gemini-3.1-flash-image"
+            out, model = ie.edit([("a", PNG)], "x", post=lambda u, b, h: (calls.append(b) or 200,
+                                 {"data": [{"url": "data:image/png;base64," + base64.b64encode(b"G").decode()}]}))
+            self.assertEqual((out, model), ([b"G"], "google/gemini-3.1-flash-image"))
+            self.assertIn(b"google/gemini-3.1-flash-image", calls[-1])
+            with self.assertRaises(RuntimeError) as c:                       # hết 5 USD dùng thử / mô hình không miễn phí
+                ie.edit([("a", PNG)], "x", post=lambda *a: (402, {"error": {"message": "Insufficient credits"}}))
+            self.assertIn("Hết tiền dùng thử trên Vercel", str(c.exception))
+            # kiểm tra ảnh bằng Claude qua Vercel; Claude không dùng được → thử mẫu sau
+            seen = []
+
+            def cpost(url, body, headers):
+                seen.append((url, body["model"]))
+                if body["model"] == "anthropic/claude-haiku-5.5":
+                    return 403, {"error": {"message": "model not available on free tier"}}
+                return 200, {"choices": [{"message": {"content": '{"score": 96, "differences": []}'}}]}
+            r = ie.compare(PNG, PNG, post=cpost)
+            self.assertEqual((r["score"], r["model"]), (96, "anthropic/claude-sonnet-5.5"))
+            self.assertTrue(all(u.startswith("https://ai-gateway.vercel.sh/v1/chat/completions") for u, _ in seen))
+        finally:
+            for k in ("AI_GATEWAY_API_KEY", "META_API_KEY", "VERCEL_IMG_MODEL"):
+                os.environ.pop(k, None)
+
     def test_only_muse(self):
         self.assertFalse(hasattr(ie, "EDIT_URL"))                          # không còn đường chỉnh ảnh bằng ChatGPT
         os.environ.pop("META_API_KEY", None)
@@ -232,7 +271,7 @@ class TestImageEdit(unittest.TestCase):
             with self.assertRaises(RuntimeError) as c:
                 ie.edit([("a", PNG)], "nền trắng")
             self.assertIn("AI Muse", str(c.exception))
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError):  # chưa có khóa chỉnh ảnh nào
                 ie.Studio().start([("a", PNG)], "nền trắng")
             os.environ["META_API_KEY"] = "LLM|k"
             self.assertEqual(ie.provider(), "muse")
