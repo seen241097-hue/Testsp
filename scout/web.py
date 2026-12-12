@@ -671,6 +671,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, {"root": _s8.set_img_folder(f)})
                 except OSError as e:
                     return self._send(400, {"error": f"Không dùng được thư mục này: {e}"})
+            if act == "retry":
+                try:
+                    n = ie.studio().retry([str(x) for x in body.get("ids") or []])
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"ok": True, "retried": n})
+            if act == "delete_many":
+                return self._send(200, {"ok": True, "deleted": ie.studio().delete_many([str(x) for x in body.get("ids") or []])})
             if act == "delfiles":
                 return self._send(200, {"ok": True, "deleted": ie.studio().remove_outputs([str(x) for x in body.get("paths") or []])})
             if act == "copy":
@@ -1834,6 +1842,12 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  </div>
  <div class="card" style="margin-top:14px"><div class="frow" style="margin-top:0"><h2 style="margin:0">Ảnh đã chỉnh</h2>
   <button class="ghost sm" id="ie_open" style="width:auto;margin:0 0 0 auto;padding:6px 12px">📂 Mở thư mục ảnh</button></div>
+  <div class="frow" id="ie_jbar" style="flex-wrap:wrap"><label class="chk" style="margin:0"><input type="checkbox" id="ie_jall"> <b>Chọn tất cả việc</b></label>
+   <button class="ghost sm" id="ie_jerr" style="width:auto;margin:0;padding:6px 12px">Chọn các việc lỗi</button>
+   <span class="muted" id="ie_jcnt" style="font-size:12.5px"></span>
+   <button class="sm" id="ie_jretry" style="width:auto;margin:0;padding:6px 12px">🔁 Thử lại việc đã chọn</button>
+   <button class="ghost sm" id="ie_jload" style="width:auto;margin:0;padding:6px 12px" title="Đưa ảnh gốc của các việc đã chọn lên ô chỉnh ảnh để đổi yêu cầu">⬆ Đưa ảnh gốc lên ô chỉnh</button>
+   <button class="ghost sm" id="ie_jdel" style="width:auto;margin:0;padding:6px 12px">🗑 Xoá việc đã chọn</button></div>
   <div class="frow" id="ie_selbar"><label class="chk" style="margin:0"><input type="checkbox" id="ie_all"> <b>Chọn tất cả</b></label>
    <span class="muted" id="ie_pcnt" style="font-size:12.5px"></span>
    <button class="ghost sm" id="ie_redo" style="width:auto;margin:0;padding:6px 12px">✎ Chỉnh tiếp ảnh đã chọn</button>
@@ -1913,7 +1927,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <h2>Hướng dẫn nhanh</h2>
   <ol class="steps">
     <li><b>Apify</b>: đăng ký apify.com → Settings → API &amp; Integrations → copy Personal API token.</li>
-    <li><b>Vercel AI Gateway (chỉnh ảnh + Claude kiểm tra)</b>: vercel.com → Sign Up (đăng nhập Google/GitHub) → menu <b>AI Gateway</b> → <b>API Keys</b> → <b>Create Key</b> → copy khóa dán vào ô Vercel. Chưa nạp tiền vẫn có 5 USD dùng thử mỗi 30 ngày.</li>
+    <li><b>Vercel AI Gateway (chỉnh ảnh + Claude kiểm tra)</b>: vercel.com → Sign Up (đăng nhập Google/GitHub) → menu <b>AI Gateway</b> → <b>API Keys</b> → <b>Create Key</b> → copy khóa dán vào ô Vercel. Chỉnh ảnh cần nạp <b>AI Gateway Credit</b> (5 USD miễn phí của Vercel không dùng được cho mô hình chỉnh ảnh).</li>
     <li><b>AI Muse (chỉnh ảnh)</b>: dev.meta.ai → đăng nhập tài khoản Meta → API keys → tạo khóa → copy (khoảng 0,01 USD/ảnh). Dán vào ô AI Muse.</li>
     <li><b>Gemini (miễn phí)</b>: aistudio.google.com/apikey → đăng nhập Google → Create API key → copy. Dùng để tách đúng từng mẫu sản phẩm từ video.</li>
     <li><b>Claude (tùy chọn, trả phí)</b>: console.anthropic.com → Billing nạp credit → API Keys → Create key.</li>
@@ -2735,19 +2749,20 @@ document.addEventListener("click",async e=>{if(e.target.classList.contains("imgp
 async function imgLoad(){const d=await (await fetch("/api/img/jobs")).json();IE.presets=d.presets;S8.root=d.root;$("ie_root").value=d.root;
   $("ie_prov").textContent=d.provider?(d.provider_label||d.provider):"Chưa có khóa chỉnh ảnh";
   $("ie_prov").className="badge"+(d.provider?"":" bad");
-  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa chỉnh ảnh – vào <b>Cài đặt</b> nhập khóa <b>Vercel AI Gateway</b> (vercel.com → AI Gateway → API Keys, có 5 USD dùng thử mỗi 30 ngày) hoặc khóa AI Muse.";
+  $("ie_warn").classList.toggle("hide",!!d.provider);$("ie_warn").innerHTML="Chưa có khóa chỉnh ảnh – vào <b>Cài đặt</b> nhập khóa <b>Vercel AI Gateway</b> (vercel.com → AI Gateway → API Keys, cần nạp AI Gateway Credit) hoặc khóa AI Muse.";
   IE.groups=d.groups||[];if(!IE.sel)IE.sel=new Set();ieChips();
   ieThumbs();
   const fu=p=>"/api/img/file?p="+encodeURIComponent(p);
-  $("ie_jobs").innerHTML=d.jobs.map(j=>`<div style="border-top:1px solid #2e3136;padding:10px 0"><div class="frow" style="margin:0"><span class="st2 ${j.status==="Xong"?"done":j.status==="Lỗi"?"err":"appr"}">${esc(j.status)}</span>
+  $("ie_jobs").innerHTML=d.jobs.map(j=>`<div style="border-top:1px solid #2e3136;padding:10px 0"><div class="frow" style="margin:0"><input type="checkbox" class="iej" data-j="${esc(j.id)}" ${IE.jpick.has(j.id)?"checked":""} ${j.status==="Đang chỉnh"?"disabled":""} style="width:18px;height:18px;margin:0" title="Chọn việc này"><span class="st2 ${j.status==="Xong"?"done":j.status==="Lỗi"?"err":"appr"}">${esc(j.status)}</span>
     <span class="muted">${esc(j.created)}${j.model?" · "+esc(j.model):""}</span><span style="flex:1;font-size:13px">${esc(j.prompt.slice(0,160))}</span>
-    <button class="ghost sm" style="width:auto;margin:0" onclick="imgDel('${j.id}')">Xoá</button></div>
+    ${j.status==="Lỗi"?`<button class="sm" style="width:auto;margin:0" onclick="ieRetry(['${j.id}'])">🔁 Thử lại</button>`:""}<button class="ghost sm" style="width:auto;margin:0" onclick="imgDel('${j.id}')">Xoá</button></div>
     ${j.error?`<div class="LỖI" style="font-size:13px">${esc(j.error)}</div>`:""}
     <div class="igrid">${j.sources.map(p=>`<div class="ic" style="opacity:.6"><img src="${fu(p)}" title="Ảnh gốc"><div class="ia"><span class="muted" style="font-size:11px">Ảnh gốc</span></div></div>`).join("")}
      ${j.status==="Đang chỉnh"?`<div class="ic" style="display:flex;align-items:center;justify-content:center;min-height:150px;padding:8px;text-align:center">⟳ ${esc(j.note||"AI đang chỉnh…")}</div>`:""}
      ${j.outputs.map((p,k)=>{const c=(j.checks||[])[k];return `<div class="ic"><input type="checkbox" class="iec" data-p="${esc(p)}" ${IE.pick.has(p)?"checked":""}><img src="${fu(p)}" onclick="window.open(this.src)">
       ${c&&c.score!=null?`<div style="padding:4px 6px;font-size:12px" title="${esc((c.differences||[]).join("; "))}"><span class="badge ${c.ok?"":"bad"}">${c.ok?"✓":"⚠"} Giống gốc ${c.score}%</span>${c.retries?` <span class="muted">· chỉnh lại ${c.retries} lần</span>`:""}${!c.ok&&c.differences.length?`<div class="LỖI" style="font-size:11.5px">${esc(c.differences.join("; "))}</div>`:""}</div>`:""}
       <div class="ia"><a class="ghost" href="${fu(p)}&dl=1">⬇ Tải</a><button class="ghost" onclick="ieFromFile('${esc(p.replace(/\\/g,"\\\\"))}')">✎ Chỉnh tiếp</button></div></div>`}).join("")}</div></div>`).join("")||'<div class="muted">Chưa có.</div>';
+  IE.jobs=d.jobs;for(const id of [...IE.jpick])if(!d.jobs.some(j=>j.id===id&&j.status!=="Đang chỉnh"))IE.jpick.delete(id);ieJPickUI();
   IE.outs=d.jobs.flatMap(j=>j.outputs);for(const p of [...IE.pick])if(!IE.outs.includes(p))IE.pick.delete(p);iePickUI();
   const run=d.jobs.filter(j=>j.status==="Đang chỉnh").length;$("nimg").textContent=run||"";
   clearTimeout(IE.timer);if(run)IE.timer=setTimeout(imgLoad,4000)}
@@ -2769,7 +2784,24 @@ $("ie_prompt").addEventListener("input",ieCompose);
 $("ie_clear").onclick=()=>{IE.sel.clear();ieChips()};
 $("ie_save").onclick=()=>{const t=ieCompose();if(!t){alert("Chọn hoặc gõ yêu cầu trước");return}
   const l=prompt("Đặt tên cho mẫu này (ví dụ: Ảnh chính Shopee nền trắng):");if(!l)return;const m=ieMine().filter(x=>x.l!==l);m.push({l:l.slice(0,40),t});ieMineSave(m);ieChips()};
-IE.pick=new Set();IE.outs=[];
+IE.pick=new Set();IE.outs=[];IE.jpick=new Set();IE.jobs=[];
+function ieJPickUI(){const ok=IE.jobs.filter(j=>j.status!=="Đang chỉnh"),n=IE.jpick.size,t=ok.length,ne=ok.filter(j=>j.status==="Lỗi").length;
+  $("ie_jbar").classList.toggle("hide",!IE.jobs.length);$("ie_jall").checked=t>0&&n===t;$("ie_jall").indeterminate=n>0&&n<t;
+  $("ie_jcnt").textContent=`Đã chọn ${n}/${t} việc`;$("ie_jerr").textContent=`Chọn các việc lỗi (${ne})`;$("ie_jerr").disabled=!ne;
+  ["ie_jretry","ie_jload","ie_jdel"].forEach(id=>$(id).disabled=!n)}
+$("ie_jobs").addEventListener("change",e=>{if(!e.target.classList.contains("iej"))return;const id=e.target.dataset.j;e.target.checked?IE.jpick.add(id):IE.jpick.delete(id);ieJPickUI()});
+const ieJSet=ids=>{IE.jpick=new Set(ids);document.querySelectorAll(".iej").forEach(c=>c.checked=IE.jpick.has(c.dataset.j));ieJPickUI()};
+$("ie_jall").onchange=()=>ieJSet($("ie_jall").checked?IE.jobs.filter(j=>j.status!=="Đang chỉnh").map(j=>j.id):[]);
+$("ie_jerr").onclick=()=>ieJSet(IE.jobs.filter(j=>j.status==="Lỗi").map(j=>j.id));
+window.ieRetry=async ids=>{const r=await post("/api/img/retry",{ids});const j=await r.json().catch(()=>({}));
+  if(!r.ok){alert(j.error||"Lỗi");return}if(!j.retried)alert("Không có việc nào thử lại được (đang chỉnh hoặc mất ảnh gốc)");
+  ids.forEach(i=>IE.jpick.delete(i));imgLoad()};
+$("ie_jretry").onclick=()=>IE.jpick.size&&ieRetry([...IE.jpick]);
+$("ie_jload").onclick=()=>{const src=IE.jobs.filter(j=>IE.jpick.has(j.id)).flatMap(j=>j.sources);if(!src.length)return;
+  IE.imgs=[...new Set(src)].slice(0,30);if(IE.imgs.length>1)$("ie_sep").checked=true;ieThumbs();window.scrollTo({top:0,behavior:"smooth"});$("ie_prompt").focus()};
+$("ie_jdel").onclick=async()=>{const n=IE.jpick.size;if(!n||!confirm(`Xoá ${n} việc đã chọn khỏi danh sách? (Ảnh đã chỉnh vẫn còn trong thư mục)`))return;
+  await post("/api/img/delete_many",{ids:[...IE.jpick]});IE.jpick.clear();imgLoad()};
+
 function iePickUI(){const n=IE.pick.size,t=IE.outs.length;$("ie_selbar").classList.toggle("hide",!t);
   $("ie_all").checked=t>0&&n===t;$("ie_all").indeterminate=n>0&&n<t;$("ie_pcnt").textContent=t?`Đã chọn ${n}/${t} ảnh`:"";
   ["ie_redo","ie_copy","ie_delsel"].forEach(id=>$(id).disabled=!n)}

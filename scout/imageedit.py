@@ -165,9 +165,11 @@ def _vercel_err(status: int, data: dict) -> str:
     msg = (e.get("message") if isinstance(e, dict) else str(e or "")) or f"HTTP {status}"
     if status == 401:
         return "Khóa Vercel AI Gateway sai hoặc đã bị xoá – tạo khóa mới ở vercel.com → AI Gateway → API Keys. " + msg[:120]
-    if status == 402 or re.search(r"credit|balance|insufficient|payment|free tier", msg, re.I):
-        return ("Hết tiền dùng thử trên Vercel hoặc mô hình này không nằm trong gói miễn phí – vào vercel.com → AI Gateway "
-                "xem số dư, hoặc đổi mô hình chỉnh ảnh trong Cài đặt. " + msg[:150])
+    if re.search(r"free tier|positive credit balance", msg, re.I):
+        return ("Vercel chưa nạp tiền: gói miễn phí của Vercel KHÔNG có mô hình chỉnh ảnh – vào vercel.com → AI Gateway → "
+                "mua AI Gateway Credit (cần xác minh thẻ) rồi bấm 🔁 Thử lại.")
+    if status == 402 or re.search(r"credit|balance|insufficient|payment", msg, re.I):
+        return "Hết tiền trên Vercel – vào vercel.com → AI Gateway nạp thêm AI Gateway Credit rồi bấm 🔁 Thử lại. " + msg[:150]
     if status == 429:
         return "Vercel đang giới hạn số lần gọi (gói miễn phí thấp hơn) – đợi 1 phút rồi thử lại. " + msg[:120]
     return msg[:400]
@@ -498,6 +500,44 @@ class Studio:
             self._set(job, status="Xong", outputs=paths, checks=checks, model=model, done=fmt_vn(now_vn()), note="")
         except Exception as e:  # noqa: BLE001
             self._set(job, status="Lỗi", error=str(e)[:500], note="")
+
+    def retry(self, ids: list[str]) -> int:
+        """Chạy lại các việc đã chọn với đúng ảnh gốc + yêu cầu cũ. Việc lỗi chạy lại tại chỗ; việc đã xong tạo việc mới
+        (giữ ảnh cũ). Bỏ qua việc đang chỉnh hoặc mất ảnh gốc."""
+        if not provider() and not self._custom:
+            raise ValueError("Chưa có khóa chỉnh ảnh – vào Cài đặt nhập khóa Vercel AI Gateway (hoặc AI Muse)")
+        n = 0
+        for jid in ids:
+            with self.lock:
+                job = next((j for j in self.jobs if j["id"] == jid), None)
+            if not job or job.get("status") == "Đang chỉnh":
+                continue
+            imgs = []
+            for sp in job.get("sources") or []:
+                try:
+                    imgs.append((Path(sp).name, Path(sp).read_bytes()))
+                except OSError:
+                    pass
+            if not imgs:
+                self._set(job, error="Không còn ảnh gốc để thử lại – hãy chọn lại ảnh")
+                continue
+            if job.get("status") == "Lỗi":
+                self._set(job, status="Đang chỉnh", error="", note="Đang thử lại…", outputs=[], checks=[],
+                          created=fmt_vn(now_vn()), tries=int(job.get("tries") or 0) + 1)
+                threading.Thread(target=self._run, args=(job, imgs), daemon=True).start()
+            else:
+                self.start(imgs, job["prompt"], job.get("size", "auto"), job.get("quality", "auto"), job.get("n", 1),
+                           keep=job.get("keep", True), check=job.get("check", True))
+            n += 1
+        return n
+
+    def delete_many(self, ids: list[str]) -> int:
+        want = set(ids)
+        with self.lock:
+            before = len(self.jobs)
+            self.jobs = [j for j in self.jobs if j["id"] not in want or j.get("status") == "Đang chỉnh"]
+            self._save()
+            return before - len(self.jobs)
 
     def public(self) -> list[dict]:
         with self.lock:

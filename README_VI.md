@@ -407,4 +407,9 @@ tests/                       kiểm thử
 - Cài đặt → ô **Vercel AI Gateway**: 1 khóa dùng cho cả chỉnh ảnh và kiểm tra ảnh. Có khóa Vercel thì app ưu tiên Vercel, không thì dùng khóa AI Muse (Meta).
 - Mô hình chỉnh ảnh: AI Muse – Muse Image (mặc định, 0,01 USD/ảnh) / Google Nano Banana 2 / OpenAI GPT Image 2.
 - AI kiểm tra ảnh: Claude Haiku 5.5 (mặc định) / Claude Sonnet 5.5 / Gemini 3 Flash — mẫu nào bị Vercel từ chối thì app thử mẫu sau, cuối cùng dùng Gemini (khóa Gemini miễn phí) nếu có.
-- Lấy khóa: vercel.com → Sign Up → AI Gateway → API Keys → Create Key. Tài khoản chưa nạp tiền có 5 USD dùng thử mỗi 30 ngày (một số mô hình có thể cần nạp).
+- Lấy khóa: vercel.com → Sign Up → AI Gateway → API Keys → Create Key. Lưu ý: 5 USD miễn phí mỗi tháng của Vercel KHÔNG dùng được cho mô hình chỉnh ảnh – phải mua AI Gateway Credit (cần xác minh thẻ).
+
+## Chọn việc + Thử lại (1.3.66)
+
+- Ảnh đã chỉnh: mỗi việc có ô chọn; **Chọn tất cả việc**, **Chọn các việc lỗi** → **🔁 Thử lại việc đã chọn** (dùng lại đúng ảnh gốc + yêu cầu + khổ ảnh, không phải tìm lại ảnh), **⬆ Đưa ảnh gốc lên ô chỉnh** (để đổi yêu cầu), **🗑 Xoá việc đã chọn**.
+- Việc lỗi có nút **🔁 Thử lại** riêng. Việc lỗi chạy lại tại chỗ; việc đã xong thử lại tạo việc mới, giữ ảnh cũ.

@@ -244,9 +244,12 @@ class TestImageEdit(unittest.TestCase):
                                  {"data": [{"url": "data:image/png;base64," + base64.b64encode(b"G").decode()}]}))
             self.assertEqual((out, model), ([b"G"], "google/gemini-3.1-flash-image"))
             self.assertIn(b"google/gemini-3.1-flash-image", calls[-1])
-            with self.assertRaises(RuntimeError) as c:                       # hết 5 USD dùng thử / mô hình không miễn phí
+            with self.assertRaises(RuntimeError) as c:                       # gói miễn phí không có mô hình chỉnh ảnh
+                ie.edit([("a", PNG)], "x", post=lambda *a: (403, {"error": {"message": "Free tier users do not have access to this model."}}))
+            self.assertIn("Vercel chưa nạp tiền", str(c.exception))
+            with self.assertRaises(RuntimeError) as c:
                 ie.edit([("a", PNG)], "x", post=lambda *a: (402, {"error": {"message": "Insufficient credits"}}))
-            self.assertIn("Hết tiền dùng thử trên Vercel", str(c.exception))
+            self.assertIn("Hết tiền trên Vercel", str(c.exception))
             # kiểm tra ảnh bằng Claude qua Vercel; Claude không dùng được → thử mẫu sau
             seen = []
 
@@ -278,6 +281,61 @@ class TestImageEdit(unittest.TestCase):
         finally:
             os.environ.pop("GEMINI_API_KEY", None)
             os.environ.pop("META_API_KEY", None)
+
+    def test_studio_retry_selected(self):
+        home = self.tmp / "home2"
+        (home / "Pictures").mkdir(parents=True)
+        old = os.environ.get("HOME"), os.environ.get("USERPROFILE")
+        os.environ["HOME"] = os.environ["USERPROFILE"] = str(home)
+        fail = {"on": True}
+        seen = []
+
+        def edit_fn(imgs, p, size, q, n):
+            seen.append((imgs[0][1], p.split("\n")[0], size))
+            if fail["on"]:
+                raise RuntimeError("Free tier users do not have access to this model")
+            return [PNG] * n, "meta/muse-image-1.0"
+        try:
+            st = ie.Studio(edit_fn=edit_fn, compare_fn=lambda o, n: {"score": 95, "differences": []})
+
+            def wait():
+                for _ in range(300):
+                    if all(j["status"] != "Đang chỉnh" for j in st.public()):
+                        return
+                    threading.Event().wait(0.05)
+            st.start([("a", PNG), ("b", PNG)], "nền trắng", size="1024x1024", separate=True)
+            wait()
+            jobs = st.public()
+            self.assertEqual([j["status"] for j in jobs], ["Lỗi", "Lỗi"])
+            fail["on"] = False
+            seen.clear()
+            self.assertEqual(st.retry([j["id"] for j in jobs]), 2)        # chọn tất cả → thử lại, không cần chọn lại ảnh
+            wait()
+            again = st.public()
+            self.assertEqual([j["id"] for j in again], [j["id"] for j in jobs])   # chạy lại tại chỗ, không nhân bản
+            self.assertEqual([j["status"] for j in again], ["Xong", "Xong"])
+            self.assertEqual([j.get("tries") for j in again], [1, 1])
+            self.assertEqual(seen[0][0], PNG)                                    # đúng ảnh gốc đã lưu
+            self.assertEqual(seen[0][1:], ("nền trắng", "1024x1024"))            # đúng yêu cầu + khổ ảnh cũ
+            # việc đã xong → thử lại tạo việc mới, giữ kết quả cũ
+            self.assertEqual(st.retry([again[0]["id"]]), 1)
+            wait()
+            self.assertEqual(len(st.public()), 3)
+            # mất ảnh gốc → báo lỗi rõ, không chạy
+            j = st.public()[-1]
+            for sp in j["sources"]:
+                Path(sp).unlink()
+            st._set(next(x for x in st.jobs if x["id"] == j["id"]), status="Lỗi")
+            self.assertEqual(st.retry([j["id"]]), 0)
+            self.assertIn("Không còn ảnh gốc", next(x for x in st.public() if x["id"] == j["id"])["error"])
+            self.assertEqual(st.delete_many([x["id"] for x in st.public()]), 3)
+            self.assertEqual(st.public(), [])
+        finally:
+            for k, v in zip(("HOME", "USERPROFILE"), old):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
     def test_studio_job(self):
         home = self.tmp / "home"
