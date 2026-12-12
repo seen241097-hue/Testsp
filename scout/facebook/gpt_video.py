@@ -311,6 +311,26 @@ class AutoWriter:
             out["writer"] = "Gemini"
         return out
 
+    def probe(self) -> None:
+        """Kiểm tra nhanh ChatGPT còn tiền không (1 câu hỏi rất ngắn, tốn gần như 0) – chạy khi mở bước Lịch đăng,
+        nhớ kết quả 10 phút. Hết tiền / khóa lỗi → đánh dấu để dùng Gemini ngay từ video đầu."""
+        want = (os.environ.get("CAPTION_AI") or "auto").lower()
+        if want != "auto" or not os.environ.get("OPENAI_API_KEY") or time.time() < self.gpt_dead_until:
+            return
+        if time.time() - getattr(self, "_probed", 0) < 600:
+            return
+        self._probed = time.time()
+        if self._gpt is None:
+            self._gpt = ChatGPTVideo()
+        try:
+            self._gpt.chat.chat([{"role": "user", "content": "ok"}], None, max_completion_tokens=16, reasoning_effort="low")
+        except OpenAIError as e:
+            if is_billing(str(e)) or "Khóa OpenAI sai" in str(e):
+                self.gpt_dead_until = time.time() + self.DEAD_SEC
+                self.gpt_dead_why = f"ChatGPT: {e}"
+        except Exception:  # noqa: BLE001 – mạng lỗi: để lần viết thật tự xử lý
+            pass
+
     def status(self) -> dict:
         w = self.pick()
         return {"writer": "ChatGPT" if (w is not None and w is self._gpt) else ("Gemini" if w is not None else ""),

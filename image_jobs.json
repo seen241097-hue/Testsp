@@ -1,17 +1,17 @@
 [
  {
-  "id": "bcdac9417c",
+  "id": "3d4fd8f6cb",
   "prompt": "nền trắng",
   "size": "auto",
   "quality": "auto",
   "n": 1,
   "status": "Xong",
-  "created": "2026-12-12 10:47",
+  "created": "2026-12-12 11:03",
   "sources": [
-   "/tmp/tmph4pv02k9/h2/Pictures/MKT-TALLC/Anh_da_chinh/_goc/bcdac9417c_1.png"
+   "/tmp/tmp9jpte_5_/h2/Pictures/MKT-TALLC/Anh_da_chinh/_goc/3d4fd8f6cb_1.png"
   ],
   "outputs": [
-   "/tmp/tmph4pv02k9/h2/Pictures/MKT-TALLC/Anh_da_chinh/20261212-104711_bcdac9417c_1.jpg"
+   "/tmp/tmp9jpte_5_/h2/Pictures/MKT-TALLC/Anh_da_chinh/20261212-110352_3d4fd8f6cb_1.jpg"
   ],
   "checks": [
    {
@@ -29,21 +29,21 @@
   "keep": true,
   "check": true,
   "note": "",
-  "done": "2026-12-12 10:47"
+  "done": "2026-12-12 11:03"
  },
  {
-  "id": "7e52729220",
+  "id": "3edd4cffe0",
   "prompt": "đổi nền",
   "size": "auto",
   "quality": "auto",
   "n": 1,
   "status": "Xong",
-  "created": "2026-12-12 10:47",
+  "created": "2026-12-12 11:03",
   "sources": [
-   "/tmp/tmph4pv02k9/h2/Pictures/MKT-TALLC/Anh_da_chinh/_goc/7e52729220_1.png"
+   "/tmp/tmp9jpte_5_/h2/Pictures/MKT-TALLC/Anh_da_chinh/_goc/3edd4cffe0_1.png"
   ],
   "outputs": [
-   "/tmp/tmph4pv02k9/h2/Pictures/MKT-TALLC/Anh_da_chinh/20261212-104711_7e52729220_1.jpg"
+   "/tmp/tmp9jpte_5_/h2/Pictures/MKT-TALLC/Anh_da_chinh/20261212-110352_3edd4cffe0_1.jpg"
   ],
   "checks": [
    {
@@ -59,21 +59,21 @@
   "keep": true,
   "check": true,
   "note": "",
-  "done": "2026-12-12 10:47"
+  "done": "2026-12-12 11:03"
  },
  {
-  "id": "08c4526b57",
+  "id": "81647a771d",
   "prompt": "đổi nền",
   "size": "auto",
   "quality": "auto",
   "n": 1,
   "status": "Xong",
-  "created": "2026-12-12 10:47",
+  "created": "2026-12-12 11:03",
   "sources": [
-   "/tmp/tmph4pv02k9/h2/Pictures/MKT-TALLC/Anh_da_chinh/_goc/08c4526b57_1.png"
+   "/tmp/tmp9jpte_5_/h2/Pictures/MKT-TALLC/Anh_da_chinh/_goc/81647a771d_1.png"
   ],
   "outputs": [
-   "/tmp/tmph4pv02k9/h2/Pictures/MKT-TALLC/Anh_da_chinh/20261212-104711_08c4526b57_1.jpg"
+   "/tmp/tmp9jpte_5_/h2/Pictures/MKT-TALLC/Anh_da_chinh/20261212-110352_81647a771d_1.jpg"
   ],
   "checks": [
    {
@@ -89,36 +89,25 @@
   "keep": true,
   "check": true,
   "note": "",
-  "done": "2026-12-12 10:47"
+  "done": "2026-12-12 11:03"
  },
  {
-  "id": "247b54864e",
+  "id": "3dbdbc9cb1",
   "prompt": "đổi nền",
   "size": "auto",
   "quality": "auto",
   "n": 1,
-  "status": "Xong",
-  "created": "2026-12-12 10:47",
+  "status": "Đang chỉnh",
+  "created": "2026-12-12 11:03",
   "sources": [
-   "/tmp/tmph4pv02k9/h2/Pictures/MKT-TALLC/Anh_da_chinh/_goc/247b54864e_1.png"
+   "/tmp/tmp9jpte_5_/h2/Pictures/MKT-TALLC/Anh_da_chinh/_goc/3dbdbc9cb1_1.png"
   ],
-  "outputs": [
-   "/root/MKT-TALLC/Anh_da_chinh/20261212-104711_247b54864e_1.jpg"
-  ],
-  "checks": [
-   {
-    "score": null,
-    "differences": [],
-    "model": "",
-    "retries": 0,
-    "ok": true
-   }
-  ],
+  "outputs": [],
+  "checks": [],
   "error": "",
-  "model": "fake-model",
+  "model": "",
   "keep": true,
   "check": true,
-  "note": "",
-  "done": "2026-12-12 10:47"
+  "note": "AI đang đối chiếu ảnh 1/1 với ảnh gốc…"
  }
 ]

@@ -1096,6 +1096,11 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError as e:
                     return self._send(400, {"error": f"Không mở được thư mục: {e}"})
                 return self._send(200, {"ok": True, "folder": str(folder)})
+            if action == "writer/check":
+                w = fbs.poster().writer
+                if hasattr(w, "probe"):
+                    w.probe()
+                return self._send(200, w.status() if hasattr(w, "status") else {})
             if action == "plan/preview":
                 ids = [i for i in (body.get("page_ids") or []) if i in st.data["pages"]]
                 if not ids:
@@ -1849,7 +1854,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
      <div id="rp_nowbox" class="muted hide" style="font-size:13px;margin-top:10px">App đăng lần lượt từng bài ngay bây giờ, giãn cách theo cài đặt ở <b>Giới hạn đăng bài</b>. Cần để app mở tới khi đăng xong.</div>
      <h2 style="margin-top:16px">Nội dung <span class="badge" id="rp_writer" style="font-weight:500"></span></h2>
      <div class="frow" style="margin-top:0;display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center"><span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select>
-     <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">ChatGPT xem video và viết kịch bản mô tả</option></select></div></div>
+     <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">AI xem video và viết mô tả (ChatGPT, hết tiền tự chuyển Gemini)</option></select></div></div>
     <div class="card"><h2 style="margin-top:0">Thứ tự app đăng</h2>
      <div class="ordopt on" data-v="round"><b>So le giữa các Page</b><div class="muted">Mỗi Page 1 bài rồi quay vòng. Page nào cũng sớm có bài, không dồn một Page.</div>
       <div class="ordchips"><i class="oa">A1</i><i class="ob">B1</i><i class="oc">C1</i><i class="oa">A2</i><i class="ob">B2</i><i class="oc">C2</i></div></div>
@@ -2460,7 +2465,7 @@ function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">
    <div><label>Hashtag cố định</label><input id="ph_${id}" value="${esc(p.hashtags||"")}" placeholder="#tuixachnu #shopABC"></div>
    <div><label>Loại bài</label><select id="py_${id}">${opt("reel","Reels",p.post_type)}${opt("video","Video dạng bài viết",p.post_type)}</select></div>
    <div><label>Cách đăng</label><select id="pm_${id}">${opt("browser","Trình duyệt Google Chrome (như ReelHub)",p.method)}${opt("api","API chính thức",p.method)}</select></div>
-   <div><label>Mô tả bài</label><select id="pd_${id}">${opt("original","Giữ tiêu đề + hashtag gốc của video",p.caption_mode)}${opt("ai","ChatGPT xem video và viết kịch bản mô tả",p.caption_mode)}</select></div>
+   <div><label>Mô tả bài</label><select id="pd_${id}">${opt("original","Giữ tiêu đề + hashtag gốc của video",p.caption_mode)}${opt("ai","AI xem video và viết mô tả (ChatGPT, hết tiền tự chuyển Gemini)",p.caption_mode)}</select></div>
   </div>
   <label class="chk" style="margin-top:10px;font-size:13px"><input type="checkbox" id="pk_${id}" ${p.rights_ok?"checked":""}> Tôi xác nhận có quyền đăng các video trong thư mục này (video tự quay, hoặc được chủ sở hữu cho phép)</label>
   <div class="acts"><button onclick="fbSave('${id}')">Lưu</button>
@@ -2607,7 +2612,7 @@ function fillSelects(d){
    ["poster","owner","payout"].includes(f)?staffOpts(d,""):
    f==="method"?opt("browser","Trình duyệt (Google Chrome)")+opt("api","API chính thức"):
    f==="post_type"?opt("reel","Reels")+opt("video","Video dạng bài viết"):
-   f==="caption_mode"?opt("original","Giữ tiêu đề + hashtag gốc")+opt("ai","ChatGPT xem video và viết kịch bản"):
+   f==="caption_mode"?opt("original","Giữ tiêu đề + hashtag gốc")+opt("ai","AI xem video và viết mô tả"):
    f==="post_ok_manual"?opt("1","Đăng được (app báo sai)")+opt("0","Theo kết quả quét"):
    f==="monetized_manual"?opt("1","Đang bật kiếm tiền")+opt("0","Không bật kiếm tiền")+opt("auto","Theo kết quả kiểm tra"):
    opt("1","Bật")+opt("0","Tắt");if([...bv.options].some(o=>o.value===old))bv.value=old;}
@@ -2812,7 +2817,8 @@ window.rpStep=async n=>{if(n===2&&!F.rp.size){alert("Chọn ít nhất 1 Page");
   $("rp_next").classList.toggle("hide",n!==1);["rp_back","rp_queue","rp_go"].forEach(id=>$(id).classList.toggle("hide",n!==2));
   if(n===2){if(!$("rp_day").value||$("rp_day").value<rpToday()){const now=new Date(),hm=String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()+15).padStart(2,"0");
      const later=F.rpTimes.some(t=>t>hm);$("rp_day").value=later?rpToday():new Date(Date.now()+864e5-now.getTimezoneOffset()*60000).toISOString().slice(0,10)}
-    rpTimesRender();rpModeUI();rpPreview()}
+    rpTimesRender();rpModeUI();rpPreview();
+    fbpost("writer/check",{}).then(w=>{if(w&&F.data){F.data.writer=w;rpWriterUI()}}).catch(()=>{})}
   else renderPost(F.data);window.scrollTo({top:0})};
 $("rp_next").onclick=()=>rpStep(2);$("rp_back").onclick=()=>rpStep(1);
 async function rpPreview(){if(F.rpStep!==2)return;const seq=(F.rpSeq=(F.rpSeq||0)+1);

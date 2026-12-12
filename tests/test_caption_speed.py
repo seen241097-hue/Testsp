@@ -117,6 +117,26 @@ class SpeedTest(unittest.TestCase):
         os.environ["CAPTION_AI"] = "gemini"
         self.assertIsInstance(aw.pick(), Gem)
 
+    def test_probe_marks_out_of_credit_before_first_video(self):
+        os.environ["OPENAI_API_KEY"] = "sk-x"
+        os.environ["GEMINI_API_KEY"] = "g"
+        os.environ.pop("CAPTION_AI", None)
+        aw = gv.AutoWriter()
+        calls = []
+
+        def t(url, headers, body):
+            calls.append(body)
+            return 429, {"error": {"message": "You have no credits remaining."}}
+        aw._gpt = gv.ChatGPTVideo(chat=OpenAIChat(api_key="sk-x", transport=t, sleep=lambda s: None))
+        self.assertEqual(aw.status()["writer"], "ChatGPT")
+        aw.probe()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["max_completion_tokens"], 16)
+        st = aw.status()
+        self.assertEqual((st["writer"], st["gpt_dead"]), ("Gemini", True))   # nhãn đổi ngay sang Gemini
+        aw.probe()
+        self.assertEqual(len(calls), 1)                                       # không kiểm tra lại liên tục
+
     def test_gemini_inline_small_video(self):
         reqs = []
 
