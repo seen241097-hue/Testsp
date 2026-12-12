@@ -344,31 +344,51 @@ class Store:
 
     def candidate_videos(self, page_id: str, limit: int) -> list[tuple[Path, str]]:
         """Video chưa đăng lên Page này (và chưa đăng ở Page khác nếu bật 'không trùng giữa các Page')."""
+        return self.video_stats(page_id, limit)["usable"]
+
+    def video_stats(self, page_id: str, limit: int = 10 ** 6, exclude_fps: set | None = None) -> dict:
+        """Thống kê video trong thư mục nguồn của Page – dùng cho bước 'Xem lại' (vì sao Page thiếu video).
+        usable: [(path, fp)] tối đa `limit`; total/posted/scheduled/error/other_page/used_in_plan: số video theo lý do."""
         p = self.data["pages"][page_id]
         folder, recursive, why = self.source_folder(p)
+        out = {"usable": [], "total": 0, "posted": 0, "scheduled": 0, "error": 0, "other_page": 0, "used_in_plan": 0,
+               "folder": str(folder or ""), "why": why if folder is None else "", "left": 0}
         if folder is None:
-            raise FileNotFoundError(why)
-        files = folder.rglob("*") if recursive else folder.iterdir()
+            return out
+        try:
+            files = list(folder.rglob("*") if recursive else folder.iterdir())
+        except OSError as e:
+            out["why"] = f"Không đọc được thư mục {folder}: {e}"
+            return out
         vids = sorted((f for f in files if f.is_file() and f.suffix.lower() in VIDEO_EXT), key=lambda f: f.stat().st_mtime)
         cross = self.data["settings"].get("no_cross_page_dupes", True)
         if self.data["settings"].get("daily_on") and self.data["settings"].get("daily_all_pages"):
             cross = False                     # đăng trùng: mỗi Page đăng tất cả video trong thư mục ngày
-        pending = {(q["page_id"], q["fingerprint"]) for q in self.data["queue"] if q["status"] != ST_ERROR}
+        mine_q = {q["fingerprint"]: q["status"] for q in self.data["queue"] if q["page_id"] == page_id}
         pending_any = {q["fingerprint"] for q in self.data["queue"] if q["status"] != ST_ERROR}
-        out = []
+        exclude_fps = exclude_fps or set()
         for f in vids:
             try:
                 fp = fingerprint(f)
             except OSError:
                 continue
+            out["total"] += 1
             posted = self.data["posted"].get(fp, [])
-            if any(x["page_id"] == page_id for x in posted) or (page_id, fp) in pending:
-                continue
-            if cross and (posted or fp in pending_any):
-                continue
-            out.append((f, fp))
-            if len(out) >= limit:
-                break
+            st = mine_q.get(fp)
+            if any(x["page_id"] == page_id for x in posted) or st in (ST_DONE, ST_FBSCHED):
+                out["posted" if st != ST_FBSCHED else "scheduled"] += 1
+            elif st == ST_ERROR:
+                out["error"] += 1             # nằm ở bài đăng lỗi: bấm Thử lại hoặc xoá bài lỗi để dùng lại
+            elif st:
+                out["scheduled"] += 1         # đang ở hàng chờ / có bài hẹn
+            elif cross and (posted or fp in pending_any):
+                out["other_page"] += 1
+            elif fp in exclude_fps:
+                out["used_in_plan"] += 1
+            else:
+                out["left"] += 1
+                if len(out["usable"]) < limit:
+                    out["usable"].append((f, fp))
         return out
 
     # ---- hàng chờ

@@ -670,6 +670,40 @@ class BrowserWorker:
                 self._close(key, ctx, page)
         return self.call(f"Hẹn Reels · {Path(video).name}" if schedule_ts else f"Đăng Reels (API) · {Path(video).name}", run)
 
+    def fb_video_edit(self, key: str, page_id: str, video_ids: list[str], op: str, schedule_ts: dict | None = None,
+                      page_token: str = "") -> dict:
+        """Sửa bài đã hẹn trên Facebook qua Graph API bằng phiên Chrome: op='delete' huỷ (xoá video chưa đăng),
+        op='move' đổi giờ đăng (schedule_ts: {video_id: unix}). Trả về {video_id: "" nếu được | lý do lỗi}."""
+        def run():
+            ctx = self._open(key, headless=True)
+            page = self._tab(ctx)
+            out = {}
+            try:
+                tok = page_token
+                if not tok:
+                    utok = self._find_token(page)
+                    if not utok:
+                        raise BrowserError("Không lấy được quyền của Page để sửa bài hẹn")
+                    tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
+                if not tok:
+                    raise BrowserError("Tài khoản không có quyền sửa bài của Page này")
+                for vid in video_ids:
+                    try:
+                        if op == "delete":
+                            r = page.request.delete(f"{GRAPH}/{vid}?access_token={tok}", timeout=60000)
+                        else:
+                            r = page.request.post(f"{GRAPH}/{vid}", form={"access_token": tok, "published": "false",
+                                                  "scheduled_publish_time": str(int((schedule_ts or {})[vid]))}, timeout=60000)
+                        data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
+                        ok = r.ok and "error" not in data and data.get("success", True) is not False
+                        out[vid] = "" if ok else str((data.get("error") or {}).get("message") or data or r.status)[:200]
+                    except Exception as e:  # noqa: BLE001
+                        out[vid] = str(e)[:200]
+                return out
+            finally:
+                self._close(key, ctx, page)
+        return self.call(f"{'Huỷ' if op == 'delete' else 'Dời'} {len(video_ids)} bài hẹn", run)
+
     def post_story_api(self, key: str, page_id: str, video: str, page_token: str = "", progress=None) -> dict:
         """Đăng video lên STORY của Page qua Graph API (/video_stories: start → rupload → finish) bằng phiên Chrome
         của tài khoản. Facebook không cho hẹn giờ Story → gọi đúng lúc bài được đăng.

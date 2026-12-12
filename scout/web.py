@@ -502,6 +502,8 @@ class Handler(BaseHTTPRequestHandler):
             if not f.get("img"):
                 return self._send(404, {"error": "chưa có hình"})
             return self._send(200, f["img"], "image/jpeg")
+        if self.path.startswith("/api/fb/vfile"):
+            return self._video_file()
         if self.path.startswith("/api/fb/shot/"):
             from urllib.parse import unquote
             from .facebook.browser import logs_dir
@@ -1062,6 +1064,55 @@ class Handler(BaseHTTPRequestHandler):
                         lst.remove(name)
                     st.save()
                 return self._send(200, {"ok": True, key: st.data[key]})
+            if action == "open-folder":
+                pg = st.data["pages"].get(body.get("page_id") or "")
+                if not pg:
+                    return self._send(400, {"error": "Không thấy Page"})
+                folder, _r, why = st.source_folder(pg)
+                if folder is None:
+                    return self._send(400, {"error": why})
+                try:
+                    if sys.platform.startswith("win"):
+                        os.startfile(str(folder))  # noqa: S606 – mở thư mục video của Page trên máy người dùng
+                    else:
+                        subprocess.Popen(["xdg-open" if sys.platform.startswith("linux") else "open", str(folder)])  # noqa: S603,S607
+                except OSError as e:
+                    return self._send(400, {"error": f"Không mở được thư mục: {e}"})
+                return self._send(200, {"ok": True, "folder": str(folder)})
+            if action == "plan/preview":
+                ids = [i for i in (body.get("page_ids") or []) if i in st.data["pages"]]
+                if not ids:
+                    return self._send(400, {"error": "Chọn ít nhất 1 Page"})
+                per = max(1, min(int(body.get("per_page") or 1), 50))
+                mode = "sched" if body.get("mode") == "sched" else "now"
+                times = [str(t) for t in body.get("times") or []]
+                if mode == "sched" and (not body.get("day") or not times):
+                    return self._send(400, {"error": "Chọn ngày bắt đầu và ít nhất 1 khung giờ"})
+                ptype = body.get("post_type") if body.get("post_type") in ("reel", "video") else ""
+                return self._send(200, fbs.poster().plan_preview(ids, per, mode, str(body.get("day") or ""), times,
+                                                                 "page" if body.get("order") == "page" else "round", ptype))
+            if action == "plan/commit":
+                items = [x for x in body.get("items") or [] if isinstance(x, dict) and x.get("page_id") in st.data["pages"]]
+                if not items:
+                    return self._send(400, {"error": "Không có video nào để xếp lịch"})
+                with FB_LOCK:
+                    running = [k for k in FB_BUSY if k.startswith(("Đợt đăng", "Xếp lịch"))]
+                if running:
+                    return self._send(409, {"error": "App đang chạy một đợt đăng khác – chờ xong (xem Tiến trình) rồi bấm lại để không đăng trùng."})
+                mode = "sched" if body.get("mode") == "sched" else "now"
+                ptype = body.get("post_type") if body.get("post_type") in ("reel", "video") else ""
+                ok = _fb_bg(f"Xếp lịch {len(items)} Reels" if mode == "sched" else f"Đợt đăng {len(items)} Reels",
+                            fbs.poster().plan_commit, items, mode, body.get("caption_mode") or None, ptype,
+                            bool(body.get("publish", True)))
+                return self._bg_reply(ok)
+            if action == "items/sched":
+                op = body.get("op")
+                if op not in ("retry", "move", "cancel", "remove"):
+                    return self._send(400, {"error": "Thao tác không hợp lệ"})
+                ids = [str(i) for i in body.get("ids") or []]
+                if not ids:
+                    return self._send(400, {"error": "Chưa chọn bài nào"})
+                return self._send(200, fbs.poster().sched_action(ids, op, int(body.get("minutes") or 0)))
             if action == "batch":
                 ids = [i for i in (body.get("page_ids") or []) if i in st.data["pages"]]
                 if not ids:
@@ -1145,6 +1196,69 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, PermissionError, FileNotFoundError) as e:
             return self._send(400, {"error": str(e)})
         return self._send(404, {"error": "not found"})
+
+    def _video_file(self):
+        """Phát video xem trước ở bước 'Xem lại' – chỉ video nằm trong thư mục của Page / thư mục ngày. Hỗ trợ Range."""
+        from urllib.parse import parse_qs, urlparse
+        from .facebook import service as fbs
+        from .facebook.store import VIDEO_EXT
+        raw = (parse_qs(urlparse(self.path).query).get("p") or [""])[0]
+        try:
+            fp = Path(raw).resolve()
+        except (OSError, ValueError):
+            return self._send(404, {"error": "không thấy video"})
+        st = fbs.store()
+        roots = []
+        for pg in st.data["pages"].values():
+            if pg.get("folder"):
+                roots.append(pg["folder"])
+        if st.daily_root():
+            roots.append(st.daily_root())
+        ok = fp.suffix.lower() in VIDEO_EXT and fp.is_file()
+        if ok:
+            ok = False
+            for r in roots:
+                try:
+                    fp.relative_to(Path(r).resolve())
+                    ok = True
+                    break
+                except (ValueError, OSError):
+                    continue
+        if not ok:
+            return self._send(404, {"error": "không thấy video"})
+        size = fp.stat().st_size
+        start, end = 0, size - 1
+        rng = self.headers.get("Range") or ""
+        m = re.match(r"bytes=(\d*)-(\d*)", rng)
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+            end = min(end, size - 1, start + 4 * 1024 * 1024 - 1)     # mỗi lần tối đa 4 MB
+        else:
+            end = min(size - 1, 4 * 1024 * 1024 - 1) if size > 8 * 1024 * 1024 else size - 1
+        from .facebook.store import video_mime
+        self.send_response(206 if (m or end < size - 1) else 200)
+        self.send_header("Content-Type", video_mime(fp))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Cache-Control", "private, max-age=300")
+        self.end_headers()
+        try:
+            with open(fp, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(256 * 1024, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _save_settings(self, body):
         values = {
@@ -1444,6 +1558,20 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 #bpanel .bi .m{color:#9aa0a6;font-size:12px;margin:2px 0 0;padding:0}#bpanel .bi .f{margin:0;padding:0}.dots{display:flex;align-items:center;gap:0;margin-top:6px}.dots i{width:9px;height:9px;border-radius:50%;background:#3a3d43;display:inline-block}
 .dots b{height:2px;width:18px;background:#3a3d43;display:inline-block}.dots i.done,.dots b.done{background:#4cc38a}.dots i.doing{background:#8ab4ff;box-shadow:0 0 0 3px rgba(138,180,255,.25)}.dots i.error{background:#ff7b72}
 #bpanel .bf{display:flex;gap:8px;padding:8px 12px 12px;border-top:1px solid #26282d}
+.scbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#1b1d21;border:1px solid #2e3136;border-radius:10px;padding:8px 12px;margin:8px 0}
+.rpsteps{display:flex;gap:12px;margin-bottom:12px}.rpstep{flex:1;display:flex;align-items:center;gap:8px;padding:10px 4px;border-bottom:3px solid #2e3136;cursor:pointer;color:#9aa0a6;font-weight:600}
+.rpstep i{font-style:normal;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:#2e3136;color:#cfd3d7;font-size:12.5px}
+.rpstep.on{border-color:var(--acc);color:#fff}.rpstep.on i,.rpstep.done i{background:var(--acc);color:#06140c}
+.rp2grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:1000px){.rp2grid{grid-template-columns:1fr}}
+.seg{display:inline-flex;background:#1b1d21;border:1px solid #2e3136;border-radius:10px;padding:3px;margin-bottom:10px}.seg b{padding:7px 16px;border-radius:8px;cursor:pointer;font-weight:600;color:#9aa0a6}.seg b.on{background:#2b2f35;color:#fff}
+#rp_times .tchip{display:inline-flex;align-items:center;gap:6px;background:#173d2a;color:#7fe0a8;border:1px solid #23573b;border-radius:7px;padding:5px 9px;margin:0 6px 6px 0;font-weight:600}
+#rp_times .tchip b{cursor:pointer;color:#9fd9b8;font-weight:400}
+.ordopt{border:1px solid #2e3136;border-radius:10px;padding:10px 12px;margin-bottom:10px;cursor:pointer}.ordopt.on{border-color:var(--acc);background:#16261d}.ordopt .muted{font-size:12.5px;margin:3px 0 7px}
+.ordchips i{font-style:normal;display:inline-block;padding:2px 7px;border-radius:5px;margin-right:4px;font-size:12px;font-weight:700;color:#fff}.oa{background:#0ea5e9}.ob{background:#8b5cf6}.oc{background:#f59e0b}
+.rvwarn{background:#3a3220;border:1px solid #5c4a22;color:#f4e3b5;border-radius:9px;padding:9px 12px;margin-bottom:8px;font-size:13px}
+.rvpage{border-top:1px solid #2e3136;padding:8px 0}.rvhead{display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600}.rvhead small{color:#9aa0a6;font-weight:400}
+.rvv{display:flex;align-items:center;gap:12px;padding:6px 0 6px 22px}.rvv video{width:54px;height:96px;object-fit:cover;border-radius:6px;background:#111}
+.rvv .sq{min-width:26px;text-align:center;font-size:11.5px;color:#9aa0a6}
 #swarn{position:fixed;left:50%;transform:translateX(-50%);top:10px;z-index:950;background:#3a1416;border:1px solid #e5484d;color:#ffd7d8;border-radius:10px;padding:9px 14px;font-size:13px;max-width:760px;box-shadow:0 6px 18px rgba(0,0,0,.5)}#swarn b{color:#fff}
 #bpill{position:fixed;right:18px;bottom:18px;z-index:900;background:#1b1c20;border:1px solid #33363c;border-radius:22px;padding:9px 16px;font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.4)}
 .calstats{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}.calstats div{background:#1d1f23;border-radius:10px;padding:10px 12px}.calstats b{font-size:22px;display:block}
@@ -1595,6 +1723,8 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <div class="muted" style="margin-top:8px">Đếm bài đã đăng thành công theo người được gán "Người post" của Page (chưa gán thì theo người bấm đăng).</div></div>
  </section>
  <section id="fb_post" class="fbsec hide">
+  <div class="rpsteps"><div class="rpstep on" id="rp_st1" onclick="rpStep(1)"><i>1</i> Chọn Page</div><div class="rpstep" id="rp_st2" onclick="rpStep(2)"><i>2</i> Lịch đăng &amp; xem lại</div></div>
+  <div id="rp_s1">
   <div class="card"><div class="frow" style="margin-top:0"><h2 style="margin:0">Tạo bài đăng (Reels hoặc video bài viết)</h2>
     <span class="muted">Mỗi Page lấy video mới trong thư mục của Page (cũ nhất trước), mô tả theo lựa chọn, đăng lần lượt với giãn cách.</span></div>
    <div class="daily"><label class="chk" style="margin:0"><input type="checkbox" id="dy_on"> <b>📅 Lấy video theo thư mục ngày</b> – mỗi ngày tự vào thư mục con tên <b>ngày-tháng-năm</b> (vd 09-12-2026) trong thư mục tổng</label>
@@ -1611,26 +1741,47 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="card" style="margin-top:14px">
    <div class="frow" style="margin-top:0"><h2 style="margin:0">Chọn Page (<span id="rp_n">0</span>/<span id="rp_tot">0</span>)</h2>
     <span class="flab" style="margin-left:auto">Số video mỗi Page</span><input id="rp_per" type="number" min="1" max="20" value="1" class="sm" style="width:64px" oninput="F.perTouched=true" title="Đăng trùng theo thư mục ngày: tự đặt = số video trong thư mục hôm nay">
-    <span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select>
-    <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">ChatGPT xem video và viết kịch bản mô tả</option></select></div>
-   <div class="row" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">
-    <span class="flab">Thời gian đăng</span>
-    <label class="chk" style="margin:0"><input type="radio" name="rp_when" value="now" checked> Đăng ngay</label>
-    <label class="chk" style="margin:0"><input type="radio" name="rp_when" value="at"> Hẹn giờ</label>
-    <input type="datetime-local" id="rp_at" class="sm" style="width:auto;margin:0">
-    <span class="muted">bài sau cách bài trước</span><input type="number" id="rp_every" value="30" min="0" max="1440" class="sm" style="width:70px;margin:0"><span class="muted">phút</span>
-    <span class="muted" style="font-size:12px">· App tự đăng đúng giờ – cần để app mở hoặc chạy ở khay.</span></div>
+    <span class="flab">Thứ tự Page</span><select id="rp_sort" class="sm" style="width:auto"><option value="new">Nhiều video mới trước</option><option value="few">Ít bài hôm nay trước</option><option value="name">Tên A→Z</option></select></div>
    <div class="frow" id="rp_groups"></div>
    <div class="frow"><input id="rp_q" placeholder="Tìm theo tên hoặc ghi chú" style="max-width:240px"><select id="rp_g" class="sm" style="width:auto"></select><select id="rp_who" class="sm" style="width:auto"></select>
     <button class="ghost sm" id="rp_tickall" style="width:auto;margin:0;padding:6px 12px">Tick Page đang hiện</button>
     <button class="ghost sm" id="rp_ticknew" style="width:auto;margin:0;padding:6px 12px">Chỉ Page có video mới</button>
     <button class="ghost sm" id="rp_none" style="width:auto;margin:0;padding:6px 12px">Bỏ chọn hết</button>
-    <label class="chk" style="margin-left:auto"><input type="checkbox" id="rp_hide"> Ẩn Page chưa xác nhận quyền</label></div>
+    <label class="chk" style="margin-left:auto"><input type="checkbox" id="rp_hide"> Ẩn Page chưa xác nhận quyền</label><label class="chk" style="margin:0 0 0 10px"><input type="checkbox" id="rp_onlysel"> Ẩn Page chưa tick</label></div>
    <div class="tbl"><table><thead><tr><th style="width:28px"></th><th>Page</th><th>Ghi chú</th><th class="num">Video mới</th><th class="num">Hôm nay</th><th>Cách đăng</th><th>Đăng từ acc</th><th></th></tr></thead><tbody id="rp_rows"></tbody></table></div>
   </div>
+  </div>
+  <div id="rp_s2" class="hide">
+   <div class="rp2grid">
+    <div class="card"><h2 style="margin-top:0">Khi nào đăng?</h2>
+     <div class="seg" id="rp_mode"><b data-v="now">⚡ Đăng ngay</b><b data-v="sched" class="on">🗓 Hẹn lịch</b></div>
+     <div id="rp_schedbox">
+      <label>Bắt đầu từ</label><input type="date" id="rp_day" class="sm" style="width:auto">
+      <label>Khung giờ (<span id="rp_tn">0</span>)</label>
+      <div class="chips" id="rp_times"></div>
+      <div class="frow" style="margin-top:6px"><input type="time" id="rp_tadd" class="sm" style="width:auto;margin:0" value="20:00"><button class="ghost sm" id="rp_taddb" style="width:auto;margin:0;padding:6px 12px">＋ Thêm mốc giờ</button></div>
+      <div class="muted" style="font-size:12.5px;margin-top:8px">Chỉ 1 khung giờ thì mọi video trong ngày lên cùng khung đó. Từ 2 khung trở lên, mỗi khung 1 video (hết khung thì sang ngày sau).<br>
+       Giờ hẹn ≥ 12 phút nữa được đặt trong mục hẹn lịch của Facebook – tới giờ Facebook tự đăng, <b>không cần mở app</b>.</div></div>
+     <div id="rp_nowbox" class="muted hide" style="font-size:13px;margin-top:10px">App đăng lần lượt từng bài ngay bây giờ, giãn cách theo cài đặt ở <b>Giới hạn đăng bài</b>. Cần để app mở tới khi đăng xong.</div>
+     <h2 style="margin-top:16px">Nội dung</h2>
+     <div class="frow" style="margin-top:0;display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center"><span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select>
+     <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">ChatGPT xem video và viết kịch bản mô tả</option></select></div></div>
+    <div class="card"><h2 style="margin-top:0">Thứ tự app đăng</h2>
+     <div class="ordopt on" data-v="round"><b>So le giữa các Page</b><div class="muted">Mỗi Page 1 bài rồi quay vòng. Page nào cũng sớm có bài, không dồn một Page.</div>
+      <div class="ordchips"><i class="oa">A1</i><i class="ob">B1</i><i class="oc">C1</i><i class="oa">A2</i><i class="ob">B2</i><i class="oc">C2</i></div></div>
+     <div class="ordopt" data-v="page"><b>Hết Page này rồi sang Page khác</b><div class="muted">Đăng xong mọi bài của một Page rồi mới chuyển Page.</div>
+      <div class="ordchips"><i class="oa">A1</i><i class="oa">A2</i><i class="ob">B1</i><i class="ob">B2</i><i class="oc">C1</i><i class="oc">C2</i></div></div>
+     <div class="muted" style="font-size:12.5px">Thứ tự này là thứ tự app thao tác trên trình duyệt. Xong bài này app làm luôn bài sau, mỗi lúc một bài.</div></div>
+   </div>
+   <div class="card" style="margin-top:14px"><div class="frow" style="margin-top:0"><h2 style="margin:0">Xem lại: <span id="rp_rvn">0</span> Reels</h2>
+     <button class="ghost sm" id="rp_rvall" style="width:auto;margin:0 0 0 auto;padding:6px 12px">Mở / thu gọn tất cả</button></div>
+    <div id="rp_review"><div class="muted">Đang tính…</div></div></div>
+  </div>
   <div class="vbar"><span id="rp_sum">0 Page · 0 Reels</span><span>
-   <button class="ghost" id="rp_queue" style="width:auto;margin:0 8px 0 0;padding:9px 16px">Chỉ tạo hàng chờ (duyệt trước)</button>
-   <button id="rp_go" style="width:auto;margin:0;padding:9px 22px">Đăng ngay →</button></span></div>
+   <button class="ghost hide" id="rp_back" style="width:auto;margin:0 8px 0 0;padding:9px 16px">← Quay lại</button>
+   <button class="ghost hide" id="rp_queue" style="width:auto;margin:0 8px 0 0;padding:9px 16px">Chỉ tạo hàng chờ (duyệt trước)</button>
+   <button id="rp_next" style="width:auto;margin:0;padding:9px 22px">Tiếp →</button>
+   <button class="hide" id="rp_go" style="width:auto;margin:0;padding:9px 22px">Xếp lịch</button></span></div>
  </section>
  <section id="fb_plan" class="fbsec hide">
   <div class="card"><div class="frow" style="margin-top:0"><h2 style="margin:0">📅 Lịch đăng theo ngày</h2>
@@ -1655,8 +1806,17 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <button class="ghost sm" id="sc_csv" style="width:auto;margin:0 0 0 auto;padding:6px 14px">⬇ Xuất CSV</button></div>
   <div class="frow"><input id="sc_q" placeholder="Tìm nội dung, file…" style="max-width:220px"><select id="sc_st" class="sm" style="width:auto"><option value="">Tất cả trạng thái</option><option>Chờ duyệt</option><option>Đã duyệt – chờ đăng</option><option>Đang đăng</option><option>Đã đăng</option><option>Lỗi</option></select>
    <select id="sc_g" class="sm" style="width:auto"></select><select id="sc_m" class="sm" style="width:auto"><option value="">Tất cả cách đăng</option><option value="browser">Reels (trình duyệt)</option><option value="api">Video (API)</option></select>
-   <span class="chips" data-g="scd"><b data-v="" class="on">Tất cả</b><b data-v="0">Hôm nay</b><b data-v="7">7 ngày</b></span><input id="sc_page" placeholder="Lọc theo tên Page…" style="max-width:200px"></div>
-  <div class="tbl"><table><thead><tr><th>Thời điểm</th><th>Page</th><th>Video</th><th>Mô tả</th><th>Trạng thái</th><th>Người</th><th>Link</th></tr></thead><tbody id="sc_rows"></tbody></table></div>
+   <span class="chips" data-g="scd"><b data-v="" class="on">Tất cả</b><b data-v="0">Hôm nay</b><b data-v="1">Ngày mai</b><b data-v="7">7 ngày tới</b><b data-v="-7">7 ngày qua</b></span><input id="sc_page" placeholder="Lọc theo tên Page…" style="max-width:200px"></div>
+  <div class="frow"><select id="sc_t" class="sm" style="width:auto"><option value="">Tất cả loại</option><option value="reel">Reels</option><option value="video">Video bài viết</option></select>
+   <select id="sc_sort" class="sm" style="width:auto"><option value="new">Giờ đăng mới nhất</option><option value="old">Giờ đăng cũ nhất</option><option value="page">Theo Page</option></select>
+   <span class="flab">Từ</span><input type="date" id="sc_from" class="sm" style="width:auto;margin:0"><span class="flab">đến</span><input type="date" id="sc_to" class="sm" style="width:auto;margin:0"></div>
+  <div class="scbar" id="sc_bar"><b id="sc_cnt">Đã chọn 0</b>
+   <button class="ghost sm" id="sc_retry" style="width:auto;margin:0;padding:6px 12px">🔁 Thử lại bài lỗi</button>
+   <input type="number" id="sc_min" value="60" class="sm" style="width:70px;margin:0" title="Số phút (âm = sớm hơn)">
+   <button class="ghost sm" id="sc_move" style="width:auto;margin:0;padding:6px 12px">⏱ Dời lịch (phút)</button>
+   <button class="ghost sm" id="sc_cancel" style="width:auto;margin:0;padding:6px 12px;color:#ff8a80">⊘ Huỷ lịch</button>
+   <button class="ghost sm" id="sc_del" style="width:auto;margin:0;padding:6px 12px">🗑 Xoá khỏi danh sách</button></div>
+  <div class="tbl"><table><thead><tr><th style="width:28px"><input type="checkbox" id="sc_all" title="Chọn tất cả bài đang hiện"></th><th>Giờ đăng</th><th>Page</th><th>Video</th><th>Mô tả</th><th>Trạng thái</th><th>Người</th><th></th></tr></thead><tbody id="sc_rows"></tbody></table></div>
  </section>
  <section id="fb_limits" class="card fbsec hide">
   <h2>Giới hạn đăng bài</h2>
@@ -2463,7 +2623,13 @@ $("st_add").onclick=async()=>{const n=$("st_new").value.trim();if(!n)return;awai
 // Post bài – Tạo Reels
 F.rp=new Set();
 function rpRows(d){let rows=pageFilter(d,$("rp_q").value,$("rp_g").value,$("rp_who").value);if($("rp_hide").checked)rows=rows.filter(p=>p.rights_eff);
-  if(d.settings.hide_monetized!==false)rows=rows.filter(p=>!isMon(p));return rows}
+  if(d.settings.hide_monetized!==false)rows=rows.filter(p=>!isMon(p));
+  if($("rp_onlysel")&&$("rp_onlysel").checked)rows=rows.filter(p=>F.rp.has(p.id));
+  const so=$("rp_sort")?$("rp_sort").value:"new";rows=[...rows];
+  if(so==="new")rows.sort((a,b)=>(b.new||0)-(a.new||0)||a.name.localeCompare(b.name));
+  else if(so==="few")rows.sort((a,b)=>(a.posted_today||0)-(b.posted_today||0)||(b.new||0)-(a.new||0));
+  else rows.sort((a,b)=>a.name.localeCompare(b.name));
+  return rows}
 function renderDaily(d){const S=d.settings;if(document.activeElement&&document.activeElement.closest(".daily"))return;
   $("dy_on").checked=!!S.daily_on;if(!S.daily_root&&S.root_folder)S.daily_root=S.root_folder;$("dy_all").checked=S.daily_all_pages!==false;$("dy_root").value=S.daily_root||"";$("dy_rights").checked=!!S.daily_rights_ok;
   $("rp_rootrow").style.opacity=S.daily_on?.45:1;
@@ -2488,7 +2654,7 @@ function renderPost(d){renderDaily(d);
   $("rp_tot").textContent=d.pages.length-nmon+(nmon?` · đã bỏ ${nmon} Page bật kiếm tiền`:"");
   d.pages.filter(isMon).forEach(p=>d.settings.hide_monetized!==false&&F.rp.delete(p.id));$("rp_n").textContent=F.rp.size;
   const sel=d.pages.filter(p=>F.rp.has(p.id));const reels=sel.reduce((s,p)=>s+Math.min(per,p.new||0,cap?Math.max(0,cap-p.posted_today):99),0);
-  $("rp_sum").textContent=`${sel.length} Page · khoảng ${reels} bài`;
+  F.rpReels=reels;if(!F.rpStep||F.rpStep===1)$("rp_sum").textContent=`${sel.length} Page · khoảng ${reels} Reels`;
   if(document.activeElement&&document.activeElement.closest("#rp_rows"))return;
   $("rp_rows").innerHTML=rows.map(p=>{const acc=p.method==="browser"?(F.data.accounts.find(a=>a.id===p.browser_account)||{}).name:(F.data.accounts.find(a=>a.id===p.account_id)||{}).name;
    return `<tr class="${F.rp.has(p.id)?"selrow":""}"><td><input type="checkbox" data-rp="${esc(p.id)}" ${F.rp.has(p.id)?"checked":""}></td>
@@ -2496,49 +2662,120 @@ function renderPost(d){renderDaily(d);
    <td class="muted">${esc(p.note||"—")}</td><td class="num">${p.exists?`<b>${p.new}</b>`:"—"}<br><small class="muted">${p.exists?(p.new?"":"Hết video"):(d.settings.daily_on?"chưa có thư mục ngày":"chưa có thư mục")}</small></td>
    <td class="num">${p.posted_today}${cap?" / "+cap:""}</td><td>${methodLbl(p.method,p.post_type)}${p.rights_eff?"":'<br><small class="BỎ">chưa xác nhận quyền</small>'}</td>
    <td>${esc(acc||"—")}<br><small class="muted">${p.method==="browser"?(p.browser_account?"chỉ acc này quản lý":"⚠ chưa có acc trình duyệt"):""}</small></td>
-   <td><button class="ghost sm icon" title="Chọn thư mục" onclick="rpPick('${esc(p.id)}')">📂</button></td></tr>`}).join("")||'<tr><td colspan="8" class="muted">Chưa có Page. Vào Acc FB để thêm tài khoản.</td></tr>';}
+   <td style="white-space:nowrap"><button class="ghost sm icon" title="Xem trước các video sẽ đăng" onclick="rpPeek('${esc(p.id)}')">▷</button><button class="ghost sm icon" title="Chỉ đăng Page này → sang bước lịch đăng" onclick="rpOnly('${esc(p.id)}')">➤</button><button class="ghost sm icon" title="Mở thư mục video" onclick="rpOpen('${esc(p.id)}')">📂</button><button class="ghost sm icon" title="Chọn thư mục khác" onclick="rpPick('${esc(p.id)}')">🗂</button></td></tr>`}).join("")||'<tr><td colspan="8" class="muted">Chưa có Page. Vào Acc FB để thêm tài khoản.</td></tr>';}
 $("rp_rows").addEventListener("change",e=>{const id=e.target.dataset.rp;if(!id)return;e.target.checked?F.rp.add(id):F.rp.delete(id);renderPost(F.data)});
-for(const id of ["rp_q","rp_g","rp_who","rp_hide","rp_per"])$(id).addEventListener("input",()=>renderPost(F.data));
+for(const id of ["rp_q","rp_g","rp_who","rp_hide","rp_per","rp_sort","rp_onlysel"])$(id).addEventListener("input",()=>renderPost(F.data));
 $("rp_tickall").onclick=()=>{rpRows(F.data).forEach(p=>F.rp.add(p.id));renderPost(F.data)};
 $("rp_ticknew").onclick=()=>{F.rp=new Set(rpRows(F.data).filter(p=>p.new>0&&p.rights_eff).map(p=>p.id));renderPost(F.data)};
 $("rp_none").onclick=()=>{F.rp.clear();renderPost(F.data)};
 window.rpGroup=g=>{const ids=F.data.pages.filter(p=>p.group===g).map(p=>p.id);const all=ids.every(i=>F.rp.has(i));ids.forEach(i=>all?F.rp.delete(i):F.rp.add(i));renderPost(F.data)};
 $("rp_pick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("rp_root").value});if(j.folder){$("rp_root").value=j.folder;fbpost("settings",{root_folder:j.folder})}};
 window.rpPick=async id=>{const p=F.data.pages.find(x=>x.id===id);const j=await fbpost("pick-folder",{initial:p.folder||$("rp_root").value});if(j.folder){await fbpost("page",{page_id:id,folder:j.folder});loadFb()}};
-async function rpRun(publish){if(!F.rp.size){alert("Chọn ít nhất 1 Page");return}
-  const per=Math.max(1,+$("rp_per").value||1);
-  const at=document.querySelector('input[name=rp_when]:checked').value==="at"?$("rp_at").value:"",every=+$("rp_every").value||0;
-  if(document.querySelector('input[name=rp_when]:checked').value==="at"&&!at){alert("Chọn ngày giờ đăng bài đầu tiên");return}
-  if(at&&at.replace("T"," ")<new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16).replace("T"," ")){if(!confirm("Giờ hẹn đã qua – các bài sẽ đăng ngay khi tới lượt. Tiếp tục?"))return}
-  if(publish&&!confirm(at?`Hẹn đăng ${per} video/Page cho ${F.rp.size} Page: bài đầu lúc ${at.replace("T"," ")}, mỗi bài cách nhau ${every} phút?`
-     :`Đăng ngay ${per} video mới cho mỗi Page trong ${F.rp.size} Page đã chọn?`))return;
-  const run=(F.data.busy||[]).find(x=>x.startsWith("Đợt đăng")||x.startsWith("ChatGPT viết"));
-  if(run){alert(`App đang chạy “${run}”. Chờ xong (xem Tiến trình) rồi bấm lại để không bị đăng trùng.`);nav("prog");return}
+// ---- Tạo Reels 2 bước (như ReelHub): 1 Chọn Page → 2 Lịch đăng & xem lại
+F.rpStep=1;F.rpMode="sched";F.rpOrder="round";F.rpPlan=null;F.rpOpen=new Set();
+const rpTimesGet=()=>{try{const v=JSON.parse(localStorage.getItem("mkt_rp_times")||"null");if(Array.isArray(v)&&v.length)return v}catch(e){}return ["11:30","12:00","13:00","19:00","20:00"]};
+const rpTimesSet=v=>{try{localStorage.setItem("mkt_rp_times",JSON.stringify(v))}catch(e){}};
+F.rpTimes=rpTimesGet();
+const rpToday=()=>new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+function rpTimesRender(){F.rpTimes=[...new Set(F.rpTimes)].sort();$("rp_tn").textContent=F.rpTimes.length;
+  $("rp_times").innerHTML=F.rpTimes.map(t=>`<span class="tchip">${esc(t)}<b title="Bỏ khung giờ" onclick="rpTDel('${t}')">✕</b></span>`).join("")||'<span class="muted">Chưa có khung giờ – thêm ít nhất 1.</span>'}
+window.rpTDel=t=>{F.rpTimes=F.rpTimes.filter(x=>x!==t);rpTimesSet(F.rpTimes);rpTimesRender();rpPreview()};
+$("rp_taddb").onclick=()=>{const t=$("rp_tadd").value;if(!/^\d{2}:\d{2}$/.test(t))return;F.rpTimes.push(t);rpTimesSet(F.rpTimes);rpTimesRender();rpPreview()};
+$("rp_mode").onclick=e=>{const b=e.target.closest("b[data-v]");if(!b)return;F.rpMode=b.dataset.v;rpModeUI();rpPreview()};
+function rpModeUI(){document.querySelectorAll("#rp_mode b").forEach(x=>x.classList.toggle("on",x.dataset.v===F.rpMode));
+  $("rp_schedbox").classList.toggle("hide",F.rpMode!=="sched");$("rp_nowbox").classList.toggle("hide",F.rpMode==="sched")}
+document.querySelectorAll(".ordopt").forEach(o=>o.onclick=()=>{F.rpOrder=o.dataset.v;document.querySelectorAll(".ordopt").forEach(x=>x.classList.toggle("on",x===o));rpPreview()});
+$("rp_day").onchange=()=>rpPreview();$("rp_type").onchange=()=>rpPreview();
+window.rpStep=async n=>{if(n===2&&!F.rp.size){alert("Chọn ít nhất 1 Page");return}
+  F.rpStep=n;$("rp_s1").classList.toggle("hide",n!==1);$("rp_s2").classList.toggle("hide",n!==2);
+  $("rp_st1").classList.toggle("on",n===1);$("rp_st1").classList.toggle("done",n===2);$("rp_st2").classList.toggle("on",n===2);
+  $("rp_next").classList.toggle("hide",n!==1);["rp_back","rp_queue","rp_go"].forEach(id=>$(id).classList.toggle("hide",n!==2));
+  if(n===2){if(!$("rp_day").value||$("rp_day").value<rpToday()){const now=new Date(),hm=String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()+15).padStart(2,"0");
+     const later=F.rpTimes.some(t=>t>hm);$("rp_day").value=later?rpToday():new Date(Date.now()+864e5-now.getTimezoneOffset()*60000).toISOString().slice(0,10)}
+    rpTimesRender();rpModeUI();rpPreview()}
+  else renderPost(F.data);window.scrollTo({top:0})};
+$("rp_next").onclick=()=>rpStep(2);$("rp_back").onclick=()=>rpStep(1);
+async function rpPreview(){if(F.rpStep!==2)return;const seq=(F.rpSeq=(F.rpSeq||0)+1);
+  $("rp_go").disabled=true;$("rp_queue").disabled=true;
+  if(F.rpMode==="sched"&&!F.rpTimes.length){$("rp_review").innerHTML='<div class="rvwarn">Thêm ít nhất 1 khung giờ để xếp lịch.</div>';$("rp_rvn").textContent=0;return}
+  $("rp_review").innerHTML='<div class="muted">Đang tính…</div>';
+  let d;try{d=await fbpost("plan/preview",{page_ids:[...F.rp],per_page:Math.max(1,+$("rp_per").value||1),mode:F.rpMode,day:$("rp_day").value,times:F.rpTimes,order:F.rpOrder,post_type:$("rp_type").value})}catch(e){return}
+  if(seq!==F.rpSeq||!d||d.error)return;F.rpPlan=d;rpReview()}
+function rpReview(){const d=F.rpPlan;if(!d)return;const fv=p=>"/api/fb/vfile?p="+encodeURIComponent(p);
+  $("rp_rvn").textContent=d.total;const np=d.pages.filter(p=>p.videos.length).length;
+  $("rp_sum").textContent=`${np} Page · ${d.total} Reels`;
+  $("rp_go").textContent=F.rpMode==="sched"?`🗓 Xếp lịch ${d.total} Reels`:`⚡ Đăng ngay ${d.total} Reels`;
+  $("rp_go").disabled=!d.total;$("rp_queue").disabled=!d.total;
+  const meth=p=>p.method==="browser"?"Trình duyệt":"API",kind=k=>k==="video"?"Video bài viết":"Reels";
+  $("rp_review").innerHTML=(d.warnings||[]).map(w=>`<div class="rvwarn">${esc(w)}</div>`).join("")+
+   d.pages.map(p=>{const open=F.rpOpen.has(p.page_id),first=p.videos[0];
+    return `<div class="rvpage"><div class="rvhead" onclick="rpTog('${esc(p.page_id)}')"><span>${open?"▾":"▸"}</span>${esc(p.name)}
+     <small>${p.videos.length} ${kind(p.kind)}${first&&first.at?" · "+esc(first.at.slice(11,16)+" "+first.at.slice(8,10)+"/"+first.at.slice(5,7)):""}</small>
+     <span class="badge">${meth(p)}</span>${p.videos.length?"":'<span class="badge bad">không có video</span>'}</div>
+     ${open?p.videos.map(v=>`<div class="rvv"><span class="sq" title="Thứ tự app đăng">#${v.seq||""}</span><video src="${fv(v.path)}#t=1" preload="metadata" muted playsinline onmouseenter="this.play()" onmouseleave="this.pause()"></video>
+      <div style="flex:1"><div>${esc(v.file)}</div><div class="muted" style="font-size:12.5px">${v.at?esc(v.at.slice(11,16)+" · "+v.at.slice(8,10)+"/"+v.at.slice(5,7)+"/"+v.at.slice(0,4)):"Đăng ngay – theo thứ tự #"+(v.seq||"")}${v.note?` · <span class="BỎ">${esc(v.note)}</span>`:""}</div></div></div>`).join(""):""}</div>`}).join("")||'<div class="muted">Không có Page nào.</div>'}
+window.rpTog=id=>{F.rpOpen.has(id)?F.rpOpen.delete(id):F.rpOpen.add(id);rpReview()};
+$("rp_rvall").onclick=()=>{const all=(F.rpPlan?.pages||[]).map(p=>p.page_id);const open=all.every(i=>F.rpOpen.has(i));F.rpOpen=new Set(open?[]:all);rpReview()};
+async function rpCommit(publish){const d=F.rpPlan;if(!d||!d.total)return;
+  const items=d.pages.flatMap(p=>p.videos.map(v=>({page_id:v.page_id,path:v.path,at:v.at,seq:v.seq})));
+  const past=items.filter(v=>v.at&&v.at<new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16).replace("T"," ")).length;
+  const msg=!publish?`Tạo ${items.length} bài vào hàng chờ (chưa đăng) để duyệt trước?`:
+   F.rpMode==="sched"?`Xếp lịch ${items.length} Reels trên ${d.pages.filter(p=>p.videos.length).length} Page?`+(past?`\n⚠ ${past} bài có giờ đã qua – sẽ đăng ngay.`:""):
+   `Đăng ngay ${items.length} Reels lần lượt (${F.rpOrder==="page"?"hết Page này rồi sang Page khác":"so le giữa các Page"})?`;
+  if(!confirm(msg))return;
   const bs=[$("rp_go"),$("rp_queue")];bs.forEach(b=>b.disabled=true);
-  try{await fbpost("batch",{page_ids:[...F.rp],per_page:per,caption_mode:$("rp_cap").value,post_type:$("rp_type").value,publish,schedule_start:at,schedule_every:at?every:0});nav(publish&&!at?"prog":"review")}
+  try{const r=await fbpost("plan/commit",{items,mode:F.rpMode,caption_mode:$("rp_cap").value,post_type:$("rp_type").value,publish});
+    if(r&&r.error)return;F.rp.clear();rpStep(1);nav(publish?"prog":"review")}
   finally{bs.forEach(b=>b.disabled=false)}}
-document.querySelectorAll('input[name=rp_when]').forEach(r=>r.onchange=()=>{$("rp_go").textContent=r.value==="at"&&r.checked?"Lên lịch đăng →":"Đăng ngay →"});
-$("rp_at").onfocus=()=>{document.querySelector('input[name=rp_when][value=at]').checked=true;$("rp_go").textContent="Lên lịch đăng →";
-  if(!$("rp_at").value){const d=new Date(Date.now()+3600e3-new Date().getTimezoneOffset()*60000);$("rp_at").value=d.toISOString().slice(0,14)+"00"}};
-$("rp_go").onclick=()=>rpRun(true);$("rp_queue").onclick=()=>rpRun(false);
+$("rp_go").onclick=()=>rpCommit(true);$("rp_queue").onclick=()=>rpCommit(false);
+window.rpOnly=id=>{F.rp=new Set([id]);rpStep(2)};
+window.rpOpen=async id=>{const r=await fbpost("open-folder",{page_id:id});if(r&&r.error)alert(r.error)};
+window.rpPeek=async id=>{const d=await fbpost("plan/preview",{page_ids:[id],per_page:Math.max(1,+$("rp_per").value||1),mode:"now",order:"round"});if(!d||d.error)return;
+  const p=d.pages[0]||{videos:[]};const fv=x=>"/api/fb/vfile?p="+encodeURIComponent(x);
+  calShowHtml(`<h2 style="margin-top:0">${esc(p.name||"")} – ${p.videos.length} video sẽ đăng tiếp</h2>${(d.warnings||[]).map(w=>`<div class="rvwarn">${esc(w)}</div>`).join("")}
+   <div style="display:flex;flex-wrap:wrap;gap:10px">${p.videos.map(v=>`<div style="width:150px"><video src="${fv(v.path)}#t=1" controls preload="metadata" style="width:150px;height:266px;object-fit:cover;border-radius:8px;background:#111"></video><div style="font-size:12px;word-break:break-all">${esc(v.file)}</div></div>`).join("")||'<span class="muted">Không có video mới.</span>'}</div>`)};
 // Lịch đăng
 F.scd="";
 document.querySelector('.chips[data-g="scd"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;F.scd=b.dataset.v;
   b.parentNode.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));renderSched(F.data)});
-function schedRows(d){const q=$("sc_q").value.toLowerCase(),st=$("sc_st").value,g=$("sc_g").value,m=$("sc_m").value,pq=$("sc_page").value.toLowerCase();
-  const pm=Object.fromEntries(d.pages.map(p=>[p.id,p]));let since="";
-  if(F.scd!==""){const t=new Date(Date.now()-(+F.scd)*864e5);since=iso(t)}
-  return d.queue.filter(x=>{const p=pm[x.page_id]||{};const when=(x.posted_at||x.created||"");
+F.scSel=new Set();
+const schedWhen=x=>x.scheduled_at||x.posted_at||x.created||"";
+function schedRows(d){const q=$("sc_q").value.toLowerCase(),st=$("sc_st").value,g=$("sc_g").value,m=$("sc_m").value,pq=$("sc_page").value.toLowerCase(),ty=$("sc_t").value;
+  const pm=Object.fromEntries(d.pages.map(p=>[p.id,p]));
+  const day=n=>iso(new Date(Date.now()+n*864e5)).slice(0,10);let from=$("sc_from").value,to=$("sc_to").value;
+  if(F.scd==="0"){from=to=day(0)}else if(F.scd==="1"){from=to=day(1)}else if(F.scd==="7"){from=day(0);to=day(7)}else if(F.scd==="-7"){from=day(-7);to=day(0)}
+  let rows=d.queue.filter(x=>{const p=pm[x.page_id]||{};const w=schedWhen(x).slice(0,10);
    return (!q||((x.caption||"")+" "+x.file).toLowerCase().includes(q))&&(!st||x.status===st)&&(!g||(g==="__none"?!p.group:p.group===g))&&
-    (!m||(p.method||"api")===m)&&(!pq||(x.page_name||"").toLowerCase().includes(pq))&&(!since||when>=since)})}
-function renderSched(d){const rows=schedRows(d);
-  $("sc_rows").innerHTML=rows.map(x=>`<tr><td class="muted" style="white-space:nowrap">${esc(x.posted_at||x.created)}</td><td>${esc(x.page_name)}</td><td title="${esc(x.path)}">${esc(x.file)}<br><small class="muted">${typeLbl(x.post_type)}</small></td>
+    (!m||(p.method||"api")===m)&&(!pq||(x.page_name||"").toLowerCase().includes(pq))&&(!ty||(x.post_type||"reel")===ty)&&(!from||w>=from)&&(!to||w<=to)});
+  const so=$("sc_sort").value;rows.sort((a,b)=>so==="page"?(a.page_name||"").localeCompare(b.page_name||"")||schedWhen(a).localeCompare(schedWhen(b)):so==="old"?schedWhen(a).localeCompare(schedWhen(b)):schedWhen(b).localeCompare(schedWhen(a)));
+  return rows}
+function scBarUI(rows){for(const id of [...F.scSel])if(!F.data.queue.some(x=>x.id===id))F.scSel.delete(id);
+  const n=F.scSel.size;$("sc_cnt").textContent=`Đã chọn ${n}`;["sc_retry","sc_move","sc_cancel","sc_del"].forEach(id=>$(id).disabled=!n);
+  const vis=rows.map(x=>x.id);$("sc_all").checked=vis.length>0&&vis.every(i=>F.scSel.has(i));$("sc_all").indeterminate=!$("sc_all").checked&&vis.some(i=>F.scSel.has(i))}
+function renderSched(d){const rows=schedRows(d);F.scRows=rows;
+  $("sc_rows").innerHTML=rows.map(x=>`<tr class="${F.scSel.has(x.id)?"selrow":""}"><td><input type="checkbox" class="scc" data-id="${esc(x.id)}" ${F.scSel.has(x.id)?"checked":""}></td>
+   <td class="muted" style="white-space:nowrap">${esc(schedWhen(x))}${x.scheduled_at&&x.status!=="Đã đăng"?'<br><small>⏰ giờ hẹn</small>':""}</td><td>${esc(x.page_name)}</td><td title="${esc(x.path)}">${esc(x.file)}<br><small class="muted">${typeLbl(x.post_type)}</small></td>
    <td style="max-width:320px"><div class="clip">${esc((x.caption||"").slice(0,160))}</div></td><td><span class="st2 ${stc(x.status)}">${esc(x.status)}</span>${x.error?`<br><small class="${x.status==="Lỗi"?"LỖI":"muted"}">${errHtml(x.error.slice(0,600))}</small>`:""}</td>
-   <td>${esc(x.created_by||"")}</td><td>${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">Mở ↗</a>`:""}</td></tr>`).join("")||'<tr><td colspan="7" class="muted" style="text-align:center;padding:30px">Chưa có bài phù hợp. Vào Post bài → Tạo bài đăng để bắt đầu.</td></tr>';}
-for(const id of ["sc_q","sc_st","sc_g","sc_m","sc_page"])$(id).addEventListener("input",()=>renderSched(F.data));
-$("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Thời điểm","Page","File","Trạng thái","Người","Link","Lỗi","Mô tả"];
+   <td>${esc(x.created_by||"")}</td><td style="white-space:nowrap">${x.url?`<a href="${esc(x.url)}" target="_blank" rel="noopener">Mở ↗</a> `:""}${["Đã duyệt – chờ đăng","Đã hẹn trên Facebook"].includes(x.status)&&x.scheduled_at?`<button class="ghost sm icon" title="Huỷ lịch bài này" onclick="scDo('cancel',['${esc(x.id)}'])">⊘</button>`:""}${x.status==="Lỗi"?`<button class="ghost sm icon" title="Thử lại" onclick="scDo('retry',['${esc(x.id)}'])">🔁</button>`:""}</td></tr>`).join("")||'<tr><td colspan="8" class="muted" style="text-align:center;padding:30px">Chưa có bài phù hợp. Vào Post bài → Tạo bài đăng để bắt đầu.</td></tr>';
+  scBarUI(rows)}
+for(const id of ["sc_q","sc_st","sc_g","sc_m","sc_page","sc_t","sc_sort","sc_from","sc_to"])$(id).addEventListener("input",()=>{if(id==="sc_from"||id==="sc_to"){F.scd="";document.querySelectorAll('[data-g=scd] b').forEach(b=>b.classList.toggle("on",b.dataset.v===""))}renderSched(F.data)});
+$("sc_rows").addEventListener("change",e=>{if(!e.target.classList.contains("scc"))return;const id=e.target.dataset.id;e.target.checked?F.scSel.add(id):F.scSel.delete(id);e.target.closest("tr").classList.toggle("selrow",e.target.checked);scBarUI(F.scRows||[])});
+$("sc_all").onchange=()=>{(F.scRows||[]).forEach(x=>$("sc_all").checked?F.scSel.add(x.id):F.scSel.delete(x.id));renderSched(F.data)};
+window.scDo=async(op,ids)=>{ids=ids||[...F.scSel];if(!ids.length)return;const qs=ids.map(i=>F.data.queue.find(x=>x.id===i)).filter(Boolean);
+  const fb=qs.filter(x=>x.status==="Đã hẹn trên Facebook").length,mins=+$("sc_min").value||0;
+  const msg={retry:`Thử lại ${qs.filter(x=>x.status==="Lỗi").length} bài lỗi trong số đã chọn?`,
+   move:`Dời lịch ${qs.length} bài ${mins>0?"muộn hơn":"sớm hơn"} ${Math.abs(mins)} phút?`+(fb?`\n${fb} bài đã hẹn trên Facebook sẽ được đổi giờ ngay trên Facebook.`:""),
+   cancel:`Huỷ lịch ${qs.length} bài?`+(fb?`\n⚠ ${fb} bài đã hẹn trên Facebook sẽ bị XOÁ khỏi lịch hẹn của Facebook (không khôi phục được). Bài về trạng thái Chờ duyệt, video dùng lại được.`:"\nBài về trạng thái Chờ duyệt."),
+   remove:`Xoá ${qs.length} bài khỏi danh sách của app?`+(fb?`\n⚠ ${fb} bài đã hẹn trên Facebook vẫn được Facebook đăng (muốn dừng thì dùng Huỷ lịch).`:"")}[op];
+  if(op==="move"&&!mins){alert("Nhập số phút cần dời");return}
+  if(!confirm(msg))return;
+  const r=await fbpost("items/sched",{ids,op,minutes:mins});if(r&&r.error)return;
+  alert(`Xong ${r.done} bài.`+((r.notes||[]).length?"\n\n"+r.notes.slice(0,8).join("\n"):""));if(op==="remove"||op==="cancel")ids.forEach(i=>F.scSel.delete(i));loadFb()};
+$("sc_retry").onclick=()=>scDo("retry");$("sc_move").onclick=()=>scDo("move");$("sc_cancel").onclick=()=>scDo("cancel");$("sc_del").onclick=()=>scDo("remove");
+
+$("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Giờ đăng","Page","File","Trạng thái","Người","Link","Lỗi","Mô tả"];
   const c=v=>'"'+String(v??"").replace(/"/g,'""')+'"';
-  const csv="﻿"+[head.map(c).join(","),...rows.map(x=>[x.posted_at||x.created,x.page_name,x.file,x.status,x.created_by,x.url,x.error,x.caption].map(c).join(","))].join("\r\n");
+  const csv="﻿"+[head.map(c).join(","),...rows.map(x=>[schedWhen(x),x.page_name,x.file,x.status,x.created_by,x.url,x.error,x.caption].map(c).join(","))].join("\r\n");
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="lich_dang.csv";a.click()};
 // Giới hạn
 function renderLimits(d){F.limLoaded=true;tgLoad();const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
@@ -2657,6 +2894,9 @@ function calRender(d){const base=new Date();base.setHours(0,0,0,0);const dn=["CN
    <div class="r"><b>${st.loi}</b><span>lỗi</span></div><div><b>${st.lo}</b><span>giờ bị lỡ</span></div><div class="o"><b>${st.empty}</b><span>Page chưa có bài</span></div>`;
   $("cal_tbl").innerHTML=rows.length?`<table class="cal"><tr><th>Page</th><th>Trong ngày</th><th>Từng giờ (bấm để xem video)</th></tr>${rows.join("")}</table>`:'<div class="muted" style="padding:14px">Không có Page nào.</div>'}
 $("cal_att").onchange=()=>calRender(F.data);
+window.calShowHtml=html=>{let m=$("calmodal");if(!m){m=document.createElement("div");m.id="calmodal";document.body.appendChild(m)}
+  m.innerHTML=`<div style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:950;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.parentElement.innerHTML=''">
+   <div class="card" style="width:760px;max-height:85vh;overflow:auto;position:relative"><button class="ghost sm" style="width:auto;margin:0;position:absolute;right:12px;top:12px" onclick="$('calmodal').innerHTML=''">✕</button>${html}</div></div>`};
 window.calShow=id=>{const x=F.data.queue.find(q=>q.id===id);if(!x)return;let m=$("calmodal");if(!m){m=document.createElement("div");m.id="calmodal";document.body.appendChild(m)}
   m.innerHTML=`<div style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:950;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.parentElement.innerHTML=''">
    <div class="card" style="width:560px;max-height:85vh;overflow:auto"><div class="frow" style="margin-top:0"><h2 style="margin:0">${esc(x.file)}</h2><button class="ghost sm" style="width:auto;margin:0 0 0 auto" onclick="$('calmodal').innerHTML=''">✕</button></div>

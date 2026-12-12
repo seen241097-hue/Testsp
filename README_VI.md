@@ -413,3 +413,16 @@ tests/                       kiểm thử
 
 - Ảnh đã chỉnh: mỗi việc có ô chọn; **Chọn tất cả việc**, **Chọn các việc lỗi** → **🔁 Thử lại việc đã chọn** (dùng lại đúng ảnh gốc + yêu cầu + khổ ảnh, không phải tìm lại ảnh), **⬆ Đưa ảnh gốc lên ô chỉnh** (để đổi yêu cầu), **🗑 Xoá việc đã chọn**.
 - Việc lỗi có nút **🔁 Thử lại** riêng. Việc lỗi chạy lại tại chỗ; việc đã xong thử lại tạo việc mới, giữ ảnh cũ.
+
+## Post bài 2 bước kiểu ReelHub (1.3.67)
+
+**Tạo bài đăng**
+1. **Chọn Page**: tick Page, Số video mỗi Page, Thứ tự Page (nhiều video mới trước / ít bài hôm nay trước / tên), Ẩn Page chưa tick. Mỗi dòng: ▷ xem trước video sẽ đăng · ➤ chỉ đăng Page này · 📂 mở thư mục · 🗂 đổi thư mục. Bấm **Tiếp →**.
+2. **Lịch đăng & xem lại**:
+   - Khi nào đăng: **Đăng ngay** hoặc **Hẹn lịch** (Bắt đầu từ ngày + các khung giờ; 1 khung = mọi video cùng giờ, ≥2 khung = mỗi khung 1 video, hết khung sang ngày sau). Khung giờ được nhớ cho lần sau.
+   - Thứ tự app đăng: **So le giữa các Page** (A1 B1 C1 A2…) hoặc **Hết Page này rồi sang Page khác**.
+   - Nội dung: Loại bài, Mô tả.
+   - **Xem lại**: từng Page → từng video (ảnh xem trước, rê chuột để phát), giờ đăng, thứ tự #; cảnh báo Page thiếu video kèm lý do (còn bao nhiêu video dùng được, bao nhiêu nằm ở bài lỗi / đã đăng / đã có bài hẹn / đã chia cho Page khác).
+   - **Xếp lịch N Reels** / **Đăng ngay N Reels** tạo đúng các bài đã xem; **Chỉ tạo hàng chờ** để duyệt trước.
+
+**Lịch đăng (Quản lý bài)**: ô chọn từng bài + chọn tất cả; 🔁 Thử lại bài lỗi · ⏱ Dời lịch (phút, số âm = sớm hơn) · ⊘ Huỷ lịch · 🗑 Xoá khỏi danh sách. Bài đã hẹn trên Facebook: Dời lịch đổi giờ ngay trên Facebook, Huỷ lịch xoá bài hẹn trên Facebook (video dùng lại được). Lọc Hôm nay / Ngày mai / 7 ngày tới / 7 ngày qua / khoảng ngày, loại bài, sắp xếp.

@@ -16,7 +16,7 @@ from pathlib import Path
 from ..util import fmt_vn, now_vn
 from . import content as content_mod
 from .graph import Graph, GraphError, messenger_link
-from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_POSTING, ST_REVIEW, ST_WRITING, ST_FBSCHED, Store
+from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_POSTING, ST_REVIEW, ST_WRITING, ST_FBSCHED, Store, fingerprint
 
 GAP_BETWEEN_POSTS_SEC = int(os.environ.get("SCOUT_FB_GAP_SEC", "20"))   # giãn cách giữa 2 bài để tránh bị coi là spam
 
@@ -300,7 +300,8 @@ class Poster:
                 t = datetime.strptime(q["scheduled_at"], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
                 if now + timedelta(minutes=12) <= t <= now + timedelta(days=29):
                     cands.append(q)
-            cands.sort(key=lambda q: q["scheduled_at"])
+            # theo thứ tự app đăng đã chọn ở bước Lịch đăng (so le / hết Page này), bài khác theo giờ hẹn
+            cands.sort(key=lambda q: (q.get("plan_at") or q["scheduled_at"], q.get("seq") or 0, q["scheduled_at"]))
             self._batch([q["id"] for q in cands], "hen")
             for q in cands:
                 page = self.store.data["pages"].get(q["page_id"]) or {}
@@ -521,7 +522,7 @@ class Poster:
             todo = [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED
                     and (not q.get("scheduled_at") or q["scheduled_at"] <= hm)
                     and (not due_only or q.get("scheduled_at"))]
-            todo.sort(key=lambda q: q.get("scheduled_at") or "")
+            todo.sort(key=lambda q: (q.get("scheduled_at") or "", q.get("plan_at") or "", q.get("seq") or 0))
             self._batch([q["id"] for q in todo], "dang")
             for q in todo:
                 cur = self.store.get_item(q["id"])
@@ -587,6 +588,273 @@ class Poster:
                 self.fb_schedule_pending()
             self.publish_approved()
         return {"items": len(ids)}
+
+    # ---------------- Tạo Reels 2 bước (như ReelHub): chọn Page → lịch đăng & xem lại
+    @staticmethod
+    def plan_times(n: int, day: str, times: list[str]) -> list[str]:
+        """Giờ cho n video của 1 Page: 1 khung → mọi video cùng khung trong ngày; ≥2 khung → mỗi khung 1 video,
+        hết khung thì sang ngày sau."""
+        from datetime import datetime, timedelta
+        times = sorted({t for t in times if re.fullmatch(r"\d{2}:\d{2}", t or "")})
+        if not times or not day:
+            return [""] * n
+        d0 = datetime.strptime(day, "%Y-%m-%d")
+        out = []
+        for i in range(n):
+            if len(times) == 1:
+                out.append(f"{d0:%Y-%m-%d} {times[0]}")
+            else:
+                out.append(f"{d0 + timedelta(days=i // len(times)):%Y-%m-%d} {times[i % len(times)]}")
+        return out
+
+    @staticmethod
+    def plan_order(per_page: dict, order: str) -> list:
+        """order='round': A1 B1 C1 A2 B2… (so le giữa các Page); 'page': A1 A2 B1 B2… (hết Page này rồi sang Page khác)."""
+        keys = list(per_page)
+        if order == "page":
+            return [(k, i) for k in keys for i in range(len(per_page[k]))]
+        out, i = [], 0
+        while any(i < len(per_page[k]) for k in keys):
+            out += [(k, i) for k in keys if i < len(per_page[k])]
+            i += 1
+        return out
+
+    def plan_preview(self, page_ids: list[str], per_page: int, mode: str = "now", day: str = "", times=None,
+                     order: str = "round", post_type: str = "") -> dict:
+        """Xem trước: mỗi Page lấy video nào, đăng lúc mấy giờ, Page nào thiếu video và vì sao. Chưa tạo bài nào."""
+        from datetime import datetime, timedelta
+        from ..util import VN_TZ
+        S = self.store.data["settings"]
+        cap = int(S.get("max_per_page_day") or 0)
+        cross = S.get("no_cross_page_dupes", True) and not (S.get("daily_on") and S.get("daily_all_pages"))
+        taken: set = set()
+        pages, warns, per = [], [], {}
+        now = now_vn()
+        for pid in page_ids:
+            page = self.store.data["pages"].get(pid)
+            if not page:
+                continue
+            why = self.store.excluded(pid)
+            if why:
+                warns.append(f'"{page.get("name")}": {why} – bỏ qua')
+                continue
+            if not self.store.rights_ok(page):
+                warns.append(f'"{page.get("name")}": chưa xác nhận quyền đăng video trong thư mục nguồn – bỏ qua')
+                continue
+            stt = self.store.video_stats(pid, per_page, taken if cross else None)
+            vids = stt["usable"]
+            if cross:
+                taken |= {fp for _, fp in vids}
+            ts = self.plan_times(len(vids), day, times or []) if mode == "sched" else [""] * len(vids)
+            kind = post_type or page.get("post_type") or "reel"
+            rows = []
+            for (f, fp), t in zip(vids, ts):
+                note = ""
+                if t:
+                    at = datetime.strptime(t, "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+                    if at < now:
+                        note = "giờ đã qua – app đăng ngay khi xếp lịch"
+                    elif at < now + timedelta(minutes=12):
+                        note = "sát giờ (<12 phút) – app tự đăng đúng giờ, cần mở app"
+                rows.append({"page_id": pid, "path": str(f), "file": f.name, "fp": fp, "at": t, "note": note})
+            per[pid] = rows
+            if len(vids) < per_page:
+                bits = [f"thư mục còn {stt['left']} video dùng được"] if stt["folder"] else [stt["why"] or "chưa có thư mục video"]
+                for k, lbl in (("error", "nằm ở bài đăng lỗi (vào Tiến trình bấm Thử lại, hoặc xoá bài lỗi để xếp lại)"),
+                               ("posted", "đã đăng"), ("scheduled", "đã có bài hẹn / đang chờ đăng"),
+                               ("other_page", "đã dùng cho Page khác"), ("used_in_plan", "được chia cho Page khác trong đợt này")):
+                    if stt[k]:
+                        bits.append(f"{stt[k]} video {lbl}")
+                warns.append(f'"{page.get("name")}" thiếu {per_page - len(vids)} video cho lịch này ({"; ".join(bits)})')
+            if cap and mode == "now":
+                today = sum(1 for x in self.store.data["queue"] if x["page_id"] == pid and x["status"] == ST_DONE
+                            and (x.get("posted_at") or "").startswith(now.strftime("%Y-%m-%d")))
+                if today + len(vids) > cap:
+                    warns.append(f'"{page.get("name")}": vượt giới hạn {cap} bài/ngày – bài dư sẽ để sang ngày sau')
+            pages.append({"page_id": pid, "name": page.get("name", ""), "method": page.get("method", "api"),
+                          "kind": kind, "videos": rows, "folder": stt["folder"]})
+        seq = self.plan_order(per, order)
+        for n, (pid, i) in enumerate(seq, start=1):
+            per[pid][i]["seq"] = n
+        total = sum(len(p["videos"]) for p in pages)
+        return {"pages": pages, "warnings": warns, "total": total, "order": order, "mode": mode}
+
+    def plan_commit(self, items: list[dict], mode: str = "now", caption_mode: str | None = None, post_type: str = "",
+                    publish: bool = True) -> dict:
+        """Tạo bài đúng theo bảng 'Xem lại' (video + giờ + thứ tự) → viết mô tả → hẹn trên Facebook / đăng lần lượt."""
+        plan_at = fmt_vn(now_vn())
+        made, skipped = [], []
+        items = sorted(items or [], key=lambda x: int(x.get("seq") or 0))
+        with self.store.lock:
+            self.store.data["batch"] = {"started": plan_at, "by": self.user, "items": [], "pages": len({x.get("page_id") for x in items}),
+                                        "kind": "hen" if mode == "sched" else "dang"}
+            self.store.save()
+        for x in items:
+            pid, path = x.get("page_id"), Path(x.get("path") or "")
+            page = self.store.data["pages"].get(pid)
+            if not page or not path.is_file():
+                skipped.append(f"{path.name}: không còn file / Page")
+                continue
+            try:
+                fp = fingerprint(path)
+            except OSError:
+                skipped.append(f"{path.name}: không đọc được file")
+                continue
+            if any(q["page_id"] == pid and q["fingerprint"] == fp and q["status"] != ST_ERROR for q in self.store.data["queue"]) \
+                    or any(r["page_id"] == pid for r in self.store.data["posted"].get(fp, [])):
+                skipped.append(f"{path.name}: đã có bài trên {page.get('name')}")
+                continue
+            it = self.store.add_queue(pid, path, fp, self.user, post_type or "")
+            self.store.update_item(it["id"], plan_at=plan_at, seq=int(x.get("seq") or 0),
+                                   scheduled_at=(x.get("at") or "") if mode == "sched" else "")
+            if mode == "sched" and x.get("at"):
+                self.store.set_step(it["id"], "lich", "done", f"Hẹn {x['at'][11:16]} ngày {x['at'][8:10]}/{x['at'][5:7]}")
+            made.append(self.store.get_item(it["id"]))
+            with self.store.lock:
+                self.store.data["batch"]["items"] = [m["id"] for m in made]
+                self.store.save()
+        if skipped:
+            self._event(f"Bỏ qua {len(skipped)} video khi xếp lịch: " + "; ".join(skipped[:5]), "BỎ QUA")
+        self.prewarm(made, caption_mode)
+        for it in made:
+            page = self.store.data["pages"].get(it["page_id"])
+            cur = self.store.get_item(it["id"])
+            if page and cur:
+                try:
+                    self._write(cur, page, "", publish, caption_mode)
+                except Exception as e:  # noqa: BLE001
+                    self._event(f"{page.get('name')}: {e}", "LỖI")
+        if publish and made:
+            if mode == "sched":
+                self.fb_schedule_pending()
+            self.publish_approved()
+        return {"items": len(made), "skipped": skipped}
+
+    # ---------------- Lịch đăng: thao tác hàng loạt (như ReelHub)
+    def _fb_edit(self, items: list[dict], op: str, ts: dict | None = None) -> dict:
+        """Huỷ / dời bài đã hẹn trên Facebook, gom theo Page. Trả về {item_id: lỗi hoặc ''}."""
+        out, by_page = {}, {}
+        for q in items:
+            by_page.setdefault(q["page_id"], []).append(q)
+        br = self.browser
+        if br is None:
+            from .browser import worker
+            br = worker()
+        for pid, qs in by_page.items():
+            page = self.store.data["pages"].get(pid) or {}
+            acc = self.store.data["accounts"].get(page.get("browser_account") or "") or {}
+            vids = [q.get("video_id") for q in qs if q.get("video_id")]
+            for q in qs:
+                if not q.get("video_id"):
+                    out[q["id"]] = "không có mã video trên Facebook"
+            if not vids:
+                continue
+            if not acc:
+                for q in qs:
+                    out.setdefault(q["id"], "Page chưa gắn tài khoản Facebook trình duyệt")
+                continue
+            try:
+                res = br.fb_video_edit(acc.get("browser_key") or f"fb_{acc['id']}", pid, vids, op,
+                                       {q["video_id"]: (ts or {}).get(q["id"], 0) for q in qs if q.get("video_id")},
+                                       page_token=self.store.page_token(pid) or "")
+            except Exception as e:  # noqa: BLE001
+                res = {v: str(e)[:200] for v in vids}
+            for q in qs:
+                if q.get("video_id"):
+                    out[q["id"]] = res.get(q["video_id"], "không rõ kết quả")
+        return out
+
+    def _unpost(self, q: dict):
+        """Bỏ ghi nhận 'đã đăng/đã hẹn' để video dùng lại được cho Page này."""
+        with self.store.lock:
+            lst = self.store.data["posted"].get(q["fingerprint"], [])
+            self.store.data["posted"][q["fingerprint"]] = [r for r in lst if not (r.get("page_id") == q["page_id"]
+                                                            and r.get("video_id") == q.get("video_id"))]
+            if not self.store.data["posted"][q["fingerprint"]]:
+                self.store.data["posted"].pop(q["fingerprint"], None)
+            self.store.save()
+
+    def sched_action(self, ids: list[str], op: str, minutes: int = 0) -> dict:
+        """op: retry (thử lại bài lỗi) · move (dời lịch N phút) · cancel (huỷ lịch) · remove (xoá khỏi danh sách)."""
+        from datetime import datetime, timedelta
+        from ..util import VN_TZ
+        qs = [q for q in (self.store.get_item(i) for i in ids) if q]
+        done, notes = 0, []
+        if op == "retry":
+            for q in qs:
+                if q["status"] != ST_ERROR:
+                    continue
+                past = q.get("scheduled_at") and q["scheduled_at"] < now_vn().strftime("%Y-%m-%d %H:%M")
+                self.store.update_item(q["id"], status=ST_APPROVED, error="", fb_sched_fail="", fb_sched_retried=False,
+                                       scheduled_at="" if past else q.get("scheduled_at", ""))
+                self.store.set_step(q["id"], "lich", "done", "Thử lại từ Lịch đăng")
+                done += 1
+            if done:
+                threading.Thread(target=lambda: (self.fb_schedule_pending(), self.publish_approved()), daemon=True,
+                                 name="retry-errors").start()
+            return {"done": done, "notes": notes}
+        if op == "move":
+            if not minutes:
+                raise ValueError("Nhập số phút cần dời (âm = đưa lên sớm hơn)")
+            fb_items, ts = [], {}
+            for q in qs:
+                if not q.get("scheduled_at"):
+                    continue
+                t = datetime.strptime(q["scheduled_at"], "%Y-%m-%d %H:%M") + timedelta(minutes=minutes)
+                new = f"{t:%Y-%m-%d %H:%M}"
+                if q["status"] == ST_FBSCHED:
+                    at = t.replace(tzinfo=VN_TZ)
+                    if at < now_vn() + timedelta(minutes=11):
+                        notes.append(f"{q['file']}: giờ mới quá sát – Facebook cần hẹn trước ≥ 10 phút")
+                        continue
+                    fb_items.append(q)
+                    ts[q["id"]] = int(at.timestamp())
+                    q["_new"] = new
+                elif q["status"] in (ST_APPROVED, ST_REVIEW, ST_WRITING):
+                    self.store.update_item(q["id"], scheduled_at=new, fb_sched_fail="")
+                    self.store.set_step(q["id"], "lich", "done", f"Dời lịch sang {new[11:16]} {new[8:10]}/{new[5:7]}")
+                    done += 1
+            for iid, err in self._fb_edit(fb_items, "move", ts).items():
+                q = next(x for x in fb_items if x["id"] == iid)
+                if err:
+                    notes.append(f"{q['file']}: Facebook chưa dời được ({err})")
+                else:
+                    self.store.update_item(iid, scheduled_at=q["_new"])
+                    self.store.set_step(iid, "hen", "done", f"Đã dời lịch trên Facebook sang {q['_new'][11:16]} {q['_new'][8:10]}/{q['_new'][5:7]}")
+                    done += 1
+            if done:
+                threading.Thread(target=self.fb_schedule_pending, daemon=True, name="move-sched").start()
+            return {"done": done, "notes": notes}
+        if op == "cancel":
+            fb_items = [q for q in qs if q["status"] == ST_FBSCHED]
+            for q in qs:
+                if q["status"] == ST_APPROVED or (q["status"] == ST_REVIEW and q.get("scheduled_at")):
+                    self.store.update_item(q["id"], status=ST_REVIEW, scheduled_at="")
+                    self.store.set_step(q["id"], "lich", "skip", "Đã huỷ lịch – bài về Chờ duyệt")
+                    done += 1
+            for iid, err in self._fb_edit(fb_items, "delete").items():
+                q = next(x for x in fb_items if x["id"] == iid)
+                if err:
+                    notes.append(f"{q['file']}: Facebook chưa huỷ được ({err})")
+                    continue
+                self._unpost(q)
+                self.store.update_item(iid, status=ST_REVIEW, scheduled_at="", video_id="", url="")
+                self.store.set_step(iid, "hen", "skip", "Đã huỷ bài hẹn trên Facebook – bài về Chờ duyệt")
+                done += 1
+            return {"done": done, "notes": notes}
+        if op == "remove":
+            keep_ids = set()
+            for q in qs:
+                if q["status"] == ST_POSTING:
+                    notes.append(f"{q['file']}: đang đăng – không xoá")
+                    keep_ids.add(q["id"])
+            with self.store.lock:
+                before = len(self.store.data["queue"])
+                self.store.data["queue"] = [q for q in self.store.data["queue"] if q["id"] not in set(ids) or q["id"] in keep_ids]
+                done = before - len(self.store.data["queue"])
+                self.store.save()
+            return {"done": done, "notes": notes}
+        raise ValueError("Thao tác không hợp lệ")
 
     def _log_sheet(self, item: dict, page: dict):
         if not self.sheet_logger:
