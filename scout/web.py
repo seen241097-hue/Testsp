@@ -60,6 +60,9 @@ def _fb_bg(label: str, fn, *args):
     return True
 
 
+from .agents.openai_client import OpenAIError as OpenAIErrorAlias  # noqa: E402
+
+
 def _writer_status() -> dict:
     try:
         from .facebook import service as fbs
@@ -479,6 +482,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._auth_api(None)
         if self._gate():
             return
+        if self.path.startswith(("/api/assistant/", "/api/inbox/")):
+            return self._ai_api({})
         if self.path.startswith(("/api/1688/img", "/api/img/file", "/api/img/jobs")):
             from urllib.parse import parse_qs, urlparse
             qs = parse_qs(urlparse(self.path).query)
@@ -583,6 +588,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._auth_api(body)
         if self._gate():
             return
+        if self.path.startswith(("/api/assistant/", "/api/inbox/")):
+            return self._ai_api(body)
         if self.path == "/api/run":
             with LOCK:
                 if STATE["running"]:
@@ -1207,6 +1214,56 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
         return self._send(404, {"error": "not found"})
 
+    def _ai_api(self, body: dict):
+        """Trợ lý AI + Tin nhắn khách."""
+        from urllib.parse import parse_qs, urlparse
+        from . import assistant as asm
+        from . import inbox as ibm
+        path = urlparse(self.path).path
+        qs = parse_qs(urlparse(self.path).query)
+        who = ""
+        try:
+            st = _auth.auth().state()
+            who = ((st.get("user") or {}).get("email") or "") if st.get("enabled") else ""
+        except Exception:  # noqa: BLE001
+            pass
+        A = asm.assistant()
+        try:
+            if path == "/api/assistant/threads":
+                return self._send(200, {"threads": A.threads(who), "by": A.llm.label(), "shop": A.data.get("shop", "")})
+            if path == "/api/assistant/thread":
+                t = A.get((qs.get("id") or [""])[0])
+                return self._send(200, t or {"id": "", "msgs": []})
+            if path == "/api/assistant/ask":
+                return self._send(200, A.ask(str(body.get("id") or ""), str(body.get("text") or ""), who))
+            if path == "/api/assistant/confirm":
+                return self._send(200, A.tools.confirm(str(body.get("action_id") or "")))
+            if path == "/api/assistant/delete":
+                A.delete(str(body.get("id") or ""))
+                return self._send(200, {"ok": True})
+            if path == "/api/assistant/shop":
+                A.set_shop(str(body.get("text") or ""))
+                return self._send(200, {"ok": True})
+            I = ibm.inbox()
+            if path == "/api/inbox/log":
+                return self._send(200, {"log": list(reversed(I.data["log"][-100:]))})
+            pid = str(body.get("page_id") or "")
+            if path == "/api/inbox/list":
+                convs = I.conversations(pid, fresh=bool(body.get("fresh")))
+                return self._send(200, {"convs": convs, "cfg": I.page_cfg(pid)})
+            if path == "/api/inbox/draft":
+                return self._send(200, {"text": I.draft(pid, str(body.get("conv_id") or ""))})
+            if path == "/api/inbox/send":
+                return self._send(200, I.send(pid, str(body.get("psid") or ""), str(body.get("text") or ""), by=who or "Người dùng"))
+            if path == "/api/inbox/page":
+                kw = {k: body[k] for k in ("auto", "kb") if k in body}
+                return self._send(200, I.set_page(pid, **kw))
+        except (asm.AssistantError, ibm.InboxError, OpenAIErrorAlias) as e:
+            return self._send(400, {"error": str(e)})
+        except Exception as e:  # noqa: BLE001
+            return self._send(400, {"error": f"{type(e).__name__}: {str(e)[:300]}"})
+        return self._send(404, {"error": "not found"})
+
     def _video_file(self):
         """Phát video xem trước ở bước 'Xem lại' – chỉ video nằm trong thư mục của Page / thư mục ngày. Hỗ trợ Range."""
         from urllib.parse import parse_qs, urlparse
@@ -1349,6 +1406,8 @@ def start_services(cfg_path=None):
         from .facebook import service as fbs
         fbs.poster().start_scheduler()          # lịch tự đăng chạy khi app đang mở
         fbs.telegram().start()                  # thông báo bài lỗi qua Telegram + nút Đăng lại
+        from . import inbox as _ib
+        _ib.inbox().start()                     # tự trả lời tin nhắn khách (chỉ Page đã bật)
     except Exception as e:  # noqa: BLE001
         print("Không khởi động được lịch tự đăng:", e)
     try:
@@ -1568,6 +1627,19 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 #bpanel .bi .m{color:#9aa0a6;font-size:12px;margin:2px 0 0;padding:0}#bpanel .bi .f{margin:0;padding:0}.dots{display:flex;align-items:center;gap:0;margin-top:6px}.dots i{width:9px;height:9px;border-radius:50%;background:#3a3d43;display:inline-block}
 .dots b{height:2px;width:18px;background:#3a3d43;display:inline-block}.dots i.done,.dots b.done{background:#4cc38a}.dots i.doing{background:#8ab4ff;box-shadow:0 0 0 3px rgba(138,180,255,.25)}.dots i.error{background:#ff7b72}
 #bpanel .bf{display:flex;gap:8px;padding:8px 12px 12px;border-top:1px solid #26282d}
+.aiwrap{display:grid;grid-template-columns:260px 1fr;gap:14px}.aiside{max-height:calc(100vh - 150px);overflow:auto}
+.aithread{padding:8px 10px;border-radius:8px;cursor:pointer;display:flex;gap:6px;align-items:center}.aithread:hover{background:#24272c}.aithread.on{background:#1f3a2c}
+.aithread span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:13.5px}.aithread b{opacity:.5;font-weight:400}
+.aimain{display:flex;flex-direction:column;min-height:calc(100vh - 150px)}.aimsgs{flex:1;overflow:auto;min-height:300px;max-height:calc(100vh - 330px);padding:6px 2px}
+.bub{max-width:82%;padding:9px 13px;border-radius:12px;margin:6px 0;line-height:1.5;font-size:14px;word-wrap:break-word}
+.bub.u{margin-left:auto;background:#1f3a2c;border:1px solid #2b5a40}.bub.a{background:#1e2126;border:1px solid #2e3136}.bub.a ul{margin:4px 0 4px 18px;padding:0}
+.bub small{display:block;opacity:.55;font-size:11px;margin-top:4px}.bub.typing{opacity:.7}
+.aicard{border:1px solid #3b6b4f;background:#13241b;border-radius:12px;padding:10px 13px;margin:6px 0;max-width:86%}
+.aicard .l{font-size:12.5px;color:#cfd3d7}.aiin{display:flex;gap:8px}.aiin textarea{margin:0;resize:vertical}
+.ibwrap{display:grid;grid-template-columns:320px 1fr;gap:14px;margin-top:14px}.ibside{max-height:560px;overflow:auto;padding:8px}
+.ibc{padding:9px 10px;border-radius:8px;cursor:pointer;border-bottom:1px solid #26292e}.ibc:hover{background:#24272c}.ibc.on{background:#1f3a2c}
+.ibc .t{font-size:12.5px;color:#9aa0a6;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+@media(max-width:1000px){.aiwrap,.ibwrap{grid-template-columns:1fr}}
 .scbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#1b1d21;border:1px solid #2e3136;border-radius:10px;padding:8px 12px;margin:8px 0}
 .rpsteps{display:flex;gap:12px;margin-bottom:12px}.rpstep{flex:1;display:flex;align-items:center;gap:8px;padding:10px 4px;border-bottom:3px solid #2e3136;cursor:pointer;color:#9aa0a6;font-weight:600}
 .rpstep i{font-style:normal;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:#2e3136;color:#cfd3d7;font-size:12.5px}
@@ -1603,6 +1675,8 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <a data-nav="post"><i>➤</i>Post bài</a><a data-nav="prog"><i>〰</i>Tiến trình <span id="nprog" class="cnt"></span></a><a data-nav="review"><i>✎</i>Duyệt nội dung <span id="qcount" class="cnt"></span></a>
   <div class="sec">Quảng cáo</div>
   <a data-nav="ads"><i>📊</i>Trình quản lý QC</a>
+  <div class="sec">AI</div>
+  <a data-nav="ai"><i>🤖</i>Trợ lý AI</a><a data-nav="inbox"><i>💬</i>Tin nhắn khách <span id="ninbox" class="cnt"></span></a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
   <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh AI Muse <span id="nimg" class="cnt"></span></a>
@@ -2040,6 +2114,39 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  <div class="card" style="width:380px"><h2>Đổi mật khẩu</h2><label>Mật khẩu hiện tại</label><input id="pw_old" type="password">
   <label>Mật khẩu mới (≥ 6 ký tự)</label><input id="pw_new" type="password"><label>Nhập lại mật khẩu mới</label><input id="pw_new2" type="password">
   <div class="frow"><button id="pw_go" style="width:auto">Lưu</button><button class="ghost" style="width:auto" onclick="$('pwbox').classList.add('hide')">Huỷ</button></div><div id="pw_err" class="LỖI"></div></div></div>
+<div id="v_ai" class="hide"><div class="aiwrap">
+ <div class="card aiside"><button id="ai_new" style="margin:0 0 10px">＋ Cuộc trò chuyện mới</button><div id="ai_threads"></div>
+  <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">🏪 Thông tin shop cho AI</summary>
+   <textarea id="ai_shop" rows="7" placeholder="Sản phẩm chính, giá, chính sách đổi trả, phí ship, giờ làm việc, số điện thoại… AI dùng để viết content và trả lời khách (không bịa ngoài thông tin này)." style="margin-top:6px"></textarea>
+   <button class="ghost sm" id="ai_shopsave" style="width:auto;margin:6px 0 0">Lưu</button></details></div>
+ <div class="card aimain"><div class="frow" style="margin-top:0"><h2 style="margin:0">🤖 Trợ lý AI</h2><span class="badge" id="ai_by"></span>
+   <span class="muted" style="font-size:12.5px;margin-left:auto">Việc làm thay (xếp lịch, thử lại bài lỗi) chỉ chạy khi anh bấm <b>Xác nhận</b>.</span></div>
+  <div id="ai_msgs" class="aimsgs"></div>
+  <div class="chips" id="ai_quick" style="margin:8px 0">
+   <b data-q="Hôm qua Page nào đăng lỗi? Lỗi gì?">📉 Hôm qua Page nào lỗi?</b>
+   <b data-q="Tổng quan đăng bài hôm nay">📊 Tổng quan hôm nay</b>
+   <b data-q="Lên lịch 1 video mỗi Page cho nhóm chạy ads vào 19:00 ngày mai">🗓 Lên lịch cho nhóm chạy ads</b>
+   <b data-q="Viết 3 caption bán túi xách đeo chéo nữ, giọng trẻ trung, có hook và kêu gọi nhắn tin">✍️ Viết caption</b>
+   <b data-q="Viết kịch bản video Reels 30 giây quảng cáo ví nữ mini: chia cảnh, lời thoại, chữ trên video">🎬 Kịch bản Reels</b>
+   <b data-q="Tin nhắn khách nào chưa được trả lời trên Page ">💬 Tin nhắn chưa trả lời</b></div>
+  <div class="aiin"><textarea id="ai_text" rows="2" placeholder="Hỏi bất cứ điều gì… (Enter để gửi, Shift+Enter xuống dòng)"></textarea><button id="ai_send" style="width:auto;margin:0;padding:0 22px">Gửi</button></div></div>
+</div></div>
+<div id="v_inbox" class="hide">
+ <div class="card"><div class="frow" style="margin-top:0"><h2 style="margin:0">💬 Tin nhắn khách</h2>
+   <select id="ib_page" class="sm" style="width:auto;min-width:240px"></select><button class="ghost sm" id="ib_refresh" style="width:auto;margin:0;padding:6px 12px">⟳ Làm mới</button>
+   <span id="ib_status" class="muted" style="font-size:12.5px"></span></div>
+  <div class="frow"><label class="chk" style="margin:0"><input type="checkbox" id="ib_auto"> <b>Tự trả lời bằng AI</b> cho Page này</label>
+   <span class="muted" style="font-size:12.5px">– app kiểm tra mỗi 3 phút khi đang mở; mỗi khách tối đa 3 tin tự động/ngày; chỉ trả lời tin trong 24 giờ. Nên điền <b>Thông tin shop</b> trước khi bật.</span></div>
+  <details><summary class="muted" style="cursor:pointer">🏪 Thông tin shop cho Page này (AI dùng khi trả lời khách)</summary>
+   <textarea id="ib_kb" rows="5" placeholder="Giá các mẫu, màu có sẵn, phí ship, đổi trả, cách đặt hàng… Để trống = dùng Thông tin shop chung ở Trợ lý AI." style="margin-top:6px"></textarea>
+   <button class="ghost sm" id="ib_kbsave" style="width:auto;margin:6px 0 0">Lưu</button></details></div>
+ <div class="ibwrap"><div class="card ibside"><div id="ib_convs" class="muted">Chọn Page để xem tin nhắn.</div></div>
+  <div class="card ibmain"><div id="ib_head" class="muted">Chọn một cuộc trò chuyện.</div><div id="ib_msgs" class="aimsgs" style="height:360px"></div>
+   <textarea id="ib_text" rows="3" placeholder="Nội dung trả lời…"></textarea>
+   <div class="frow"><button class="ghost" id="ib_draft" style="width:auto;margin:0;padding:8px 16px">✨ AI soạn trả lời</button>
+    <button id="ib_send" style="width:auto;margin:0 0 0 auto;padding:8px 22px">Gửi</button></div>
+   <div class="muted" style="font-size:12px">Gửi qua Messenger của Page bằng tài khoản Facebook trong app. Facebook chỉ cho trả lời trong 24 giờ kể từ tin cuối của khách.</div></div></div>
+</div>
 <div id="v_users" class="hide">
  <div class="card" id="us_setup">
   <h2>Bật đăng nhập bằng tài khoản nội bộ</h2>
@@ -2078,7 +2185,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <option value="google/gemini-3-flash">Gemini 3 Flash</option></select></div></div>
   <label>AI Muse (Meta Model API) – <b>chỉnh ảnh sản phẩm</b> (dùng khi không có khóa Vercel) <span class="muted" id="s_muse"></span></label><input id="muse" type="password" placeholder="Khóa từ dev.meta.ai" autocomplete="off">
   <label>OpenAI (ChatGPT) API key – bộ não của 2 agent, trả phí theo lượt dùng <span class="muted" id="s_oai"></span></label><input id="oai" type="password" placeholder="sk-…" autocomplete="off">
-  <label>AI viết mô tả bài đăng</label><select id="capai"><option value="auto">Tự động – ChatGPT; ChatGPT hết tiền/khóa lỗi thì tự chuyển Gemini</option><option value="gemini">Luôn dùng Gemini (miễn phí, nhanh)</option><option value="openai">Luôn dùng ChatGPT</option></select>
+  <label>AI viết mô tả bài đăng &amp; Trợ lý AI</label><select id="capai"><option value="auto">Tự động – ChatGPT; ChatGPT hết tiền/khóa lỗi thì tự chuyển Gemini</option><option value="gemini">Luôn dùng Gemini (miễn phí, nhanh)</option><option value="openai">Luôn dùng ChatGPT</option></select>
   <label>Mẫu ChatGPT cho agent <span class="muted">(bỏ trống = gpt-5.4-mini, rẻ và đủ dùng)</span></label><input id="oaim" placeholder="gpt-5.4-mini">
   <label>Anthropic (Claude) API key – AI trả phí, không bắt buộc <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
   <label>AI dùng để nhận diện</label><select id="aiprov"><option value="auto">Tự động (có Claude thì dùng Claude, không thì Gemini)</option><option value="gemini">Luôn dùng Gemini (miễn phí)</option><option value="claude">Luôn dùng Claude</option></select>
@@ -2123,7 +2230,7 @@ const $=id=>document.getElementById(id);
 const AUTH={st:null};
 (()=>{const _f=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _f(...a);
   if(r.status===401){try{const j=await r.clone().json();if(j.auth==="login"&&AUTH.st){AUTH.st.need_login=true;AUTH.st.user=null;authApply()}}catch(e){}}return r}})();
-const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",tg:"post"};
+const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",tg:"post",ai:"ai",inbox:"inbox"};
 function authCan(key){const st=AUTH.st;if(!st||!st.enabled)return key!=="users"||true;if(!st.user)return false;return (st.user.perms||[]).includes(NAVPERM[key]||"")}
 function authFirst(){return [...document.querySelectorAll("[data-nav]")].map(a=>a.dataset.nav).find(k=>authCan(k))}
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -2145,7 +2252,8 @@ const NAV={
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
  vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
- s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},imged:{t:"Chỉnh ảnh bằng AI Muse",v:"imged"}};
+ s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},imged:{t:"Chỉnh ảnh bằng AI Muse",v:"imged"},
+ ai:{t:"Trợ lý AI",v:"ai"},inbox:{t:"Tin nhắn khách trên Page",v:"inbox"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
 function nav(key,sub){if(key==="tg"){nav("post",3);document.querySelectorAll(".sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav==="tg"));
@@ -2153,7 +2261,8 @@ function nav(key,sub){if(key==="tg"){nav("post",3);document.querySelectorAll(".s
   const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
   if(AUTH.st&&AUTH.st.enabled&&AUTH.st.user&&!authCan(key)){const f=authFirst();if(f&&f!==key)return nav(f);}
-  for(const v of ["vid","run","set","fb","ag","ads","dl","s1688","imged","users"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  for(const v of ["vid","run","set","fb","ag","ads","dl","s1688","imged","users","ai","inbox"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
   if(n.v==="users")usersLoad();
   if(n.v==="imged")imgLoad();
   if(n.v==="dl"){DL.site=n.site;dlOpen()}
@@ -2907,6 +3016,74 @@ function calRender(d){const base=new Date();base.setHours(0,0,0,0);const dn=["CN
    <div class="r"><b>${st.loi}</b><span>lỗi</span></div><div><b>${st.lo}</b><span>giờ bị lỡ</span></div><div class="o"><b>${st.empty}</b><span>Page chưa có bài</span></div>`;
   $("cal_tbl").innerHTML=rows.length?`<table class="cal"><tr><th>Page</th><th>Trong ngày</th><th>Từng giờ (bấm để xem video)</th></tr>${rows.join("")}</table>`:'<div class="muted" style="padding:14px">Không có Page nào.</div>'}
 $("cal_att").onchange=()=>calRender(F.data);
+// ---- Trợ lý AI
+const AI={tid:"",busy:false};
+function mdl(t){let h=esc(t||"").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<i>$2</i>").replace(/^#{1,4}\s*(.+)$/gm,"<b>$1</b>");
+  const lines=h.split("\n");let out="",inl=false;
+  for(const l of lines){const m=l.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if(m){if(!inl){out+="<ul>";inl=true}out+="<li>"+m[1]+"</li>"}else{if(inl){out+="</ul>";inl=false}out+=l+"<br>"}}
+  if(inl)out+="</ul>";return out.replace(/(<br>)+$/,"")}
+function aiCard(c){return `<div class="aicard"><b>📋 Đề xuất: ${esc(c.title)}</b><div class="l">${(c.lines||[]).map(esc).join("<br>")}</div>
+  ${(c.warnings||[]).map(w=>`<div class="rvwarn" style="margin:6px 0 0">${esc(w)}</div>`).join("")}
+  <div class="frow"><button class="sm" style="width:auto;margin:0;padding:6px 16px" onclick="aiConfirm('${esc(c.id)}',this)">✅ Xác nhận</button><span class="muted" style="font-size:12px">Kiểm tra kỹ rồi bấm Xác nhận – chưa bấm thì chưa có gì chạy.</span></div></div>`}
+function aiMsg(m){if(m.role==="card")return aiCard(m.card);
+  return `<div class="bub ${m.role==="user"?"u":"a"}">${m.role==="user"?esc(m.text).replace(/\n/g,"<br>"):mdl(m.text)}${m.role!=="user"&&m.by?`<small>${esc(m.by)}</small>`:""}</div>`}
+function aiScroll(){const b=$("ai_msgs");b.scrollTop=b.scrollHeight}
+async function aiLoad(){const d=await (await fetch("/api/assistant/threads")).json();$("ai_by").textContent=d.by?"AI: "+d.by:"Chưa có khóa AI";$("ai_by").className="badge"+(d.by?"":" bad");
+  if(document.activeElement!==$("ai_shop"))$("ai_shop").value=d.shop||"";
+  $("ai_threads").innerHTML=d.threads.map(t=>`<div class="aithread ${t.id===AI.tid?"on":""}" onclick="aiOpen('${t.id}')"><span title="${esc(t.title)}">${esc(t.title)}</span><b onclick="event.stopPropagation();aiDel('${t.id}')" title="Xoá">✕</b></div>`).join("")||'<div class="muted" style="font-size:13px">Chưa có cuộc trò chuyện.</div>';
+  if(!AI.tid&&!$("ai_msgs").innerHTML)$("ai_msgs").innerHTML=`<div class="bub a">Xin chào! Mình là trợ lý AI của MKT-TALLC. Mình có thể:<ul><li>Trả lời câu hỏi chung, tư vấn bán hàng, quảng cáo</li><li>Viết caption, kịch bản Reels, nội dung quảng cáo</li><li>Tra dữ liệu đăng bài: Page nào lỗi, bài nào đã hẹn… và đề xuất xếp lịch</li><li>Xem tin nhắn khách chưa trả lời</li></ul>Chọn gợi ý bên dưới hoặc gõ câu hỏi.</div>`}
+window.aiOpen=async id=>{AI.tid=id;const d=await (await fetch("/api/assistant/thread?id="+encodeURIComponent(id))).json();$("ai_msgs").innerHTML=(d.msgs||[]).map(aiMsg).join("");aiScroll();aiLoad()};
+window.aiDel=async id=>{if(!confirm("Xoá cuộc trò chuyện này?"))return;await post("/api/assistant/delete",{id});if(AI.tid===id){AI.tid="";$("ai_msgs").innerHTML=""}aiLoad()};
+$("ai_new").onclick=()=>{AI.tid="";$("ai_msgs").innerHTML="";aiLoad();$("ai_text").focus()};
+async function aiAsk(text){text=(text||"").trim();if(!text||AI.busy)return;AI.busy=true;$("ai_send").disabled=true;
+  $("ai_msgs").insertAdjacentHTML("beforeend",aiMsg({role:"user",text})+`<div class="bub a typing" id="ai_typing">⏳ Đang suy nghĩ…</div>`);aiScroll();$("ai_text").value="";
+  try{const r=await post("/api/assistant/ask",{id:AI.tid,text});const j=await r.json().catch(()=>({}));$("ai_typing")?.remove();
+    if(!r.ok){$("ai_msgs").insertAdjacentHTML("beforeend",`<div class="bub a"><span class="LỖI">${esc(j.error||"Lỗi")}</span></div>`);return}
+    AI.tid=j.id;$("ai_msgs").insertAdjacentHTML("beforeend",(j.new||[]).filter(m=>m.role!=="user").map(aiMsg).join("")||`<div class="bub a muted">(AI không trả lời)</div>`);aiLoad()}
+  finally{AI.busy=false;$("ai_send").disabled=false;$("ai_typing")?.remove();aiScroll()}}
+$("ai_send").onclick=()=>aiAsk($("ai_text").value);
+$("ai_text").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();aiAsk($("ai_text").value)}});
+$("ai_quick").onclick=e=>{const b=e.target.closest("b[data-q]");if(!b)return;const q=b.dataset.q;if(q.endsWith(" ")){$("ai_text").value=q;$("ai_text").focus()}else aiAsk(q)};
+window.aiConfirm=async(id,btn)=>{if(!confirm("Chạy đề xuất này?"))return;btn.disabled=true;const r=await post("/api/assistant/confirm",{action_id:id});const j=await r.json().catch(()=>({}));
+  btn.textContent=r.ok?"✓ "+(j.msg||"Đã chạy"):"Lỗi";if(!r.ok)alert(j.error||"Lỗi")};
+$("ai_shopsave").onclick=async()=>{await post("/api/assistant/shop",{text:$("ai_shop").value});alert("Đã lưu thông tin shop")};
+// ---- Tin nhắn khách
+const IB={pid:"",convs:[],cid:""};
+const ibTime=t=>{if(!t)return"";const d=new Date(t);return isNaN(d)?t:d.toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"})};
+function ibPages(){const ps=(F.data?.pages||[]).filter(p=>p.method==="browser"&&p.browser_account);
+  const cur=$("ib_page").value||IB.pid;$("ib_page").innerHTML='<option value="">– Chọn Page –</option>'+ps.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  if(cur)$("ib_page").value=cur}
+async function ibLoad(){if(!F.data)await loadFb();ibPages();if($("ib_page").value)ibList(false)}
+async function ibList(fresh){IB.pid=$("ib_page").value;if(!IB.pid){$("ib_convs").innerHTML='<span class="muted">Chọn Page để xem tin nhắn.</span>';return}
+  $("ib_status").textContent="Đang tải tin nhắn từ Facebook…";
+  const r=await post("/api/inbox/list",{page_id:IB.pid,fresh});const j=await r.json().catch(()=>({}));
+  if(!r.ok){$("ib_status").innerHTML=`<span class="LỖI">${esc(j.error||"Lỗi")}</span>`;return}
+  IB.convs=j.convs||[];$("ib_auto").checked=!!j.cfg.auto;if(document.activeElement!==$("ib_kb"))$("ib_kb").value=j.cfg.kb||"";
+  const todo=IB.convs.filter(c=>c.messages.length&&!c.messages[c.messages.length-1].from_page).length;
+  $("ib_status").textContent=`${IB.convs.length} cuộc trò chuyện · ${todo} chưa trả lời`;$("ninbox").textContent=todo||"";
+  $("ib_convs").innerHTML=IB.convs.map(c=>{const last=c.messages[c.messages.length-1]||{};const need=last.text!==undefined&&!last.from_page;
+    return `<div class="ibc ${c.id===IB.cid?"on":""}" onclick="ibOpen('${esc(c.id)}')"><div style="display:flex;gap:6px"><b style="flex:1">${esc(c.name)}</b><span class="muted" style="font-size:11.5px">${esc(ibTime(c.updated))}</span></div>
+     <div class="t">${last.from_page?"Shop: ":""}${esc(last.text||"(ảnh / tệp)")}</div>${need?'<span class="badge mid" style="font-size:11px">chưa trả lời</span>':""}</div>`}).join("")||'<span class="muted">Chưa có tin nhắn.</span>';
+  if(IB.cid)ibOpen(IB.cid,true)}
+window.ibOpen=(id,keep)=>{IB.cid=id;const c=IB.convs.find(x=>x.id===id);if(!c)return;
+  $("ib_head").innerHTML=`<b>${esc(c.name)}</b> <span class="muted" style="font-size:12px">· cập nhật ${esc(ibTime(c.updated))}</span>`;
+  $("ib_msgs").innerHTML=c.messages.map(m=>`<div class="bub ${m.from_page?"u":"a"}">${esc(m.text||"(ảnh / tệp đính kèm)").replace(/\n/g,"<br>")}<small>${m.from_page?"Shop":"Khách"} · ${esc(ibTime(m.at))}</small></div>`).join("");
+  const b=$("ib_msgs");b.scrollTop=b.scrollHeight;if(!keep)$("ib_text").value="";
+  document.querySelectorAll(".ibc").forEach(x=>x.classList.toggle("on",x.getAttribute("onclick").includes(id)))};
+$("ib_page").onchange=()=>{IB.cid="";ibList(false)};$("ib_refresh").onclick=()=>ibList(true);
+$("ib_draft").onclick=async()=>{if(!IB.cid)return alert("Chọn một cuộc trò chuyện");$("ib_draft").disabled=true;$("ib_draft").textContent="✨ Đang soạn…";
+  try{const r=await post("/api/inbox/draft",{page_id:IB.pid,conv_id:IB.cid});const j=await r.json().catch(()=>({}));if(!r.ok)return alert(j.error||"Lỗi");$("ib_text").value=j.text||""}
+  finally{$("ib_draft").disabled=false;$("ib_draft").textContent="✨ AI soạn trả lời"}};
+$("ib_send").onclick=async()=>{const c=IB.convs.find(x=>x.id===IB.cid);const text=$("ib_text").value.trim();if(!c||!text)return alert("Chọn cuộc trò chuyện và nhập nội dung");
+  if(!confirm(`Gửi tin nhắn này cho ${c.name}?\n\n${text}`))return;$("ib_send").disabled=true;
+  try{const r=await post("/api/inbox/send",{page_id:IB.pid,psid:c.psid,text});const j=await r.json().catch(()=>({}));if(!r.ok)return alert(j.error||"Lỗi");$("ib_text").value="";ibList(true)}
+  finally{$("ib_send").disabled=false}};
+$("ib_auto").onchange=async()=>{if(!IB.pid){$("ib_auto").checked=false;return}
+  if($("ib_auto").checked&&!confirm("Bật tự trả lời bằng AI cho Page này?\n\nKhi app đang mở, mỗi 3 phút AI sẽ tự trả lời tin nhắn khách chưa được trả lời (trong 24 giờ, tối đa 3 tin/khách/ngày), kể cả tin đang chờ hiện tại. AI không bịa giá – nên điền Thông tin shop trước.")){$("ib_auto").checked=false;return}
+  await post("/api/inbox/page",{page_id:IB.pid,auto:$("ib_auto").checked})};
+$("ib_kbsave").onclick=async()=>{if(!IB.pid)return alert("Chọn Page");await post("/api/inbox/page",{page_id:IB.pid,kb:$("ib_kb").value});alert("Đã lưu")};
+
 window.calShowHtml=html=>{let m=$("calmodal");if(!m){m=document.createElement("div");m.id="calmodal";document.body.appendChild(m)}
   m.innerHTML=`<div style="position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:950;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.parentElement.innerHTML=''">
    <div class="card" style="width:760px;max-height:85vh;overflow:auto;position:relative"><button class="ghost sm" style="width:auto;margin:0;position:absolute;right:12px;top:12px" onclick="$('calmodal').innerHTML=''">✕</button>${html}</div></div>`};

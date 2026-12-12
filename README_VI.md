@@ -434,3 +434,19 @@ tests/                       kiểm thử
 - ChatGPT: chụp khung hình và chép lời chạy cùng lúc; Chrome chụp khung hình mở sẵn (tự đóng sau 5 phút rảnh); 6 khung hình; mức suy nghĩ thấp.
 - Gemini: video ≤ 18MB gửi thẳng (không tải lên + chờ xử lý); video lớn vẫn tải lên như cũ nhưng kiểm tra trạng thái mỗi 2 giây.
 - Viết song song 4 video. Bước 2 của Tạo bài đăng hiện AI nào đang viết mô tả.
+
+## Trợ lý AI + Tin nhắn khách (1.3.69)
+
+**🤖 Trợ lý AI** (thanh bên → AI):
+- Hỏi đáp chung, viết caption / kịch bản Reels / nội dung quảng cáo.
+- Tra dữ liệu app: "Hôm qua Page nào đăng lỗi?", "Tổng quan hôm nay", "Nhóm chạy ads có Page nào?"… – AI gọi công cụ đọc dữ liệu thật.
+- Việc làm thay ("Lên lịch 1 video mỗi Page nhóm chạy ads 19:00 ngày mai", "Thử lại bài lỗi hôm qua") → AI tạo **thẻ đề xuất**; chỉ chạy khi bấm **✅ Xác nhận**.
+- 🏪 Thông tin shop cho AI: sản phẩm, giá, chính sách… để AI viết đúng, không bịa.
+- AI: Gemini (miễn phí) hoặc ChatGPT – dùng chung lựa chọn ở Cài đặt → "AI viết mô tả bài đăng & Trợ lý AI". ChatGPT hết tiền thì tự chuyển Gemini.
+
+**💬 Tin nhắn khách**: chọn Page → danh sách cuộc trò chuyện (đánh dấu "chưa trả lời") → ✨ AI soạn trả lời → sửa → **Gửi** (hỏi xác nhận).
+- Thông tin shop riêng cho từng Page.
+- **Tự trả lời bằng AI** (tắt mặc định, bật riêng từng Page): khi app mở, mỗi 3 phút; chỉ tin trong 24 giờ; tối đa 3 tin tự động / khách / ngày; không trả lời lại tin đã xử lý.
+- Dùng quyền Page của tài khoản Facebook trong app (Graph API). Facebook chỉ cho trả lời trong 24 giờ kể từ tin cuối của khách.
+
+Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".

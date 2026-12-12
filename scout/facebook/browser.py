@@ -670,6 +670,71 @@ class BrowserWorker:
                 self._close(key, ctx, page)
         return self.call(f"Hẹn Reels · {Path(video).name}" if schedule_ts else f"Đăng Reels (API) · {Path(video).name}", run)
 
+    def _page_token_in(self, page, page_id: str, page_token: str = "") -> str:
+        tok = page_token
+        if not tok:
+            utok = self._find_token(page)
+            if not utok:
+                raise BrowserError("Không lấy được quyền của Page (đăng nhập lại Facebook trong app)")
+            tok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
+        if not tok:
+            raise BrowserError("Tài khoản không có quyền quản lý tin nhắn của Page này")
+        return tok
+
+    def fb_inbox(self, key: str, page_id: str, limit: int = 25, page_token: str = "") -> list[dict]:
+        """Hộp thư Messenger của Page: [{id, updated, unread, name, psid, messages:[{id, text, from_page, at}]}] (mới nhất trước)."""
+        def run():
+            ctx = self._open(key, headless=True)
+            page = self._tab(ctx)
+            try:
+                tok = self._page_token_in(page, page_id, page_token)
+                url = (f"{GRAPH}/{page_id}/conversations?platform=messenger&limit={int(limit)}"
+                       "&fields=id,updated_time,unread_count,participants,messages.limit(8){id,message,from,created_time}"
+                       f"&access_token={tok}")
+                data = self._gget(page, url)
+                if data.get("error"):
+                    e = data["error"]
+                    e = (e.get("error") or e) if isinstance(e, dict) else {"message": str(e)}
+                    raise BrowserError(f"Facebook từ chối đọc tin nhắn: {e.get('message') or e}")
+                out = []
+                for c in data.get("data") or []:
+                    who = [p for p in ((c.get("participants") or {}).get("data") or []) if str(p.get("id")) != str(page_id)]
+                    msgs = []
+                    for m in reversed((c.get("messages") or {}).get("data") or []):
+                        frm = m.get("from") or {}
+                        msgs.append({"id": m.get("id"), "text": m.get("message") or "", "at": m.get("created_time") or "",
+                                     "from_page": str(frm.get("id")) == str(page_id)})
+                    out.append({"id": c.get("id"), "updated": c.get("updated_time") or "", "unread": int(c.get("unread_count") or 0),
+                                "name": (who[0].get("name") if who else "") or "Khách", "psid": str(who[0].get("id")) if who else "",
+                                "messages": msgs})
+                return out
+            finally:
+                self._close(key, ctx, page)
+        return self.call(f"Đọc tin nhắn Page {page_id}", run)
+
+    def fb_send_message(self, key: str, page_id: str, psid: str, text: str, page_token: str = "") -> dict:
+        """Gửi 1 tin nhắn trả lời khách (Messenger, trong 24 giờ kể từ tin cuối của khách)."""
+        import json as _json
+
+        def run():
+            ctx = self._open(key, headless=True)
+            page = self._tab(ctx)
+            try:
+                tok = self._page_token_in(page, page_id, page_token)
+                r = page.request.post(f"{GRAPH}/{page_id}/messages", form={
+                    "recipient": _json.dumps({"id": psid}), "message": _json.dumps({"text": text[:1900]}),
+                    "messaging_type": "RESPONSE", "access_token": tok}, timeout=60000)
+                data = r.json() if "json" in (r.headers.get("content-type") or "") else {}
+                if not r.ok or "error" in data:
+                    msg = str((data.get("error") or {}).get("message") or data or r.status)
+                    if "24" in msg and ("window" in msg.lower() or "hour" in msg.lower()):
+                        msg += " – Facebook chỉ cho trả lời trong 24 giờ kể từ tin nhắn cuối của khách"
+                    raise BrowserError(f"Facebook chưa gửi được tin nhắn: {msg[:300]}")
+                return {"message_id": data.get("message_id", ""), "recipient": data.get("recipient_id", psid)}
+            finally:
+                self._close(key, ctx, page)
+        return self.call(f"Gửi tin nhắn Page {page_id}", run)
+
     def fb_video_edit(self, key: str, page_id: str, video_ids: list[str], op: str, schedule_ts: dict | None = None,
                       page_token: str = "") -> dict:
         """Sửa bài đã hẹn trên Facebook qua Graph API bằng phiên Chrome: op='delete' huỷ (xoá video chưa đăng),
