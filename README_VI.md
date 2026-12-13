@@ -471,3 +471,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.75
 - Tiến trình → Đang làm: khi Facebook tạm chặn, hiện rõ "app tạm nghỉ tới HH:MM rồi tự làm tiếp N bài" thay vì "Không có bài nào đang đăng".
+
+## v1.3.76 – Logo ZOBAGO
+- Biểu tượng file MKT-TALLC.exe, thanh taskbar, khay hệ thống, tab và góc trái giao diện dùng logo ZOBAGO (hình túi); màn hình đăng nhập hiện logo đầy đủ.
+- Bot Telegram tự đổi ảnh đại diện thành logo ZOBAGO khi app mở (1 lần cho mỗi bot).

@@ -83,6 +83,7 @@ class Telegram:
         self._save(tg_token=token, tg_bot=me.get("username", ""), tg_chat="", tg_name="", tg_code=code, tg_offset=0)
         self.last_error = ""
         self._poll_gen += 1                       # khởi động lại vòng nhận tin với mã bot mới
+        self._avatar_tried = False
         self.start()
         return self.state()
 
@@ -302,6 +303,38 @@ class Telegram:
         self._bg(run)
         return True
 
+    AVATAR_VER = "zobago-1"
+
+    def set_avatar(self, force: bool = False) -> bool:
+        """Đặt ảnh đại diện bot = logo của app (1 lần cho mỗi bot / mỗi bản logo)."""
+        import sys
+        from pathlib import Path
+        tok = self.token()
+        mark = f"{self.AVATAR_VER}:{tok.split(':')[0]}" if tok else ""
+        if not tok or (not force and self.S.get("tg_avatar") == mark):
+            return False
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+        img = base / "assets" / "tg_avatar.jpg"
+        if not img.exists():
+            return False
+        boundary = "----mkt" + str(random.randint(10**9, 10**10))
+        parts = [(f'--{boundary}\r\nContent-Disposition: form-data; name="photo"\r\n\r\n'
+                  + json.dumps({"type": "static", "photo": "attach://logo"}) + "\r\n").encode(),
+                 (f'--{boundary}\r\nContent-Disposition: form-data; name="logo"; filename="logo.jpg"\r\n'
+                  "Content-Type: image/jpeg\r\n\r\n").encode() + img.read_bytes() + b"\r\n",
+                 f"--{boundary}--\r\n".encode()]
+        req = urllib.request.Request(f"{API}/bot{tok}/setMyProfilePhoto", data=b"".join(parts),
+                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                ok = json.loads(r.read().decode() or "{}").get("ok")
+        except Exception as e:  # noqa: BLE001
+            self.avatar_error = str(e)[:200]           # không phải lỗi gửi tin → không hiện thành lỗi bot
+            return False
+        if ok:
+            self._save(tg_avatar=mark)
+        return bool(ok)
+
     @staticmethod
     def _bg(fn):
         threading.Thread(target=fn, daemon=True, name="tg-job").start()
@@ -310,6 +343,9 @@ class Telegram:
         if not self._started:
             self._started = True
             threading.Thread(target=self._sender, daemon=True, name="tg-send").start()
+        if self.token() and not getattr(self, "_avatar_tried", False):
+            self._avatar_tried = True
+            self._bg(self.set_avatar)
         if self.token() and getattr(self, "_polling", None) != self._poll_gen:
             self._polling = gen = self._poll_gen
             threading.Thread(target=self._poll, args=(gen,), daemon=True, name="tg-poll").start()
