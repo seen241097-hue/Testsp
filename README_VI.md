@@ -478,3 +478,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.77 – Bài app tự đăng cũng có nút Gửi tin nhắn
 - Tài khoản bị Facebook chặn hẹn Reels thì bài hẹn trên Facebook đã là video bài viết có nút Gửi tin nhắn; nay bài app tự đăng đúng giờ (chưa hẹn kịp) cũng đăng cùng kiểu đó thay vì đăng Reels bằng trình soạn (Reels không gắn được nút).
+
+## v1.3.78 – Logo app nét hơn
+- Vẽ lại hình túi ZOBAGO dạng vector, xuất riêng từng cỡ icon Windows (16, 20, 24, 32, 40, 48, 64, 96, 128, 256 px) với nét dày hơn ở cỡ nhỏ → không còn mờ trên taskbar, desktop, khay hệ thống.
