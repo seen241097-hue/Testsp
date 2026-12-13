@@ -492,3 +492,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Dòng **Tổng** đầu bảng (như Ads Manager): ngân sách ngày, chi tiêu, hiển thị, CPM, CTR, nhấp, tin nhắn, giá/tin nhắn, đơn, giá/đơn – tính theo đúng các mục đang lọc.
 - **Nhóm**: lưu chữ trong tên chiến dịch (vd "tdc08") thành nhóm; chip nhóm ngay trên bảng, mỗi chip hiện số chiến dịch + chi tiêu, bấm để chuyển nhóm. Sửa/xoá nhóm bằng "✎ Sửa nhóm" (chỉ trong app, không đụng chiến dịch).
 - **Cửa sổ 1–5**: mỗi cửa sổ giữ tài khoản QC, khoảng ngày, ô tìm, nhóm riêng; chuyển qua lại tức thì. "⧉ Tách ra cửa sổ riêng" mở cửa sổ đó thành cửa sổ Chrome riêng để xem nhiều TKQC cùng lúc / trên màn hình khác.
+
+## v1.3.82 – Không phải kết nối lại TKQC mỗi lần mở app
+- App lưu mã quyền Trình quản lý quảng cáo (mã hoá bằng DPAPI của Windows) và danh sách TKQC → mở app lại là hiện ngay tài khoản và số liệu, không chờ 30 giây mở trình duyệt. Danh sách tự làm mới ngầm; mã hết hạn thì app tự lấy mã mới. Dùng lại tối đa 7 ngày.

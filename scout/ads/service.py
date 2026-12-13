@@ -1,7 +1,8 @@
 """Trình quản lý quảng cáo trong MKT-TALLC: kết nối, đọc số liệu, bật/tắt, ngân sách, tạo QC từ video, cảnh báo.
 
 Quyền truy cập lấy từ phiên đăng nhập Facebook của từng tài khoản trong Acc FB (Chrome riêng của app), hoặc
-từ token API nếu tài khoản kết nối bằng App ID/Secret. Mã chỉ giữ trong bộ nhớ khi app đang chạy.
+từ token API nếu tài khoản kết nối bằng App ID/Secret. Mã được lưu mã hoá (DPAPI của Windows – chỉ đúng tài khoản Windows
+trên máy này mở được) để mở app lại không phải kết nối lại; Facebook báo mã hết hạn thì app tự lấy mã mới.
 """
 from __future__ import annotations
 
@@ -56,10 +57,68 @@ def event(text: str, level: str = "OK"):
 
 
 # ---------------------------------------------------------------- quyền truy cập
+SESSION_DAYS = 7          # dùng lại mã đã lưu tối đa 7 ngày (hết hạn sớm hơn thì Facebook báo lỗi 190 → lấy mã mới)
+
+
+def _sess_path() -> Path:
+    return data_dir() / "ads_session.json"
+
+
+def _sess_load():
+    """Nạp mã đã lưu (mã hoá) + danh sách TKQC lần trước vào bộ nhớ – 1 lần khi app mở."""
+    from ..secretstore import unprotect as reveal
+    try:
+        d = json.loads(_sess_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    with _lock:
+        for uid, (enc, at) in (d.get("tokens") or {}).items():
+            if uid in _tokens or time.time() - at > SESSION_DAYS * 86400:
+                continue
+            try:
+                tok = json.loads(reveal(enc) or "{}")
+            except Exception:  # noqa: BLE001
+                continue
+            if tok.get("token"):
+                _tokens[uid] = (tok, at)
+        for act, uid in (d.get("owners") or {}).items():
+            _act_owner.setdefault(act, uid)
+
+
+def _sess_save():
+    from ..secretstore import protect
+    with _lock:
+        d = {"tokens": {uid: [protect(json.dumps(t)), at] for uid, (t, at) in _tokens.items()},
+             "owners": dict(_act_owner)}
+    try:
+        tmp = _sess_path().with_suffix(".tmp")
+        tmp.write_text(json.dumps(d), encoding="utf-8")
+        tmp.replace(_sess_path())
+    except OSError:
+        pass
+
+
+_sess_loaded = False
+
+
+def _ensure_sess():
+    global _sess_loaded
+    if not _sess_loaded:
+        _sess_loaded = True
+        _sess_load()
+
+
+def cached_accounts() -> list[dict]:
+    """Danh sách TKQC lần kết nối trước (hiện ngay khi mở app, không chờ trình duyệt)."""
+    _ensure_sess()
+    return list(load().get("accounts_cache") or [])
+
+
 def _token_for(uid: str, fresh: bool = False) -> dict:
+    _ensure_sess()
     with _lock:
         cached = _tokens.get(uid)
-        if cached and not fresh and time.time() - cached[1] < 3 * 3600:
+        if cached and not fresh and time.time() - cached[1] < SESSION_DAYS * 86400:
             return cached[0]
     acc = fbs.store().data["accounts"].get(uid, {})
     tok = ""
@@ -76,6 +135,7 @@ def _token_for(uid: str, fresh: bool = False) -> dict:
         raise RuntimeError("Tài khoản này chưa có quyền đọc quảng cáo")
     with _lock:
         _tokens[uid] = (tok, time.time())
+    _sess_save()
     return tok
 
 
@@ -104,6 +164,7 @@ def _call(uid: str, fn):
 
 
 def owner(act: str) -> str:
+    _ensure_sess()
     uid = _act_owner.get(act)
     if not uid:
         accounts()
@@ -129,6 +190,11 @@ def accounts() -> list[dict]:
             out.append({**r, "fb_account": acc.get("name"), "fb_uid": acc["id"]})
     if errors and not out:
         raise RuntimeError("; ".join(errors))
+    with _lock:
+        d = load()
+        d["accounts_cache"] = out
+        save(d)
+    _sess_save()
     return out
 
 

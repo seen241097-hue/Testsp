@@ -129,6 +129,20 @@ class TestAdsService(unittest.TestCase):
         self.assertEqual(ads.load()["events"][-1]["level"], "CẢNH BÁO")
 
 
+    def test_session_survives_app_restart(self):
+        """Mở app lại: dùng mã + danh sách TKQC đã lưu, không lấy mã bằng trình duyệt nữa."""
+        ads.accounts()
+        self.assertEqual(self.got, ["U1"])
+        ads._tokens.clear()                                   # giả lập tắt app
+        ads._act_owner.clear()
+        ads._sess_loaded = False
+        self.assertEqual([a["id"] for a in ads.cached_accounts()], ["act_1"])
+        self.assertEqual(len(ads.objects("act_1", "campaigns", "last_7d", "VND")), 2)
+        self.assertEqual(self.got, ["U1"])                    # không phải kết nối lại
+        raw = (self.tmp / "ads_session.json").read_text(encoding="utf-8")
+        self.assertNotIn('"TOK"', raw)                        # mã không lưu dạng chữ thường
+
+
 class TestMonetized(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

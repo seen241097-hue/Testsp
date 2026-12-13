@@ -564,7 +564,8 @@ class Handler(BaseHTTPRequestHandler):
             d = ads.load()
             return self._send(200, {"alerts": d["alerts"], "events": list(reversed(d["events"][-80:])),
                                     "created": list(reversed(d["created"][-30:])), "presets": PRESETS,
-                                    "last_check": d.get("last_check", ""), "groups": d.get("groups", [])})
+                                    "last_check": d.get("last_check", ""), "groups": d.get("groups", []),
+                                    "accounts": ads.cached_accounts()})
         if self.path == "/api/agents":
             from .agents import service as ags
             return self._send(200, {"agents": ags.all_public(), "openai": bool(os.environ.get("OPENAI_API_KEY"))})
@@ -3357,13 +3358,15 @@ function curAcc(){return A.accounts.find(a=>a.id===A.act)||{}}
 async function adpost(a,b){const r=await post("/api/ads/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"Lỗi");return j}
 async function adsOpen(){if(!$("ad_act").options.length||!A.presetsDone){const d=await (await fetch("/api/ads")).json();A.cfg=d;A.groups=d.groups||[];
    document.querySelector('.chips[data-g="adp"]').innerHTML=Object.entries(d.presets).map(([k,v])=>`<b data-v="${k}" class="${k===A.preset?"on":""}">${v}</b>`).join("");A.presetsDone=1;renderAlerts();winApply()}
+  if(!A.accounts.length&&A.cfg&&(A.cfg.accounts||[]).length){adsSetAccounts(A.cfg.accounts);if(!A.busy)adsConnect(true)}
   renderWins();if(!A.accounts.length&&!A.busy)adsConnect();else if(A.act)adsLoad();renderNew()}
-async function adsConnect(){A.busy=true;$("ad_info").textContent="Đang kết nối Trình quản lý quảng cáo bằng phiên đăng nhập Facebook… (lần đầu khoảng 30 giây)";
-  try{const j=await adpost("accounts");A.accounts=j.accounts;
+function adsSetAccounts(list){A.accounts=list;
    $("ad_act").innerHTML=A.accounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.currency)} · ${esc(a.status_vi)}${a.fb_account?" · "+esc(a.fb_account):""}</option>`).join("")||'<option value="">Không có tài khoản quảng cáo</option>';
-   if(!A.act||!A.accounts.some(a=>a.id===A.act))A.act=(A.accounts.find(a=>a.account_status===1)||A.accounts[0]||{}).id||"";winApply();$("ad_act").value=A.act;renderWins();
-   $("ad_info").textContent=`${A.accounts.length} tài khoản quảng cáo.`;renderAlerts();if(A.act)adsLoad()}
-  catch(e){$("ad_info").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}finally{A.busy=false}}
+   if(!A.act||!A.accounts.some(a=>a.id===A.act))A.act=(A.accounts.find(a=>a.account_status===1)||A.accounts[0]||{}).id||"";winApply();$("ad_act").value=A.act;renderWins()}
+async function adsConnect(quiet){A.busy=true;if(!quiet)$("ad_info").textContent="Đang kết nối Trình quản lý quảng cáo bằng phiên đăng nhập Facebook… (lần đầu khoảng 30 giây)";
+  try{const j=await adpost("accounts");const had=A.act;adsSetAccounts(j.accounts);
+   if(!quiet)$("ad_info").textContent=`${A.accounts.length} tài khoản quảng cáo.`;renderAlerts();if(A.act&&(!quiet||A.act!==had))adsLoad()}
+  catch(e){if(!quiet)$("ad_info").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}finally{A.busy=false}}
 function adsInfo(){const a=curAcc();$("ad_info").textContent=`${a.name||A.act} · ${a.status_vi||""} · đã tiêu từ trước tới nay ${money((+a.amount_spent||0)/(a.currency==="VND"?1:100),a.currency)} ${a.currency||""}`}
 async function adsLoad(){if(!A.act||CUR!=="ads"||NAV.ads.subs[CURSUB][0].startsWith("Tạo")||NAV.ads.subs[CURSUB][0]==="Cảnh báo")return;
   const a=curAcc(),w=A.w,act=A.act;$("ad_rows").innerHTML='<tr><td colspan="13" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
