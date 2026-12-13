@@ -564,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
             d = ads.load()
             return self._send(200, {"alerts": d["alerts"], "events": list(reversed(d["events"][-80:])),
                                     "created": list(reversed(d["created"][-30:])), "presets": PRESETS,
-                                    "last_check": d.get("last_check", "")})
+                                    "last_check": d.get("last_check", ""), "groups": d.get("groups", [])})
         if self.path == "/api/agents":
             from .agents import service as ags
             return self._send(200, {"agents": ags.all_public(), "openai": bool(os.environ.get("OPENAI_API_KEY"))})
@@ -837,6 +837,18 @@ class Handler(BaseHTTPRequestHandler):
                                           "currency": str(x.get("currency", "VND"))} for x in body["accounts"]][:50]
                     ads.save(d)
                 return self._send(200, {"ok": True, "alerts": a})
+            if action == "groups":
+                gs = []
+                for g in (body.get("groups") or [])[:60]:
+                    name = str((g or {}).get("name", "")).strip()[:60]
+                    kw = [str(k).strip()[:80] for k in ((g or {}).get("kw") or []) if str(k).strip()][:20]
+                    if name and kw:
+                        gs.append({"name": name, "kw": kw})
+                with ads._lock:
+                    d = ads.load()
+                    d["groups"] = gs
+                    ads.save(d)
+                return self._send(200, {"ok": True, "groups": gs})
             if action == "check":
                 return self._send(200, {"found": ads.check_alerts()})
             if action == "export":
@@ -1590,7 +1602,9 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .glist{max-height:520px;overflow:auto;border:1px solid var(--line);border-radius:9px;margin-top:6px}.grow{display:flex;align-items:center;gap:10px;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
 .grow>span:not(.pav){flex:1}.grow a{cursor:pointer;color:var(--bad)}.grow input{width:auto;margin:0}.gchip{display:inline-block;padding:4px 12px;border-radius:99px;background:#2a2d33;cursor:pointer;font-weight:500;font-size:13px}
 .gchip.on{background:var(--acc);color:#08160f}.gchip small{opacity:.7}a[onclick]{cursor:pointer}
-.tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:14px}.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:14px}
+tr.adtot td{font-weight:700;background:rgba(62,207,142,.08);border-bottom:2px solid var(--line);position:sticky;top:0}
+.chips b small{opacity:.75;font-weight:400;margin-left:4px}.chips b .x{margin-left:6px;opacity:.6}.chips b .x:hover{opacity:1}.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .tile small{color:var(--mute);display:block}.tile b{font-size:20px;color:#fff}@media(max-width:1100px){.tiles{grid-template-columns:repeat(3,1fr)}}
 .sw{position:relative;display:inline-block;width:38px;height:21px}.sw input{opacity:0;width:0;height:0}.sw i{position:absolute;inset:0;background:#3a3e45;border-radius:99px;cursor:pointer;transition:.2s}
 .sw i:before{content:"";position:absolute;width:15px;height:15px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}.sw input:checked+i{background:var(--acc)}.sw input:checked+i:before{transform:translateX(17px)}
@@ -1988,6 +2002,10 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
 </section>
 </div>
 <div id="v_ads" class="hide">
+ <div class="card adwins"><div class="frow" style="margin-top:0;align-items:center">
+  <span class="flab">Cửa sổ</span><span class="chips" id="ad_wins"></span>
+  <button class="ghost sm" id="ad_wadd" style="width:auto;margin:0;padding:6px 12px">＋ Thêm cửa sổ</button>
+  <button class="ghost sm" id="ad_wpop" style="width:auto;margin:0 0 0 auto;padding:6px 12px" title="Mở cửa sổ đang chọn thành 1 cửa sổ Chrome riêng – kéo sang màn hình khác để xem cùng lúc">⧉ Tách ra cửa sổ riêng</button></div></div>
  <div class="card"><div class="frow" style="margin-top:0">
   <span class="flab">Tài khoản quảng cáo</span><select id="ad_act" style="max-width:380px"><option value="">— bấm Kết nối —</option></select>
   <button class="sm" id="ad_conn" style="width:auto;margin:0;padding:7px 14px">Kết nối / tải lại tài khoản</button>
@@ -1999,6 +2017,9 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="tiles" id="ad_tiles"></div>
   <div class="card" style="margin-top:14px"><div class="frow" style="margin-top:0"><input id="ad_q" placeholder="Tìm theo tên…" style="max-width:260px">
    <label class="chk" style="margin:0"><input type="checkbox" id="ad_live"> Chỉ đang chạy</label><span class="muted" id="ad_cnt" style="margin-left:auto"></span></div>
+   <div class="frow" style="align-items:center"><span class="flab">Nhóm</span><span class="chips" id="ad_grps"></span>
+    <button class="ghost sm" id="ad_gadd" style="width:auto;margin:0;padding:5px 12px" title="Lưu chữ đang tìm thành 1 nhóm: mọi chiến dịch có tên chứa chữ đó">＋ Lưu nhóm từ ô tìm</button>
+    <button class="ghost sm" id="ad_gedit" style="width:auto;margin:0;padding:5px 12px">✎ Sửa nhóm</button></div>
    <div class="tbl"><table><thead><tr><th style="width:54px">Bật</th><th>Tên</th><th>Trạng thái</th><th class="num">Ngân sách ngày</th><th class="num">Chi tiêu</th><th class="num">Hiển thị</th><th class="num">CPM</th><th class="num">CTR</th><th class="num">Nhấp</th><th class="num">Tin nhắn</th><th class="num">Giá/tin nhắn</th><th class="num">Đơn</th><th class="num">Giá/đơn</th></tr></thead><tbody id="ad_rows"><tr><td colspan="13" class="muted" style="text-align:center;padding:30px">Chọn tài khoản quảng cáo.</td></tr></tbody></table></div></div>
  </section>
  <section id="ad_new" class="adsec hide"><div class="card">
@@ -3289,31 +3310,78 @@ $("bk_money").onclick=async()=>{if(!confirm("Kiểm tra toàn bộ Page xem Page
 $("bk_newgrp").onclick=async()=>{const n=(prompt(F.sel.size?`Tên nhóm mới (sẽ thêm ${F.sel.size} Page đang chọn vào nhóm):`:"Tên nhóm mới:")||"").trim();if(!n)return;
   await fbpost("group/add",{name:n});if(F.sel.size)await fbpost("bulk",{page_ids:[...F.sel],fields:{group:n}});await loadFb();alert(`Đã tạo nhóm "${n}"`+(F.sel.size?` và thêm ${F.sel.size} Page`:""))};
 // ---------------- Trình quản lý quảng cáo
-const A={accounts:[],act:"",preset:"today",level:"campaigns",rows:[],info:null,busy:false};
+const A={accounts:[],act:"",preset:"today",level:"campaigns",rows:[],info:null,busy:false,w:0,grp:"",groups:[],cache:{},gedit:false};
+(()=>{const m=(location.hash||"").match(/^#ads-w(\d)/);if(m){A.w=Math.min(4,+m[1]);A.popped=true}})();
+const winKey=i=>"ads_win_"+i;
+function winGet(i){try{return JSON.parse(localStorage.getItem(winKey(i))||"null")||{}}catch(e){return {}}}
+function winPut(i,o){try{localStorage.setItem(winKey(i),JSON.stringify(o))}catch(e){}}
+function winN(){let n=1;try{n=+localStorage.getItem("ads_win_n")||1}catch(e){}return Math.min(5,Math.max(1,n,A.w+1))}
+function winSetN(n){try{localStorage.setItem("ads_win_n",String(n))}catch(e){}}
+function winSave(){winPut(A.w,{act:A.act,preset:A.preset,q:$("ad_q").value,live:$("ad_live").checked,grp:A.grp})}
+function winApply(){const o=winGet(A.w);
+  if(o.act&&A.accounts.some(a=>a.id===o.act))A.act=o.act;
+  else if(A.accounts.length){const used=[...Array(winN()).keys()].filter(i=>i!==A.w).map(i=>winGet(i).act);
+    A.act=(A.accounts.find(a=>a.account_status===1&&!used.includes(a.id))||A.accounts.find(a=>!used.includes(a.id))||A.accounts[0]).id}
+  if(o.preset)A.preset=o.preset;$("ad_q").value=o.q||"";$("ad_live").checked=!!o.live;A.grp=o.grp||"";
+  if($("ad_act").options.length)$("ad_act").value=A.act;
+  document.querySelectorAll('.chips[data-g="adp"] b').forEach(x=>x.classList.toggle("on",x.dataset.v===A.preset))}
+function renderWins(){const n=winN();
+  $("ad_wins").innerHTML=[...Array(n).keys()].map(i=>{const o=i===A.w?{act:A.act}:winGet(i);const a=A.accounts.find(x=>x.id===o.act);
+    return `<b class="${i===A.w?"on":""}" onclick="adWin(${i})" title="${esc(a?a.name:"")}">${i+1}. ${esc(a?a.name.slice(0,22):"Chưa chọn TK")}${n>1&&i===n-1?`<span class="x" onclick="event.stopPropagation();adWinClose(${i})" title="Đóng cửa sổ này">✕</span>`:""}</b>`}).join("");
+  $("ad_wadd").disabled=n>=5;$("ad_wadd").textContent=n>=5?"Tối đa 5 cửa sổ":"＋ Thêm cửa sổ"}
+window.adWin=i=>{if(i===A.w)return;winSave();A.cache[A.w]={k:A.act+"|"+A.preset+"|"+A.level,rows:A.rows};A.w=i;winApply();renderWins();
+  const c=A.cache[i];if(c&&c.k===A.act+"|"+A.preset+"|"+A.level){A.rows=c.rows;adsInfo();renderAds()}else{A.rows=[];adsLoad()}};
+window.adWinClose=i=>{const n=winN();if(n<=1)return;try{localStorage.removeItem(winKey(i))}catch(e){}delete A.cache[i];winSetN(n-1);if(A.w>=n-1)adWin(n-2);renderWins()};
+$("ad_wadd").onclick=()=>{const n=winN();if(n>=5)return;winSetN(n+1);winPut(n,{});adWin(n)};
+$("ad_wpop").onclick=()=>{winSave();window.open(location.origin+"/#ads-w"+A.w,"mktads"+A.w,"popup=yes,width=1440,height=900")};
+function grpMatch(r,g){const t=(r.name+" "+(r.campaign_name||"")).toLowerCase();return g.kw.some(k=>t.includes(k.toLowerCase()))}
+function renderGrps(c){const live=$("ad_live").checked,base=A.rows.filter(r=>!live||r.effective_status==="ACTIVE");
+  const sp=rs=>money(rs.reduce((s,r)=>s+(+r.spend||0),0),c);
+  $("ad_grps").innerHTML=`<b class="${A.grp?"":"on"}" onclick="adGrp('')">Tất cả<small>${sp(base)}</small></b>`+A.groups.map((g,i)=>{const rs=base.filter(r=>grpMatch(r,g));
+    return `<b class="${A.grp===g.name?"on":""}" onclick="adGrp(${i})" title="Tên chiến dịch chứa: ${esc(g.kw.join(", "))}">${esc(g.name)}<small>${rs.length} · ${sp(rs)}</small>${A.gedit?`<span class="x" onclick="event.stopPropagation();adGrpEdit(${i})" title="Sửa">✎</span><span class="x" onclick="event.stopPropagation();adGrpDel(${i})" title="Xoá nhóm">✕</span>`:""}</b>`}).join("")}
+window.adGrp=i=>{A.grp=i===""?"":(A.groups[i]||{}).name||"";winSave();renderAds()};
+async function adGrpSave(gs){const j=await adpost("groups",{groups:gs});A.groups=j.groups;if(A.grp&&!A.groups.some(g=>g.name===A.grp))A.grp="";renderAds()}
+$("ad_gadd").onclick=async()=>{const q=$("ad_q").value.trim();
+  const kw=prompt("Chữ có trong tên chiến dịch (nhiều chữ cách nhau bằng dấu phẩy):",q);if(!kw||!kw.trim())return;
+  const name=prompt("Tên nhóm:",kw.split(",")[0].trim());if(!name||!name.trim())return;
+  const gs=A.groups.filter(g=>g.name!==name.trim()).concat([{name:name.trim(),kw:kw.split(",").map(x=>x.trim()).filter(Boolean)}]);
+  try{await adGrpSave(gs);A.grp=name.trim();$("ad_q").value="";winSave();renderAds()}catch(e){alert(e.message)}};
+$("ad_gedit").onclick=()=>{A.gedit=!A.gedit;$("ad_gedit").textContent=A.gedit?"✓ Xong":"✎ Sửa nhóm";renderAds()};
+window.adGrpEdit=async i=>{const g=A.groups[i];const kw=prompt(`Chữ có trong tên chiến dịch của nhóm "${g.name}" (cách nhau bằng dấu phẩy):`,g.kw.join(", "));if(kw==null)return;
+  const name=prompt("Tên nhóm:",g.name);if(!name||!name.trim()||!kw.trim())return;const gs=A.groups.slice();gs[i]={name:name.trim(),kw:kw.split(",").map(x=>x.trim()).filter(Boolean)};
+  if(A.grp===g.name)A.grp=name.trim();try{await adGrpSave(gs)}catch(e){alert(e.message)}};
+window.adGrpDel=async i=>{const g=A.groups[i];if(!confirm(`Xoá nhóm "${g.name}"? (Chỉ xoá nhóm theo dõi trong app, không đụng tới chiến dịch)`))return;
+  try{await adGrpSave(A.groups.filter((_,j)=>j!==i))}catch(e){alert(e.message)}};
 const money=(v,c)=>v==null||v===""?"—":Number(v).toLocaleString("vi-VN",{maximumFractionDigits:c==="VND"||!c?0:2});
 function curAcc(){return A.accounts.find(a=>a.id===A.act)||{}}
 async function adpost(a,b){const r=await post("/api/ads/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"Lỗi");return j}
-async function adsOpen(){if(!$("ad_act").options.length||!A.presetsDone){const d=await (await fetch("/api/ads")).json();A.cfg=d;
-   document.querySelector('.chips[data-g="adp"]').innerHTML=Object.entries(d.presets).map(([k,v])=>`<b data-v="${k}" class="${k===A.preset?"on":""}">${v}</b>`).join("");A.presetsDone=1;renderAlerts()}
-  if(!A.accounts.length&&!A.busy)adsConnect();else if(A.act)adsLoad();renderNew()}
+async function adsOpen(){if(!$("ad_act").options.length||!A.presetsDone){const d=await (await fetch("/api/ads")).json();A.cfg=d;A.groups=d.groups||[];
+   document.querySelector('.chips[data-g="adp"]').innerHTML=Object.entries(d.presets).map(([k,v])=>`<b data-v="${k}" class="${k===A.preset?"on":""}">${v}</b>`).join("");A.presetsDone=1;renderAlerts();winApply()}
+  renderWins();if(!A.accounts.length&&!A.busy)adsConnect();else if(A.act)adsLoad();renderNew()}
 async function adsConnect(){A.busy=true;$("ad_info").textContent="Đang kết nối Trình quản lý quảng cáo bằng phiên đăng nhập Facebook… (lần đầu khoảng 30 giây)";
   try{const j=await adpost("accounts");A.accounts=j.accounts;
    $("ad_act").innerHTML=A.accounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.currency)} · ${esc(a.status_vi)}${a.fb_account?" · "+esc(a.fb_account):""}</option>`).join("")||'<option value="">Không có tài khoản quảng cáo</option>';
-   if(!A.act||!A.accounts.some(a=>a.id===A.act))A.act=(A.accounts.find(a=>a.account_status===1)||A.accounts[0]||{}).id||"";$("ad_act").value=A.act;
+   if(!A.act||!A.accounts.some(a=>a.id===A.act))A.act=(A.accounts.find(a=>a.account_status===1)||A.accounts[0]||{}).id||"";winApply();$("ad_act").value=A.act;renderWins();
    $("ad_info").textContent=`${A.accounts.length} tài khoản quảng cáo.`;renderAlerts();if(A.act)adsLoad()}
   catch(e){$("ad_info").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}finally{A.busy=false}}
+function adsInfo(){const a=curAcc();$("ad_info").textContent=`${a.name||A.act} · ${a.status_vi||""} · đã tiêu từ trước tới nay ${money((+a.amount_spent||0)/(a.currency==="VND"?1:100),a.currency)} ${a.currency||""}`}
 async function adsLoad(){if(!A.act||CUR!=="ads"||NAV.ads.subs[CURSUB][0].startsWith("Tạo")||NAV.ads.subs[CURSUB][0]==="Cảnh báo")return;
-  const a=curAcc();$("ad_rows").innerHTML='<tr><td colspan="13" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
-  $("ad_info").textContent=`${a.name||A.act} · ${a.status_vi||""} · đã tiêu từ trước tới nay ${money((+a.amount_spent||0)/(a.currency==="VND"?1:100),a.currency)} ${a.currency||""}`;
-  try{const j=await adpost("objects",{act:A.act,level:A.level,preset:A.preset,currency:a.currency});A.rows=j.rows;renderAds()}
+  const a=curAcc(),w=A.w,act=A.act;$("ad_rows").innerHTML='<tr><td colspan="13" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
+  adsInfo();
+  try{const j=await adpost("objects",{act:A.act,level:A.level,preset:A.preset,currency:a.currency});
+   A.cache[w]={k:act+"|"+A.preset+"|"+A.level,rows:j.rows};if(w!==A.w||act!==A.act)return;A.rows=j.rows;renderAds()}
   catch(e){$("ad_rows").innerHTML=`<tr><td colspan="13" class="LỖI">${esc(e.message)}</td></tr>`}}
 function renderAds(){const a=curAcc(),c=a.currency||"VND",q=$("ad_q").value.toLowerCase(),live=$("ad_live").checked;
-  const rows=A.rows.filter(r=>(!q||(r.name+" "+r.campaign_name+" "+r.adset_name).toLowerCase().includes(q))&&(!live||r.effective_status==="ACTIVE"));
-  const S=k=>rows.reduce((s,r)=>s+(+r[k]||0),0);const sp=S("spend"),msg=S("messages"),imp=S("impressions"),pur=S("purchases");
+  const g=A.groups.find(x=>x.name===A.grp);renderGrps(c);
+  const rows=A.rows.filter(r=>(!q||(r.name+" "+r.campaign_name+" "+r.adset_name).toLowerCase().includes(q))&&(!live||r.effective_status==="ACTIVE")&&(!g||grpMatch(r,g)));
+  const S=k=>rows.reduce((s,r)=>s+(+r[k]||0),0);const sp=S("spend"),msg=S("messages"),imp=S("impressions"),pur=S("purchases"),clk=S("clicks"),bud=S("daily_budget");
   $("ad_tiles").innerHTML=[["Chi tiêu",money(sp,c)+" "+c],["Tin nhắn",money(msg)],["Giá mỗi tin nhắn",msg?money(sp/msg,c):"—"],["Hiển thị",money(imp)],["CPM",imp?money(sp/imp*1000,c):"—"],["Đơn mua",money(pur)]].map(([k,v])=>`<div class="tile"><small>${k}</small><b>${v}</b></div>`).join("");
   $("ad_cnt").textContent=`${rows.length} mục`;
   const lvl=A.level,budgetable=lvl!=="ads";
-  $("ad_rows").innerHTML=rows.map(r=>`<tr><td><label class="sw"><input type="checkbox" ${r.status==="ACTIVE"?"checked":""} onchange="adToggle('${r.id}',this)"><i></i></label></td>
+  const tot=rows.length?`<tr class="adtot"><td></td><td>Tổng ${rows.length} mục${g?` · nhóm ${esc(g.name)}`:""}</td><td></td><td class="num">${bud?money(bud,c):"—"}</td>
+   <td class="num">${money(sp,c)}</td><td class="num">${money(imp)}</td><td class="num">${imp?money(sp/imp*1000,c):"—"}</td><td class="num">${imp?(clk/imp*100).toFixed(2)+"%":"—"}</td><td class="num">${money(clk)}</td>
+   <td class="num">${money(msg)}</td><td class="num">${msg?money(sp/msg,c):"—"}</td><td class="num">${money(pur)}</td><td class="num">${pur?money(sp/pur,c):"—"}</td></tr>`:"";
+  $("ad_rows").innerHTML=tot+rows.map(r=>`<tr><td><label class="sw"><input type="checkbox" ${r.status==="ACTIVE"?"checked":""} onchange="adToggle('${r.id}',this)"><i></i></label></td>
    <td><div class="pcell">${r.thumbnail?`<img class="pav" src="${esc(r.thumbnail)}" referrerpolicy="no-referrer">`:""}<span>${esc(r.name)}<br><small class="muted">${esc([r.campaign_name,r.adset_name].filter(Boolean).join(" › ")||r.objective||"")} · ${esc(r.id)}</small></span></div></td>
    <td><span class="st2 ${r.effective_status==="ACTIVE"?"done":(r.effective_status==="DISAPPROVED"||r.effective_status==="WITH_ISSUES"?"err":"")}">${esc(r.status_vi)}</span></td>
    <td class="num">${budgetable&&r.daily_budget!=null?`<input class="sm bud" value="${r.daily_budget}" onkeydown="if(event.key==='Enter')adBudget('${r.id}',this)" onchange="adBudget('${r.id}',this)" title="Sửa rồi Enter để lưu">`:(r.lifetime_budget?money(r.lifetime_budget,c)+"<br><small class='muted'>trọn đời</small>":"—")}</td>
@@ -3326,9 +3394,9 @@ window.adBudget=async(id,el)=>{const r=A.rows.find(x=>x.id===id);const v=+el.val
   if(!confirm(`Đổi ngân sách ngày từ ${money(r.daily_budget,c)} thành ${money(v,c)} ${c}?`)){el.value=r.daily_budget;return}
   try{await adpost("budget",{act:A.act,id,amount:v,currency:c});r.daily_budget=v;el.style.borderColor="var(--acc)"}catch(e){el.value=r.daily_budget;alert(e.message)}};
 document.querySelector('.chips[data-g="adp"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;A.preset=b.dataset.v;
-  b.parentNode.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));adsLoad()});
-$("ad_act").onchange=()=>{A.act=$("ad_act").value;adsLoad()};$("ad_conn").onclick=adsConnect;$("ad_ref").onclick=adsLoad;
-for(const id of ["ad_q","ad_live"])$(id).addEventListener("input",renderAds);
+  b.parentNode.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));winSave();adsLoad()});
+$("ad_act").onchange=()=>{A.act=$("ad_act").value;winSave();renderWins();adsLoad()};$("ad_conn").onclick=adsConnect;$("ad_ref").onclick=adsLoad;
+for(const id of ["ad_q","ad_live"])$(id).addEventListener("input",()=>{winSave();renderAds()});
 $("ad_exp").onclick=async()=>{if(!A.rows.length){alert("Chưa có số liệu để xuất");return}
   try{const j=await adpost("export",{act_name:curAcc().name||A.act,level:A.level,preset:A.preset,rows:A.rows});alert("Đã ghi vào tab QUẢNG CÁO ("+(j.where.includes("Google")?"Google Sheets":"Excel")+")")}catch(e){alert(e.message)}};
 // Tạo QC từ video
@@ -3487,6 +3555,6 @@ async function agSave(id){const a=AG.data.agents.find(x=>x.id===id);const b={};
   await agpost(id,"settings",b);loadAg();alert("Đã lưu cài đặt "+a.name)}
 
 loadV();fetch("/api/videos").then(r=>r.json()).then(r=>{if(r.running)V.timer=setInterval(loadV,2500)});
-nav((()=>{try{return localStorage.getItem("scout_nav")}catch(e){return ""}})()||"vid");
+nav(A.popped?"ads":(()=>{try{return localStorage.getItem("scout_nav")}catch(e){return ""}})()||"vid");
 if(CUR!=="acc"&&NAV[CUR].v!=="fb")fetch("/api/fb").then(r=>r.json()).then(r=>{F.data=r;renderFb()});
 </script></body></html>"""

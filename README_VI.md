@@ -487,3 +487,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.80
 - Thông báo Telegram: nút "Đặt logo app làm ảnh bot" để đổi ảnh đại diện bot ngay (báo rõ nếu Telegram từ chối).
+
+## v1.3.81 – Trình quản lý QC: tổng số liệu, nhóm chiến dịch, nhiều cửa sổ
+- Dòng **Tổng** đầu bảng (như Ads Manager): ngân sách ngày, chi tiêu, hiển thị, CPM, CTR, nhấp, tin nhắn, giá/tin nhắn, đơn, giá/đơn – tính theo đúng các mục đang lọc.
+- **Nhóm**: lưu chữ trong tên chiến dịch (vd "tdc08") thành nhóm; chip nhóm ngay trên bảng, mỗi chip hiện số chiến dịch + chi tiêu, bấm để chuyển nhóm. Sửa/xoá nhóm bằng "✎ Sửa nhóm" (chỉ trong app, không đụng chiến dịch).
+- **Cửa sổ 1–5**: mỗi cửa sổ giữ tài khoản QC, khoảng ngày, ô tìm, nhóm riêng; chuyển qua lại tức thì. "⧉ Tách ra cửa sổ riêng" mở cửa sổ đó thành cửa sổ Chrome riêng để xem nhiều TKQC cùng lúc / trên màn hình khác.
