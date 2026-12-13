@@ -475,3 +475,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.76 – Logo ZOBAGO
 - Biểu tượng file MKT-TALLC.exe, thanh taskbar, khay hệ thống, tab và góc trái giao diện dùng logo ZOBAGO (hình túi); màn hình đăng nhập hiện logo đầy đủ.
 - Bot Telegram tự đổi ảnh đại diện thành logo ZOBAGO khi app mở (1 lần cho mỗi bot).
+
+## v1.3.77 – Bài app tự đăng cũng có nút Gửi tin nhắn
+- Tài khoản bị Facebook chặn hẹn Reels thì bài hẹn trên Facebook đã là video bài viết có nút Gửi tin nhắn; nay bài app tự đăng đúng giờ (chưa hẹn kịp) cũng đăng cùng kiểu đó thay vì đăng Reels bằng trình soạn (Reels không gắn được nút).

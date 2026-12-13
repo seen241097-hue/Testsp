@@ -346,6 +346,14 @@ class Poster:
             if k == "dang":
                 reached["dang"] = True
             self.store.set_step(item["id"], k, st, note, sub)
+        S = self.store.data["settings"]
+        denied = float((S.get("reel_sched_denied") or {}).get(page.get("browser_account") or "", 0) or 0)
+        if kind == "reel" and S.get("msg_button", True) and S.get("reel_sched_fallback", True) \
+                and time.time() - denied < 7 * 86400 and hasattr(br, "post_video_cta"):
+            # tài khoản này Facebook không cho hẹn Reels → bài hẹn đã thành video bài viết có nút Gửi tin nhắn;
+            # bài app tự đăng cũng đăng cùng kiểu để mọi bài đều có nút (Reels đăng tay không gắn được nút)
+            kind = "video"
+            self.store.update_item(item["id"], sched_as="video")
         if kind != "reel" and self.store.data["settings"].get("msg_button", True) and hasattr(br, "post_video_cta"):
             try:
                 res = br.post_video_cta(key, page["id"], item["path"], caption, item.get("title") or "",

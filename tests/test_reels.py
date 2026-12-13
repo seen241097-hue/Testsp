@@ -243,6 +243,30 @@ class TestReelsFlow(Base):
         self.assertEqual(poster.fb_schedule_pending(), 0)        # không thử lại liên tục, không báo lặp
         self.assertEqual(len(texts), 1)
 
+    def test_app_side_reel_gets_message_button_when_reels_denied(self):
+        """Tài khoản bị Facebook chặn hẹn Reels → bài app tự đăng đúng giờ cũng thành video bài viết có nút Gửi tin nhắn."""
+        import time as _t
+        d1 = self.root / "cta"
+        d1.mkdir(parents=True)
+        make_video(d1, "c0.mp4", b"c0" * 900)
+        self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="reel")
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=9, fb_schedule=False, story=False,
+                                        reel_sched_denied={UID: _t.time()})
+
+        class B(FakeBrowser):
+            cta = []
+
+            def post_video_cta(self, key, page_id, video, caption, title="", page_token="", progress=None, cta=True, schedule_ts=0):
+                B.cta.append(Path(video).name)
+                return {"url": "u", "video_id": "V"}
+        fb = B()
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
+        poster.batch(["501"], 1, caption_mode="original", publish=True)
+        self.assertEqual(B.cta, ["c0.mp4"])
+        self.assertEqual(fb.posts, [])                                   # không đăng Reels bằng trình soạn (không có nút)
+        it = self.st.data["queue"][0]
+        self.assertEqual((it["status"], it.get("sched_as")), (ST_DONE, "video"))
+
     def test_rate_block_pauses_then_reschedules(self):
         """Facebook chặn tạm vì hẹn quá nhanh → dừng tài khoản đó, chờ rồi tự hẹn tiếp các bài còn lại."""
         from datetime import timedelta
