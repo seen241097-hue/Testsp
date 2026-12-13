@@ -67,7 +67,8 @@ class Telegram:
                 "link": (f"https://t.me/{self.S.get('tg_bot')}?start={self.S.get('tg_code')}"
                          if tok and self.S.get("tg_bot") and not self.linked() else ""),
                 "on": self.S.get("tg_on", True), "story": self.S.get("tg_story", True),
-                "ok_retry": self.S.get("tg_ok", True), "error": self.last_error}
+                "ok_retry": self.S.get("tg_ok", True), "error": self.last_error,
+                "avatar": (self.S.get("tg_avatar") or "").split(":")[0], "avatar_error": getattr(self, "avatar_error", "")}
 
     def _save(self, **kw):
         with self.st.lock:

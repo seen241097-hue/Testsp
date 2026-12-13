@@ -484,3 +484,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.79 – Logo TA
 - Logo TA vẽ lại dạng vector (vòng tròn cung chuẩn, nét chữ thẳng) → icon Windows mọi cỡ 16–256 px, giao diện, màn hình đăng nhập và ảnh đại diện bot Telegram (bot tự đổi khi mở app).
+
+## v1.3.80
+- Thông báo Telegram: nút "Đặt logo app làm ảnh bot" để đổi ảnh đại diện bot ngay (báo rõ nếu Telegram từ chối).

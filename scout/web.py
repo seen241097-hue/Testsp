@@ -1004,6 +1004,11 @@ class Handler(BaseHTTPRequestHandler):
                                     st.data["settings"][k] = bool(body[k])
                             st.save()
                         return self._send(200, tg.state())
+                    if sub == "avatar":
+                        if not tg.set_avatar(force=True):
+                            return self._send(400, {"error": "Telegram chưa nhận ảnh: " + (getattr(tg, "avatar_error", "") or "không rõ lý do")
+                                                    + " – có thể tự đặt ở @BotFather → /setuserpic"})
+                        return self._send(200, {**tg.state(), "msg": "Đã đổi ảnh đại diện bot thành logo app"})
                     if sub == "test":
                         if not tg.linked():
                             return self._send(400, {"error": "Chưa liên kết tài khoản Telegram"})
@@ -2506,14 +2511,14 @@ function tgRender(d){const b=$("tg_body");let h="";
   <label class="chk" style="margin-top:8px"><input type="checkbox" id="tg_on" ${d.on?"checked":""}> Gửi thông báo khi <b>bài đăng bị lỗi</b> (kèm nút 🔁 Đăng lại / Bỏ qua)</label>
   <label class="chk"><input type="checkbox" id="tg_story" ${d.story?"checked":""}> Báo cả khi <b>Story lỗi</b> (kèm nút 🔁 Đăng lại Story)</label>
   <div class="muted" style="font-size:12.5px;margin:4px 0 8px">Trên Telegram gõ <code>/loi</code> để xem mọi bài đang lỗi và <b>đăng lại tất cả</b> một lần. Đăng lại thành công sẽ có tin ✅ báo lại.</div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" style="width:auto" onclick="tgDo('test')">Gửi tin thử</button>
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" style="width:auto" onclick="tgDo('test')">Gửi tin thử</button><button class="ghost sm" style="width:auto" onclick="tgDo('avatar')">Đặt logo app làm ảnh bot</button>
   <button class="ghost sm" style="width:auto" onclick="tgDo('unlink')">Huỷ liên kết</button><button class="ghost sm" style="width:auto" onclick="tgDo('remove')">Xoá bot</button></div>`}
  if(d.error)h+=`<div class="LỖI" style="font-size:12.5px;margin-top:8px">Telegram: ${esc(d.error)}</div>`;
  b.innerHTML=h;
  if($("tg_save"))$("tg_save").onclick=async()=>{const t=$("tg_tok").value.trim();if(!t)return alert("Dán mã bot trước");$("tg_save").disabled=true;
    try{tgRender(await fbpost("telegram/token",{token:t}))}catch(e){$("tg_save").disabled=false}};
  ["tg_on","tg_story"].forEach(k=>{if($(k))$(k).onchange=async()=>tgRender(await fbpost("telegram/opts",{[k]:$(k).checked}))})}
-window.tgDo=async a=>{if(a==="remove"&&!confirm("Xoá bot Telegram khỏi app? (Có thể thêm lại bằng mã bot)"))return;const d=await fbpost("telegram/"+a,{});if(a==="test")alert("Đã gửi tin thử – kiểm tra Telegram");tgRender(d)};
+window.tgDo=async a=>{if(a==="remove"&&!confirm("Xoá bot Telegram khỏi app? (Có thể thêm lại bằng mã bot)"))return;const d=await fbpost("telegram/"+a,{});if(a==="test")alert("Đã gửi tin thử – kiểm tra Telegram");if(a==="avatar")alert(d.msg||"Xong");tgRender(d)};
 function swRender(d){const now=d.now_full||"";const it=(d.queue||[]).filter(q=>q.status==="Đã duyệt – chờ đăng"&&q.fb_sched_fail&&q.scheduled_at);
   const el=$("swarn");if(!it.length||sessionStorage.getItem("sw_x")===String(it.length)){el.classList.add("hide");return}
   const ts=[...new Set(it.map(q=>q.scheduled_at.slice(11,16)+" "+q.scheduled_at.slice(8,10)+"/"+q.scheduled_at.slice(5,7)))].sort();
