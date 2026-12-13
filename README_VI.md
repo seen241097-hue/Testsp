@@ -468,3 +468,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.74 – Giảm bị Facebook chặn "dùng quá nhanh"
 - App nhớ mã quyền dùng được của từng Page và của tài khoản trong 3 giờ → mỗi video không phải mở lại 4–6 trang Facebook để tìm mã (trước đây đợt 34 video = hơn 100 lần mở trang).
 - Nghỉ mặc định 45 giây (±30%) giữa 2 lần tải video lên khi hẹn lịch; chỉnh được ở Cài đặt → Giới hạn & an toàn.
+
+## v1.3.75
+- Tiến trình → Đang làm: khi Facebook tạm chặn, hiện rõ "app tạm nghỉ tới HH:MM rồi tự làm tiếp N bài" thay vì "Không có bài nào đang đăng".

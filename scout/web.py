@@ -2248,6 +2248,11 @@ const cls={"Ưu tiên test":"s-uu","Test nhỏ":"s-nho","Cần xác minh":"s-xm"
 const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json","X-Scout":"1"},body:JSON.stringify(b||{})});
 let timer=null,S={};
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+function rateNote(d){const r=(d.settings||{}).fb_rate_until||{},t=Date.now()/1000;
+  const on=Object.entries(r).filter(([a,u])=>u>t);if(!on.length)return "";
+  const nWait=d.queue.filter(x=>x.status.startsWith("Đã duyệt")).length;
+  return on.map(([a,u])=>{const acc=(d.accounts||[]).find(x=>x.id===a)||{};const hm=new Date(u*1000).toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"});
+    return `<div style="color:#f5c26b">⏸ Facebook đang tạm chặn tài khoản <b>${esc(acc.name||a)}</b> vì tải lên quá nhanh – app <b>tạm nghỉ tới ${hm}</b> rồi tự làm tiếp ${nWait} bài đang chờ. Bài nào tới giờ mà chưa hẹn được thì app tự đăng đúng giờ.</div>`}).join("")}
 function setRange(n){const t=new Date();$("dto").value=iso(t);$("dfrom").value=iso(new Date(t.getTime()-(n-1)*864e5));return false}
 document.addEventListener("click",e=>{const m={d7:7,d30:30,d90:90}[e.target.id];if(m){e.preventDefault();setRange(m)}});
 const NAV={
@@ -3113,7 +3118,7 @@ function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=to
      <span class="badge" style="margin-left:auto">${pg.method==="api"?"API":"Trình duyệt"} · ${kind==="reel"?"Reels":"Bài viết"}${x.scheduled_at?" · Hẹn "+esc(x.scheduled_at.slice(11)):""}</span></div>
      <div class="cap">"${esc((x.title||x.caption||"").slice(0,90))}" · ${esc(x.file)}</div>${logHtml(x)}
      ${x.status==="Đang đăng"&&pg.browser_account?`<button class="ghost sm" style="width:auto;margin-top:6px" onclick="brOpen('${esc(pg.browser_account)}')">🖥 Xem trực tiếp trong trình duyệt</button>`:""}</div>`}).join(""))
-    ||(d.busy.length?`<div class="muted">⟳ ${esc(d.busy.join(" · "))}</div>`:"Không có bài nào đang đăng.");
+    ||(d.busy.length?`<div class="muted">⟳ ${esc(d.busy.join(" · "))}</div>`:rateNote(d)||"Không có bài nào đang đăng.");
   const wait=d.queue.filter(x=>x.status.startsWith("Đã duyệt"));
   wait.sort((a,b)=>(a.scheduled_at||"").localeCompare(b.scheduled_at||""));
   $("pg_wait").innerHTML=wait.slice(0,30).map(x=>`<div class="li"><b>${esc(x.page_name)}</b> · ${esc(x.file)}${x.scheduled_at?` <span class="badge mid">⏰ ${esc(x.scheduled_at.slice(11))} ${esc(x.scheduled_at.slice(8,10))}/${esc(x.scheduled_at.slice(5,7))}</span>`:` <span class="muted">· chờ lượt</span>`}</div>`).join("")||'<div style="text-align:center;padding:20px">Hàng chờ trống</div>';
