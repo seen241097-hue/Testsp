@@ -38,3 +38,20 @@ def test_all_fail_reports_count():
 def test_patterns():
     for m in ["Error loading application", "(#10) Permission Denied", "Invalid OAuth access token"]:
         assert APP_ERR_RE.search(m) and PERM_RE.search(m)
+
+
+def test_working_token_remembered_per_page():
+    bw = BrowserWorker.__new__(BrowserWorker)
+    bw._with_tokens  # noqa: B018
+    bw.__dict__["_tok_cache"] = {}
+    gen_calls = []
+
+    def fake_tokens(page, pid, tok):
+        gen_calls.append(pid)
+        hit = bw._tok_cache.get(pid)
+        if hit:
+            yield hit[0]
+        yield "good"
+    bw._page_tokens = fake_tokens
+    bw._with_tokens(None, "P", "", lambda t: 1, "x")
+    assert bw._tok_cache["P"][0] == "good"

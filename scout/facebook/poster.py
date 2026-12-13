@@ -78,7 +78,7 @@ RATE_RE = re.compile(r"quá nhanh|tạm thời (đã )?bị chặn|temporarily b
                      r"too many|\(#(4|17|32|368|613)\)|spam", re.I)
 RATE_WAIT_MIN = 45        # chờ sau khi bị chặn
 RATE_MAX_TRIES = 4        # số lần hẹn lại tối đa cho mỗi bài
-SCHED_GAP_S = 25          # nghỉ giữa 2 lần tải video lên (tránh bị Facebook chặn vì quá nhanh)
+SCHED_GAP_S = 45          # nghỉ giữa 2 lần tải video lên (tránh bị Facebook chặn vì quá nhanh)
 class RateLimited(Exception):
     """Facebook tạm chặn vì thao tác quá nhanh."""
 
@@ -466,7 +466,8 @@ class Poster:
                 if uploaded and not fixed_now and self.due_scheduled():
                     break                        # có bài tới giờ đăng → nhường cho việc đăng, lượt sau hẹn tiếp
                 if uploaded and not fixed_now:
-                    self.sleep(int(self.store.data["settings"].get("sched_gap_s", SCHED_GAP_S)))
+                    g = int(self.store.data["settings"].get("sched_gap_s", SCHED_GAP_S) or 0)
+                    self.sleep(round(random.uniform(g * 0.7, g * 1.4)))
                 uploaded += 1
                 n += self._fb_schedule_one(cur, page, br, t)
                 last = self.store.get_item(cur["id"]) or {}

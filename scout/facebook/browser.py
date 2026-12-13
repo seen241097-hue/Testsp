@@ -184,6 +184,7 @@ class BrowserWorker:
         return self.q.qsize() + (1 if self.current else 0)
 
     def _open(self, key: str, headless: bool):
+        self._cur_key = key
         if self.manual_open(key):
             raise BrowserError("Cửa sổ Chrome đăng nhập của mục này đang mở – đăng nhập xong hãy ĐÓNG cửa sổ đó rồi bấm lại")
         return self._open_ctx(key, headless)
@@ -419,9 +420,24 @@ class BrowserWorker:
         Mỗi mã thuộc một ứng dụng Facebook khác nhau – ứng dụng này bị từ chối ('Error loading application', #10…)
         thì thử mã sau."""
         seen = set()
-        if page_token:
+        cache = self.__dict__.setdefault("_tok_cache", {})
+        hit = cache.get(page_id)
+        if hit and time.time() - hit[1] < 3 * 3600:      # mã đã dùng được gần đây → khỏi mở lại các trang Facebook
+            seen.add(hit[0])
+            yield hit[0]
+        if page_token and page_token not in seen:
             seen.add(page_token)
             yield page_token
+        ucache = self.__dict__.setdefault("_utok_cache", {})
+        acc = getattr(self, "_cur_key", "")
+        for utok in [u for u, at in ucache.get(acc, []) if time.time() - at < 3 * 3600]:   # mã tài khoản đã lấy trước đó
+            if utok in seen:
+                continue
+            seen.add(utok)
+            ptok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
+            if ptok and ptok not in seen:
+                seen.add(ptok)
+                yield ptok
         for url in TOKEN_URLS:
             try:
                 page.goto(url, wait_until="domcontentloaded", timeout=45000)
@@ -437,6 +453,10 @@ class BrowserWorker:
                 if utok in seen:
                     continue
                 seen.add(utok)
+                lst = ucache.setdefault(acc, [])
+                if utok not in [u for u, _ in lst]:
+                    lst.append((utok, time.time()))
+                    del lst[:-8]
                 ptok = self._gget(page, f"{GRAPH}/{page_id}?fields=access_token&access_token={utok}").get("access_token", "")
                 if ptok and ptok not in seen:
                     seen.add(ptok)
@@ -447,8 +467,12 @@ class BrowserWorker:
         errs = []
         for tok in self._page_tokens(page, page_id, page_token):
             try:
-                return tok, start_fn(tok)
+                res = start_fn(tok)
+                self.__dict__.setdefault("_tok_cache", {})[page_id] = (tok, time.time())
+                return tok, res
             except BrowserError as e:
+                if APP_ERR_RE.search(str(e)):
+                    self.__dict__.setdefault("_tok_cache", {}).pop(page_id, None)
                 errs.append(str(e))
                 if not APP_ERR_RE.search(str(e)):
                     raise

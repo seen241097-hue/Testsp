@@ -464,3 +464,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - **Facebook chặn tạm khi app tự đăng đúng giờ**: không chuyển sang bấm nút trên trình duyệt nữa (cũng bị chặn, dễ treo). App chờ 45 phút rồi tự đăng lại (tối đa 4 lần).
 - **Story bị từ chối quyền (#10)**: dừng thử Story của tài khoản đó 6 giờ, tránh gọi Facebook liên tục.
 - **Mô tả khác nhau giữa các Page cùng video** (Cài đặt → Giới hạn & an toàn): AI xem video 1 lần và viết bài cho Page đầu tiên; mỗi Page sau AI chỉ viết lại câu chữ từ bài đó – giữ nguyên mọi con số, giá, kích thước, hashtag, link và đúng số dòng/thứ tự. Bản viết lại sai thông số hoặc sai kết cấu bị loại tự động. Mỗi Page nhớ bản của mình.
+
+## v1.3.74 – Giảm bị Facebook chặn "dùng quá nhanh"
+- App nhớ mã quyền dùng được của từng Page và của tài khoản trong 3 giờ → mỗi video không phải mở lại 4–6 trang Facebook để tìm mã (trước đây đợt 34 video = hơn 100 lần mở trang).
+- Nghỉ mặc định 45 giây (±30%) giữa 2 lần tải video lên khi hẹn lịch; chỉnh được ở Cài đặt → Giới hạn & an toàn.
