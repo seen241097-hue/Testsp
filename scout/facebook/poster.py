@@ -32,6 +32,46 @@ def pick_variant(gen: dict, page_id: str) -> dict:
     return {**gen, "caption": opts[i], "variant": i}
 
 
+SPIN_PROMPT = """Bạn là người viết nội dung bán hàng Facebook. Dưới đây là BÀI GỐC đăng cho Page A.
+Hãy viết lại thành phiên bản số {k} để đăng cùng video lên Page khác, sao cho chữ KHÁC bài gốc (tránh Facebook coi là trùng nội dung).
+
+BẮT BUỘC:
+1. Giữ nguyên 100% mọi thông số: con số, giá, kích thước, khối lượng, dung tích, chất liệu, màu, tên sản phẩm, số điện thoại, link, hashtag, mã giảm giá.
+2. Giữ nguyên kết cấu: đúng {n} dòng có chữ như bài gốc, cùng thứ tự các phần, dòng trống ở đúng chỗ, emoji/gạch đầu dòng ở đầu dòng nào thì giữ ở đầu dòng đó.
+3. Chỉ đổi cách diễn đạt: thay từ đồng nghĩa, đảo vế câu, đổi câu mở đầu và câu kêu gọi – khoảng 30–40% câu chữ. Không thêm ý mới, không bớt ý.
+4. Phải khác cả các bản đã có bên dưới.
+5. Chỉ trả về bài viết, không giải thích, không đặt trong dấu ngoặc.
+
+BÀI GỐC:
+{base}
+{others}"""
+
+_NUM_RE = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def _lines(t: str) -> list[str]:
+    return [ln for ln in (t or "").splitlines() if ln.strip()]
+
+
+def spin_ok(base: str, new: str, others: list[str] = ()) -> str:
+    """'' nếu bản viết lại đạt (giữ thông số + kết cấu, khác chữ), ngược lại là lý do."""
+    import difflib
+    if not new or not new.strip():
+        return "trống"
+    if sorted(_NUM_RE.findall(base)) != sorted(_NUM_RE.findall(new)):
+        return "sai thông số (con số khác bài gốc)"
+    if len(_lines(base)) != len(_lines(new)):
+        return f"sai kết cấu ({len(_lines(new))} dòng, bài gốc {len(_lines(base))} dòng)"
+    tags = lambda t: sorted(re.findall(r"#\w+", t))           # noqa: E731
+    urls = lambda t: sorted(re.findall(r"https?://\S+", t))    # noqa: E731
+    if tags(base) != tags(new) or urls(base) != urls(new):
+        return "sai hashtag/link"
+    for o in [base, *others]:
+        if difflib.SequenceMatcher(None, o.strip(), new.strip()).ratio() > 0.93:
+            return "gần như giống hệt bản đã có"
+    return ""
+
+
 # lỗi quyền của Facebook khi hẹn Reels qua API → chuyển sang hẹn dạng video bài viết
 # Facebook tạm chặn vì thao tác quá nhanh → chờ rồi hẹn lại (không phải lỗi quyền)
 RATE_RE = re.compile(r"quá nhanh|tạm thời (đã )?bị chặn|temporarily blocked|going too fast|too fast|rate limit|"
@@ -39,6 +79,10 @@ RATE_RE = re.compile(r"quá nhanh|tạm thời (đã )?bị chặn|temporarily b
 RATE_WAIT_MIN = 45        # chờ sau khi bị chặn
 RATE_MAX_TRIES = 4        # số lần hẹn lại tối đa cho mỗi bài
 SCHED_GAP_S = 25          # nghỉ giữa 2 lần tải video lên (tránh bị Facebook chặn vì quá nhanh)
+class RateLimited(Exception):
+    """Facebook tạm chặn vì thao tác quá nhanh."""
+
+
 PERM_RE = re.compile(r"\(#(10|200|3)\)|permission|không có quyền|not authorized|capability|Error loading application|OAuthException|Invalid OAuth|mã quyền", re.I)
 
 class Poster:
@@ -52,6 +96,7 @@ class Poster:
         self.sleep = sleep
         self.busy = threading.Lock()
         self.events: list[dict] = []
+        self.active: set[str] = set()   # bài đang được xử lý thật trong tiến trình này
 
     def _event(self, text: str, level: str = "OK"):
         self.events.append({"time": fmt_vn(now_vn()), "level": level, "text": text})
@@ -105,7 +150,7 @@ class Poster:
         cache = self.store.data.setdefault("captions", {})
         if not force and not product_hint and fp in cache and cache[fp].get("caption"):
             return dict(cache[fp])
-        nvar = max(0, int(self.store.data["settings"].get("caption_variants", 4) or 1) - 1)
+        nvar = 0 if self.spin_mode() == "rewrite" else max(0, int(self.store.data["settings"].get("caption_variants", 4) or 1) - 1)
         gen = self.writer.write(path, {"style": self.store.data["settings"].get("ai_style", ""), "_variants": nvar}, product_hint)
         if gen.get("caption"):
             with self.store.lock:
@@ -116,6 +161,63 @@ class Poster:
                 self.store.save()
         return gen
 
+    def _spin_llm(self):
+        if getattr(self, "spinner", None) is None:
+            from ..assistant import LLM
+            self.spinner = LLM()
+        return self.spinner
+
+    def spin_mode(self) -> str:
+        return str(self.store.data["settings"].get("caption_spin", "rewrite"))
+
+    def page_caption(self, gen: dict, fp: str, page: dict) -> dict:
+        """Cùng video đăng nhiều Page: Page đầu tiên dùng bài AI viết khi xem video; mỗi Page sau AI viết lại từ bài đó
+        (chỉ đổi câu chữ, giữ nguyên thông số + kết cấu). Mỗi Page nhớ bản của mình – viết lại không tốn xem video."""
+        mode = self.spin_mode()
+        if mode == "variants":
+            return pick_variant(gen, page["id"])
+        cache = self.store.data.setdefault("captions", {})
+        base = gen.get("caption") or ""
+        if mode != "rewrite" or not base or fp not in cache or cache[fp].get("caption") != base:
+            return gen
+        if not hasattr(self, "_spin_lock"):
+            self._spin_lock = threading.Lock()
+        with self._spin_lock:
+            if cache[fp].get("pages_base") != base:          # bài gốc đã đổi (viết lại/sửa tay) → làm lại các bản
+                cache[fp]["pages"], cache[fp]["pages_base"] = {}, base
+            pages = cache[fp].setdefault("pages", {})
+            if page["id"] in pages:
+                return {**gen, "caption": pages[page["id"]], "variant": list(pages).index(page["id"])}
+            if not pages:
+                with self.store.lock:
+                    pages[page["id"]] = base
+                    self.store.save()
+                return gen
+            others = [c for c in pages.values() if c != base][-4:]
+            ot = ("\nCÁC BẢN ĐÃ CÓ (phải khác):\n" + "\n---\n".join(others)) if others else ""
+            k = len(pages) + 1
+            why, new = "", ""
+            for _ in range(3):
+                try:
+                    r = self._spin_llm().turn("Bạn viết lại bài đăng bán hàng tiếng Việt, giữ nguyên thông số.",
+                                             [{"role": "user", "text": SPIN_PROMPT.format(k=k, n=len(_lines(base)), base=base,
+                                                                                         others=ot)}], [])
+                except Exception as e:  # noqa: BLE001
+                    why = str(e)[:120]
+                    break
+                new = (r.get("text") or "").strip().strip("`").strip()
+                why = spin_ok(base, new, others)
+                if not why:
+                    break
+            if why:
+                self._event(f"{page['name']}: AI chưa viết lại được mô tả ({why}) – dùng phiên bản có sẵn", "BỎ QUA")
+                return pick_variant(gen, page["id"])
+            with self.store.lock:
+                pages[page["id"]] = new
+                self.store.save()
+            return {**gen, "caption": new, "variant": k - 1,
+                    "writer": (gen.get("writer") or "AI") + f" · viết lại bản {k} từ bài Page đầu"}
+
     def _write(self, item: dict, page: dict, product_hint: str = "", approve: bool | None = None,
                caption_mode: str | None = None, force: bool = False) -> dict:
         path = Path(item["path"])
@@ -124,7 +226,8 @@ class Poster:
             gen, note = content_mod.original(path, page), ""
         elif self.writer and item.get("fingerprint"):
             try:
-                gen = pick_variant(self.ai_caption(path, item["fingerprint"], product_hint, force), page["id"])
+                gen = self.page_caption(self.ai_caption(path, item["fingerprint"], product_hint, force),
+                                        item["fingerprint"], page)
                 if not gen.get("caption"):
                     gen = {**content_mod.fallback(path, page), **{k: v for k, v in gen.items() if v}}
                 note = gen["writer"] if str(gen.get("writer", "")).startswith("ChatGPT (") or "tự chuyển" in str(gen.get("writer", "")) else ""
@@ -179,6 +282,7 @@ class Poster:
         when = item.get("scheduled_at") or ""
         self.store.set_step(item_id, "hen", "done" if when else "skip",
                             f"Đến giờ hẹn {when[11:]} {when[8:10]}/{when[5:7]}" if when else "Không hẹn giờ – đăng ngay")
+        self.active.add(item_id)
         try:
             kind = item.get("post_type") or page.get("post_type") or "reel"
             if page.get("method") == "browser":
@@ -201,6 +305,21 @@ class Poster:
                 self.store.update_item(item_id, story={"st": "wait", "due": fmt_vn(now_vn())[:16], "tries": 0})
                 self.post_story(item_id)
             self._maybe_trash(item_id)
+        except RateLimited as e:
+            tries = int(item.get("rate_tries") or 0) + 1
+            acc = page.get("browser_account") or acc_id
+            with self.store.lock:
+                self.store.data["settings"].setdefault("fb_rate_until", {})[acc] = time.time() + RATE_WAIT_MIN * 60
+                self.store.save()
+            if tries > RATE_MAX_TRIES:
+                self._fail_step(item_id, str(e))
+                self.store.update_item(item_id, status=ST_ERROR, error=f"Facebook chặn tạm nhiều lần: {e}", rate_tries=tries)
+            else:
+                self.store.update_item(item_id, status=ST_APPROVED, error="", rate_tries=tries,
+                                       post_after=time.time() + RATE_WAIT_MIN * 60)
+                self.store.set_step(item_id, "tai", "wait", f"Facebook tạm chặn vì đăng quá nhanh – app chờ {RATE_WAIT_MIN} phút "
+                                    f"rồi tự đăng lại (lần {tries}/{RATE_MAX_TRIES})")
+            self._event(f"{page['name']}: Facebook tạm chặn ({str(e)[:90]}) → chờ {RATE_WAIT_MIN} phút rồi đăng lại {item['file']}", "LỖI")
         except (GraphError, OSError, KeyError) as e:
             self._fail_step(item_id, str(e))
             self.store.update_item(item_id, status=ST_ERROR, error=str(e))
@@ -209,6 +328,8 @@ class Poster:
             self._fail_step(item_id, str(e))
             self.store.update_item(item_id, status=ST_ERROR, error=f"{type(e).__name__}: {e}")
             self._event(f"{page['name']}: lỗi đăng {item['file']} – {e}", "LỖI")
+        finally:
+            self.active.discard(item_id)
         item = self.store.get_item(item_id)
         self._log_sheet(item, page)
         return item
@@ -233,6 +354,8 @@ class Poster:
             except Exception as e:  # noqa: BLE001
                 if reached["dang"]:
                     raise                      # đã gửi lệnh đăng → không đăng lại kẻo trùng bài
+                if RATE_RE.search(str(e)):
+                    raise RateLimited(str(e)) from e   # đang bị chặn → đăng kiểu khác cũng bị chặn, chờ rồi thử lại
                 self._event(f"{page['name']}: chưa gắn được nút Gửi tin nhắn ({e}) – đăng bằng trình soạn bài viết", "BỎ QUA")
                 self.store.set_step(item["id"], "tai", "doing", "Không gắn được nút Gửi tin nhắn → đăng thường")
         fn = br.post_reel if kind == "reel" else br.post_video
@@ -383,6 +506,13 @@ class Poster:
             if k == "hen" and st == "doing":
                 sent["finish"] = True
             self.store.set_step(item["id"], k, st, note, sub)
+        self.active.add(item["id"])
+        try:
+            return self._fb_schedule_one_inner(item, page, br, t, key, sent, progress)
+        finally:
+            self.active.discard(item["id"])
+
+    def _fb_schedule_one_inner(self, item, page, br, t, key, sent, progress) -> int:
         self.store.update_item(item["id"], status=ST_POSTING, error="")
         self.store.set_step(item["id"], "hen", "doing", f"Tải lên trước rồi hẹn {t:%H:%M} trên Facebook")
         kind = item.get("post_type") or page.get("post_type") or "reel"
@@ -460,6 +590,14 @@ class Poster:
         self.store.update_item(item_id, story=st)
         n = f" (lần {st['tries']}/{self.STORY_TRIES})" if st["tries"] > 1 else ""
         self.store.set_step(item_id, "story", "doing", "Đăng video lên Story" + n, sub="Đăng lên Story" + n)
+        acc_id = page.get("browser_account") or page.get("account_id") or ""
+        denied = float((self.store.data["settings"].get("story_denied") or {}).get(acc_id) or 0)
+        if time.time() - denied < 6 * 3600:
+            st.update(st="fail", err="Facebook không cho tài khoản này đăng Story qua app ((#10) Permission Denied)", tries=self.STORY_TRIES)
+            self.store.update_item(item_id, story=st)
+            self.store.set_step(item_id, "story", "skip", "Bỏ Story – Facebook không cho tài khoản này đăng Story qua app "
+                                "(app thử lại sau 6 giờ)")
+            return False
         try:
             if not Path(item["path"]).exists():
                 raise FileNotFoundError("Không còn file video để đăng Story")
@@ -485,6 +623,11 @@ class Poster:
             if re.search(r"(duration|too (short|long)|resolution|aspect|540|90 ?s)", msg, re.I):
                 msg += " – Story cần video 3–90 giây, dọc 9:16, tối thiểu 540×960"
                 st["tries"] = self.STORY_TRIES            # lỗi do video → không thử lại
+            if PERM_RE.search(msg) and not RATE_RE.search(msg):
+                st["tries"] = self.STORY_TRIES            # lỗi quyền → thử lại cũng vậy, tạm dừng Story của tài khoản 6 giờ
+                with self.store.lock:
+                    self.store.data["settings"].setdefault("story_denied", {})[acc_id] = time.time()
+                    self.store.save()
             give_up = st["tries"] >= self.STORY_TRIES or isinstance(e, FileNotFoundError)
             st.update(st="fail" if give_up else "error", err=msg, next=time.time() + 300)
             self.store.update_item(item_id, story=st)
@@ -546,10 +689,58 @@ class Poster:
                                         "pages": len({self.store.get_item(i)["page_id"] for i in ids if self.store.get_item(i)})}
             self.store.save()
 
+    def _acc_of(self, q: dict) -> str:
+        page = self.store.data["pages"].get(q.get("page_id")) or {}
+        return page.get("browser_account") or page.get("account_id") or ""
+
     def due_scheduled(self, now=None) -> list[dict]:
         hm = (now or now_vn()).strftime("%Y-%m-%d %H:%M")
+        ts = time.time()
+        rate = self.store.data["settings"].get("fb_rate_until") or {}
         return [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED and q.get("scheduled_at")
-                and q["scheduled_at"] <= hm]
+                and q["scheduled_at"] <= hm and float(q.get("post_after") or 0) <= ts and rate.get(self._acc_of(q), 0) <= ts]
+
+    STALE_MIN = 40       # bài "Đang đăng" không nhúc nhích quá lâu (app tắt/treo giữa chừng)
+    LATE_H = 6           # quá giờ hẹn bao lâu thì không tự đăng bù nữa
+
+    def recover_stuck(self, startup: bool = False) -> int:
+        """Gỡ bài kẹt ở "Đang đăng" (app bị tắt hoặc treo khi đang tải lên): chưa gửi lệnh đăng → đưa về chờ đăng;
+        đã gửi lệnh đăng/hẹn → báo lỗi để người dùng kiểm tra Page (không tự đăng lại kẻo trùng)."""
+        from datetime import datetime, timedelta
+        from ..util import VN_TZ
+        n, now = 0, now_vn()
+        for q in list(self.store.data["queue"]):
+            if q["status"] != ST_POSTING or q["id"] in self.active:
+                continue
+            steps = q.get("steps") or {}
+            last = max([str((v or {}).get("at") or "") for v in steps.values()] or [""])
+            if not startup:
+                try:
+                    if (now - datetime.strptime(last[:16], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)).total_seconds() < self.STALE_MIN * 60:
+                        continue
+                except ValueError:
+                    pass
+            sent = any((steps.get(k) or {}).get("st") in ("doing", "done", "error") for k in ("dang", "xacnhan"))
+            late = False
+            if q.get("scheduled_at"):
+                t = datetime.strptime(q["scheduled_at"], "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
+                late = now - t > timedelta(hours=self.LATE_H)
+            k = next((k for k in ("xacnhan", "dang", "tai", "hen") if (steps.get(k) or {}).get("st") == "doing"), "tai")
+            if sent:
+                self.store.set_step(q["id"], k, "error", "App bị tắt/treo lúc đang đăng – mở Page kiểm tra trước khi đăng lại")
+                self.store.update_item(q["id"], status=ST_ERROR, error="App bị tắt/treo lúc đang đăng – mở Page kiểm tra "
+                                       "xem bài đã lên chưa rồi mới bấm Đăng lại")
+            elif late:
+                self.store.set_step(q["id"], k, "error", "Bị treo khi tải lên, đã quá giờ đăng – bấm Đăng lại nếu vẫn muốn đăng")
+                self.store.update_item(q["id"], status=ST_ERROR, error="Bị treo khi tải video lên (chưa đăng), đã quá giờ hẹn "
+                                       f"{q['scheduled_at'][11:]} {q['scheduled_at'][8:10]}/{q['scheduled_at'][5:7]} – "
+                                       "bấm Đăng lại nếu vẫn muốn đăng")
+            else:
+                self.store.set_step(q["id"], k, "wait", "Bị ngắt khi đang tải lên (chưa đăng) – app tự làm lại")
+                self.store.update_item(q["id"], status=ST_APPROVED, error="")
+            self._event(f"Gỡ bài bị kẹt: {q['file']}", "LỖI")
+            n += 1
+        return n
 
     def publish_approved(self, due_only: bool = False) -> int:
         """Đăng lần lượt mọi bài 'Đã duyệt' (bài hẹn giờ chỉ đăng khi tới giờ), giãn cách, không vượt số bài/Page/ngày."""
@@ -558,9 +749,13 @@ class Poster:
             S = self.store.data["settings"]
             gap = int(S.get("gap_sec") or GAP_BETWEEN_POSTS_SEC)
             hm = now_vn().strftime("%Y-%m-%d %H:%M")
+            ts = time.time()
+            rate = S.get("fb_rate_until") or {}
             todo = [q for q in self.store.data["queue"] if q["status"] == ST_APPROVED
                     and (not q.get("scheduled_at") or q["scheduled_at"] <= hm)
-                    and (not due_only or q.get("scheduled_at"))]
+                    and (not due_only or q.get("scheduled_at"))
+                    and float(q.get("post_after") or 0) <= ts
+                    and rate.get(self._acc_of(q), 0) <= ts]
             todo.sort(key=lambda q: (q.get("scheduled_at") or "", q.get("plan_at") or "", q.get("seq") or 0))
             self._batch([q["id"] for q in todo], "dang")
             for q in todo:
@@ -956,7 +1151,15 @@ class Poster:
 
     def start_scheduler(self, interval: int = 60):
         def loop():
+            try:
+                self.recover_stuck(startup=True)
+            except Exception:  # noqa: BLE001
+                pass
             while True:
+                try:
+                    self.recover_stuck()
+                except Exception:  # noqa: BLE001
+                    pass
                 try:
                     self.run_due()
                 except Exception:  # noqa: BLE001

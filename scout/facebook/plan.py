@@ -199,9 +199,14 @@ class DailyPlan:
             for page in pages:
                 if page["id"] in done_pages or page["id"] in pending or not self.st.rights_ok(page):
                     continue
-                gen = (pick_variant({"title": v.get("title"), "caption": v.get("caption"), "hashtags": v.get("hashtags") or [],
-                                     "variants": v.get("variants") or []}, page["id"])
-                       if v.get("caption") else content_mod.original(Path(v["path"]), page))
+                g0 = {"title": v.get("title"), "caption": v.get("caption"), "hashtags": v.get("hashtags") or [],
+                      "variants": v.get("variants") or [], "writer": v.get("writer") or ""}
+                if not v.get("caption"):
+                    gen = content_mod.original(Path(v["path"]), page)
+                elif v.get("writer") == "Đã sửa tay" and v.get("variants"):
+                    gen = pick_variant(g0, page["id"])          # đã tự viết các phiên bản → dùng đúng bản đã viết
+                else:
+                    gen = self.p.page_caption(g0, v["fp"], page)
                 link = messenger_link(page) if self.st.data["settings"].get("msg_link", True) else ""
                 title, caption = content_mod.compose(gen, page, link)
                 item = self.st.add_queue(page["id"], Path(v["path"]), v["fp"], self.p.user or "Lịch theo ngày",

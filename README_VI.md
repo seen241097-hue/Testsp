@@ -458,3 +458,9 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.72 – Facebook chặn tạm vì hẹn quá nhanh
 - Khi Facebook báo "sử dụng quá nhanh / tạm thời bị chặn", app **dừng hẹn ngay** với tài khoản đó, nghỉ 45 phút rồi tự hẹn tiếp các bài còn lại (mỗi bài thử tối đa 4 lần). Bài nào không kịp thì app tự đăng đúng giờ.
 - Nghỉ 25 giây giữa 2 lần tải video lên để không bị chặn; nhường ngay cho việc đăng nếu có bài tới giờ.
+
+## v1.3.73 – Gỡ bài kẹt, chờ khi bị chặn, mô tả khác nhau cho từng Page
+- **Bài kẹt "Đang đăng"** (app bị tắt/treo giữa lúc tải lên): app tự gỡ khi mở lên và mỗi phút. Chưa gửi lệnh đăng → tự làm lại; đã quá giờ hẹn 6 tiếng → báo lỗi để bấm Đăng lại; đã gửi lệnh đăng → báo kiểm tra Page (không tự đăng lại kẻo trùng).
+- **Facebook chặn tạm khi app tự đăng đúng giờ**: không chuyển sang bấm nút trên trình duyệt nữa (cũng bị chặn, dễ treo). App chờ 45 phút rồi tự đăng lại (tối đa 4 lần).
+- **Story bị từ chối quyền (#10)**: dừng thử Story của tài khoản đó 6 giờ, tránh gọi Facebook liên tục.
+- **Mô tả khác nhau giữa các Page cùng video** (Cài đặt → Giới hạn & an toàn): AI xem video 1 lần và viết bài cho Page đầu tiên; mỗi Page sau AI chỉ viết lại câu chữ từ bài đó – giữ nguyên mọi con số, giá, kích thước, hashtag, link và đúng số dòng/thứ tự. Bản viết lại sai thông số hoặc sai kết cấu bị loại tự động. Mỗi Page nhớ bản của mình.

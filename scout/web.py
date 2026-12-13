@@ -1177,6 +1177,8 @@ class Handler(BaseHTTPRequestHandler):
                                 S[k] = max(0, int(body[k]))
                             except (TypeError, ValueError):
                                 pass
+                    if body.get("caption_spin") in ("rewrite", "variants", "same"):
+                        S["caption_spin"] = body["caption_spin"]
                     if "daily_root" in body:
                         import unicodedata
                         r = unicodedata.normalize("NFC", str(body["daily_root"]).strip().strip('"').strip("'"))
@@ -1912,7 +1914,8 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="agset" style="max-width:720px">
    <div><label>Số bài tối đa mỗi Page mỗi ngày</label><input id="lm_max" type="number" min="0"><div class="muted">0 = không giới hạn. Bài vượt mức tự chuyển sang ngày sau.</div></div>
    <div><label>Giãn cách giữa hai lần đăng (giây) – nên 120–180</label><input id="lm_gap" type="number" min="0"></div>
-   <div><label>Số phiên bản mô tả ChatGPT viết cho mỗi video (1–6)</label><input id="lm_var" type="number" min="1" max="6"><div class="muted">Mỗi Page nhận 1 phiên bản → cùng video nhưng chữ khác nhau giữa các Page.</div></div></div>
+   <div><label>Cùng 1 video đăng nhiều Page – mô tả</label><select id="lm_spin"><option value="rewrite">AI xem video 1 lần, mỗi Page sau viết lại câu chữ (giữ nguyên thông số + kết cấu)</option><option value="variants">AI viết sẵn vài phiên bản, chia cho các Page</option><option value="same">Mọi Page dùng chung 1 mô tả</option></select><div class="muted">Mặc định: Page đầu dùng bài AI viết khi xem video; Page sau AI chỉ viết lại từ bài đó (rẻ, nhanh), mỗi Page một bản khác nhau.</div></div>
+   <div><label>Số phiên bản mô tả (chỉ dùng với cách "viết sẵn vài phiên bản", 1–6)</label><input id="lm_var" type="number" min="1" max="6"><div class="muted">Mỗi Page nhận 1 phiên bản → cùng video nhưng chữ khác nhau giữa các Page.</div></div></div>
   <label class="chk"><input type="checkbox" id="lm_jit"><span> Thời gian chờ ngẫu nhiên quanh mức giãn cách (60%–160%) cho nhịp đăng tự nhiên</span></label>
   <label class="chk"><input type="checkbox" id="lm_shuf"><span> Đảo ngẫu nhiên thứ tự Page mỗi đợt / mỗi khung giờ</span></label>
   <label class="chk"><input type="checkbox" id="lm_trash"><span> Video đã đăng thành công thì chuyển vào Thùng rác</span></label>
@@ -2907,9 +2910,9 @@ $("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Giờ đăng"
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="lich_dang.csv";a.click()};
 // Giới hạn
 function renderLimits(d){F.limLoaded=true;tgLoad();const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
-  $("lm_trash").checked=!!s.trash_posted;$("lm_var").value=s.caption_variants||4;$("lm_jit").checked=s.gap_jitter!==false;$("lm_shuf").checked=s.shuffle_pages!==false;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false;$("lm_btn").checked=s.msg_button!==false;$("lm_fbs").checked=s.fb_schedule!==false;$("lm_story").checked=s.story!==false}
+  $("lm_trash").checked=!!s.trash_posted;$("lm_var").value=s.caption_variants||4;$("lm_spin").value=s.caption_spin||"rewrite";$("lm_jit").checked=s.gap_jitter!==false;$("lm_shuf").checked=s.shuffle_pages!==false;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false;$("lm_btn").checked=s.msg_button!==false;$("lm_fbs").checked=s.fb_schedule!==false;$("lm_story").checked=s.story!==false}
 $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_max").value,gap_sec:$("lm_gap").value,trash_posted:$("lm_trash").checked,
-  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,msg_button:$("lm_btn").checked,fb_schedule:$("lm_fbs").checked,story:$("lm_story").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
+  browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,msg_button:$("lm_btn").checked,fb_schedule:$("lm_fbs").checked,story:$("lm_story").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),caption_spin:$("lm_spin").value,gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
 // Tiến trình
 
 

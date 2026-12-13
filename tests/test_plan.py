@@ -56,6 +56,7 @@ class TestPlan(unittest.TestCase):
 
     def test_aida_once_per_video_and_all_pages_per_slot(self):
         pl = self.poster.plan
+        self.st.data["settings"]["caption_spin"] = "variants"      # cách cũ: AI viết sẵn nhiều phiên bản
         pl.update(times="08:00, 11:00, 14:00, 17:00, 20:00", targets={"all": False, "groups": ["chạy ads"]}, enabled=True)
         pl.refresh(self.day)
         self.assertEqual([v["slot"] for v in pl.data["videos"]], ["08:00", "11:00", "14:00", "17:00", "20:00"])
