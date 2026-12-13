@@ -303,7 +303,7 @@ class Telegram:
         self._bg(run)
         return True
 
-    AVATAR_VER = "zobago-1"
+    AVATAR_VER = "ta-1"
 
     def set_avatar(self, force: bool = False) -> bool:
         """Đặt ảnh đại diện bot = logo của app (1 lần cho mỗi bot / mỗi bản logo)."""

@@ -481,3 +481,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.78 – Logo app nét hơn
 - Vẽ lại hình túi ZOBAGO dạng vector, xuất riêng từng cỡ icon Windows (16, 20, 24, 32, 40, 48, 64, 96, 128, 256 px) với nét dày hơn ở cỡ nhỏ → không còn mờ trên taskbar, desktop, khay hệ thống.
+
+## v1.3.79 – Logo TA
+- Logo TA vẽ lại dạng vector (vòng tròn cung chuẩn, nét chữ thẳng) → icon Windows mọi cỡ 16–256 px, giao diện, màn hình đăng nhập và ảnh đại diện bot Telegram (bot tự đổi khi mở app).
