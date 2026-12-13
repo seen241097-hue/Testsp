@@ -67,7 +67,7 @@ class Telegram:
                 "link": (f"https://t.me/{self.S.get('tg_bot')}?start={self.S.get('tg_code')}"
                          if tok and self.S.get("tg_bot") and not self.linked() else ""),
                 "on": self.S.get("tg_on", True), "story": self.S.get("tg_story", True),
-                "ok_retry": self.S.get("tg_ok", True), "error": self.last_error,
+                "ok_retry": self.S.get("tg_ok", True), "ads": self.S.get("tg_ads", True), "error": self.last_error,
                 "avatar": (self.S.get("tg_avatar") or "").split(":")[0], "avatar_error": getattr(self, "avatar_error", "")}
 
     def _save(self, **kw):
@@ -135,8 +135,8 @@ class Telegram:
 
     def notify(self, kind: str, item: dict):
         """Gọi từ kho Facebook khi bài chuyển sang Lỗi / Story lỗi hẳn – chỉ xếp hàng, không chặn."""
-        if kind == "text":
-            if self.enabled():
+        if kind in ("text", "raw"):
+            if self.linked() and (kind == "raw" or self.enabled()):
                 self.q.put((kind, dict(item)))
             return
         if self.enabled() and (kind != "story" or self.S.get("tg_story", True)):
@@ -150,6 +150,8 @@ class Telegram:
         when = it.get("scheduled_at") or ""
         if kind == "text":
             return it.get("text", ""), []
+        if kind == "raw":
+            return it.get("text", ""), it.get("buttons") or []
         if kind == "story":
             err = _esc((it.get("story") or {}).get("err") or "")
             return (f"⚠️ <b>Story lỗi</b>\n📄 Page: <b>{page}</b>\n🎬 {f}\n❗ {err[:600]}",
@@ -262,6 +264,15 @@ class Telegram:
         if chat != str(self.S.get("tg_chat") or ""):
             return self._answer(cq, "Tài khoản Telegram này chưa được liên kết với app")
         act, _, iid = (cq.get("data") or "").partition(":")
+        if act == "ap":                               # tắt 1 quảng cáo từ cảnh báo QC
+            ad_act, _, ad_id = iid.partition("|")
+            try:
+                from .ads import service as ads
+                ads.set_status(ad_act, ad_id, False)
+            except Exception as e:  # noqa: BLE001
+                return self._answer(cq, f"Chưa tắt được: {str(e)[:150]}")
+            self._answer(cq, "Đã tắt quảng cáo")
+            return self._edit(cq, "⏸ <b>Đã tắt quảng cáo này</b> (bật lại trong app → Trình quản lý QC)")
         if act == "R":
             ids = [q["id"] for q in self.st.data["queue"] if q["status"] == "Lỗi"]
             n = sum(1 for i in ids if self.retry(i, quiet=True))

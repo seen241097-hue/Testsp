@@ -129,6 +129,29 @@ class TestAdsService(unittest.TestCase):
         self.assertEqual(ads.load()["events"][-1]["level"], "CẢNH BÁO")
 
 
+    def test_group_rules_and_telegram(self):
+        """Quy tắc riêng cho nhóm: chỉ xét QC có tên thuộc nhóm; cảnh báo gửi Telegram 1 lần/ngày kèm nút Tắt."""
+        sent = []
+        old = ads._send_tg
+        ads._send_tg = lambda text, buttons=None: sent.append((text, buttons))
+        try:
+            d = ads.load()
+            d["groups"] = [{"name": "dat", "kw": ["đắt"]}]
+            d["alerts"].update(enabled=True, accounts=[{"id": "act_1", "name": "TK Túi", "currency": "VND"}],
+                               rules=ads.clean_rules([{"group": "dat", "name": "Nhóm đắt", "max_ad_spend": 150000,
+                                                       "max_spend_day": 100000}]))
+            ads.save(d)
+            found = ads.check_alerts()
+            self.assertTrue(any(f.startswith("[Nhóm đắt]") and "QC đắt" in f and "200,000 > 150,000" in f for f in found))
+            self.assertFalse(any("QC không tin" in f for f in found))          # không thuộc nhóm, ngưỡng chung = 0
+            self.assertTrue(any("cả nhóm đã tiêu 200,000" in f for f in found))
+            self.assertEqual(len(sent), 2)
+            self.assertEqual(sent[0][1][0][0]["callback_data"], "ap:act_1|A1")
+            ads.check_alerts()
+            self.assertEqual(len(sent), 2)                                     # không gửi lặp trong ngày
+        finally:
+            ads._send_tg = old
+
     def test_session_survives_app_restart(self):
         """Mở app lại: dùng mã + danh sách TKQC đã lưu, không lấy mã bằng trình duyệt nữa."""
         ads.accounts()

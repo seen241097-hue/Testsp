@@ -249,45 +249,150 @@ def export_sheet(act_name: str, level: str, preset: str, rows: list[dict], user:
 
 
 # ---------------------------------------------------------------- cảnh báo tự động
+RULE_KEYS = ("max_cost_per_message", "no_message_spend", "max_spend_day", "max_ad_spend", "min_ctr", "max_cpm", "min_impr")
+
+
+def _num(v) -> float:
+    try:
+        return max(0.0, float(v or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def clean_rules(rules) -> list[dict]:
+    out = []
+    for r in (rules or [])[:40]:
+        r = r or {}
+        x = {"name": str(r.get("name") or "").strip()[:60], "group": str(r.get("group") or "").strip()[:60],
+             "accounts": [str(a) for a in (r.get("accounts") or [])][:60], "on": bool(r.get("on", True)),
+             "auto_pause": bool(r.get("auto_pause")), "telegram": bool(r.get("telegram", True))}
+        for k in RULE_KEYS:
+            x[k] = _num(r.get(k))
+        x["name"] = x["name"] or (f"Nhóm {x['group']}" if x["group"] else "Quy tắc")
+        out.append(x)
+    return out
+
+
+def _match(row: dict, kws: list[str]) -> bool:
+    t = (str(row.get("name", "")) + " " + str(row.get("campaign_name", ""))).lower()
+    return any(k.lower() in t for k in kws)
+
+
+def _send_tg(text: str, buttons=None):
+    try:
+        tg = fbs.telegram()
+        if tg.linked() and tg.S.get("tg_ads", True):
+            tg.notify("raw", {"text": text, "buttons": buttons or []})
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def check_alerts(now=None) -> list[str]:
-    """Quét QC đang chạy hôm nay theo ngưỡng; bật 'tự tắt' thì tạm dừng QC vượt ngưỡng."""
+    """Quét QC đang chạy hôm nay theo ngưỡng chung + quy tắc riêng từng nhóm chiến dịch.
+    Bật 'tự tắt' thì tạm dừng QC vượt ngưỡng. Cảnh báo mới (mỗi QC/lý do 1 lần mỗi ngày) gửi về Telegram."""
+    import html as _h
     d = load()
     a = d["alerts"]
-    found = []
+    groups = {g["name"]: g["kw"] for g in d.get("groups") or []}
+    rules = [r for r in clean_rules(a.get("rules")) if r["on"]]
+    general = {"name": "Chung", "group": "", "accounts": [], "auto_pause": a.get("auto_pause"), "telegram": True,
+               "max_cost_per_message": a.get("max_cost_per_message") or 0, "no_message_spend": a.get("no_message_spend") or 0,
+               "max_spend_day": 0, "max_ad_spend": 0, "min_ctr": 0, "max_cpm": 0, "min_impr": 0}
+    today = (now or now_vn()).strftime("%Y-%m-%d")
+    sent = {k: v for k, v in (d.get("alert_sent") or {}).items() if v == today}
+    found, tg_out = [], []
+    data = {}                                        # act → (uid, rows)
     for act in a.get("accounts") or []:
         try:
             uid = owner(act["id"])
             rows = _call(uid, lambda api: api.objects(act["id"], "ads", "today", act.get("currency", "VND")))
+            data[act["id"]] = (uid, rows, act)
         except Exception as e:  # noqa: BLE001
             event(f"Cảnh báo QC: không đọc được {act.get('name')}: {e}", "LỖI")
             continue
         total = sum(r["spend"] for r in rows)
         if a.get("max_daily_spend") and total > a["max_daily_spend"]:
-            found.append(f"{act.get('name')}: đã tiêu {total:,.0f} hôm nay, vượt {a['max_daily_spend']:,.0f}")
-        for r in rows:
-            if r["effective_status"] != "ACTIVE":
-                continue
-            why = ""
-            cpm_msg = a.get("max_cost_per_message") or 0
-            if cpm_msg and r["messages"] and r["cost_per_message"] > cpm_msg:
-                why = f"giá mỗi tin nhắn {r['cost_per_message']:,.0f} > {cpm_msg:,.0f}"
-            elif a.get("no_message_spend") and not r["messages"] and r["spend"] >= a["no_message_spend"]:
-                why = f"đã tiêu {r['spend']:,.0f} mà chưa có tin nhắn"
-            if not why:
-                continue
-            msg = f"{act.get('name')} · {r['name']}: {why}"
-            if a.get("auto_pause"):
-                try:
-                    _call(uid, lambda api: api.set_status(r["id"], False))
-                    msg += " → ĐÃ TỰ TẮT"
-                except Exception as e:  # noqa: BLE001
-                    msg += f" → tắt không được: {e}"
+            m = f"{act.get('name')}: đã tiêu {total:,.0f} hôm nay, vượt {a['max_daily_spend']:,.0f}"
+            found.append(m)
+            if f"acct|{act['id']}" not in sent:
+                sent[f"acct|{act['id']}"] = today
+                tg_out.append((f"💸 <b>Tài khoản QC tiêu vượt ngưỡng</b>\n🏦 {_h.escape(act.get('name') or '')}\n"
+                               f"Đã tiêu <b>{total:,.0f}</b> hôm nay (ngưỡng {a['max_daily_spend']:,.0f})", []))
+
+    def pause(uid, act_id, r):
+        try:
+            _call(uid, lambda api: api.set_status(r["id"], False))
+            return " → ĐÃ TỰ TẮT"
+        except Exception as e:  # noqa: BLE001
+            return f" → tắt không được: {e}"
+
+    for rule in [general, *rules]:
+        kws = groups.get(rule["group"]) if rule["group"] else None
+        if rule["group"] and not kws:
+            continue                                  # nhóm đã bị xoá
+        scope = [x for x in data if not rule["accounts"] or x in rule["accounts"]]
+        tag = "" if rule is general else f"[{rule['name']}] "
+        gtotal, glist = 0.0, []
+        for act_id in scope:
+            uid, rows, act = data[act_id]
+            for r in rows:
+                if kws is not None and not _match(r, kws):
+                    continue
+                gtotal += r["spend"]
+                if r["effective_status"] != "ACTIVE":
+                    continue
+                glist.append((uid, act_id, r))
+                why, kind = "", ""
+                cpmsg = rule["max_cost_per_message"]
+                if cpmsg and r["messages"] and r["cost_per_message"] > cpmsg:
+                    why, kind = f"giá mỗi tin nhắn {r['cost_per_message']:,.0f} > {cpmsg:,.0f}", "cpmsg"
+                elif rule["no_message_spend"] and not r["messages"] and r["spend"] >= rule["no_message_spend"]:
+                    why, kind = f"đã tiêu {r['spend']:,.0f} mà chưa có tin nhắn", "nomsg"
+                elif rule["max_ad_spend"] and r["spend"] > rule["max_ad_spend"]:
+                    why, kind = f"1 quảng cáo đã tiêu {r['spend']:,.0f} > {rule['max_ad_spend']:,.0f} hôm nay", "adspend"
+                elif rule["max_cpm"] and r.get("impressions", 0) >= 1000 and (r.get("cpm") or 0) > rule["max_cpm"]:
+                    why, kind = f"CPM {r['cpm']:,.0f} > {rule['max_cpm']:,.0f}", "cpm"
+                elif rule["min_ctr"] and r.get("impressions", 0) >= max(1000, rule["min_impr"]) \
+                        and (r.get("ctr") or 0) < rule["min_ctr"]:
+                    why, kind = f"CTR {float(r.get('ctr') or 0):.2f}% < {rule['min_ctr']:.2f}%", "ctr"
+                if not why:
+                    continue
+                key = f"{rule['name']}|{r['id']}|{kind}"
+                if key in sent and rule["auto_pause"]:
+                    continue                          # đã xử lý hôm nay
+                msg = f"{tag}{act.get('name')} · {r['name']}: {why}"
+                if rule["auto_pause"]:
+                    msg += pause(uid, act_id, r)
+                found.append(msg)
+                if key not in sent:
+                    sent[key] = today
+                    if rule["telegram"]:
+                        btn = [] if "ĐÃ TỰ TẮT" in msg else [[{"text": "⏸ Tắt quảng cáo này", "callback_data": f"ap:{act_id}|{r['id']}"[:64]}]]
+                        tg_out.append(((f"⚠️ <b>Cảnh báo QC</b>{' · ' + _h.escape(rule['name']) if tag else ''}\n"
+                                        f"🏦 {_h.escape(act.get('name') or '')}\n📣 {_h.escape(r.get('campaign_name') or '')}"
+                                        f"\n🎯 {_h.escape(r['name'])}\n❗ {_h.escape(why)}"
+                                        + ("\n⏸ <b>Đã tự tắt</b>" if "ĐÃ TỰ TẮT" in msg else "")), btn))
+        if rule is not general and rule["max_spend_day"] and gtotal > rule["max_spend_day"]:
+            msg = f"{tag}cả nhóm đã tiêu {gtotal:,.0f} hôm nay, vượt {rule['max_spend_day']:,.0f}"
+            key = f"{rule['name']}|group|spend"
+            if rule["auto_pause"] and key not in sent:
+                n = sum(1 for uid, act_id, r in glist if "ĐÃ TỰ TẮT" in pause(uid, act_id, r))
+                msg += f" → ĐÃ TỰ TẮT {n} quảng cáo đang chạy của nhóm"
             found.append(msg)
+            if key not in sent:
+                sent[key] = today
+                if rule["telegram"]:
+                    tg_out.append((f"💸 <b>Nhóm {_h.escape(rule['name'])} tiêu vượt ngưỡng</b>\n❗ {_h.escape(msg[len(tag):])}", []))
     for m in found:
         event(m, "CẢNH BÁO")
+    for text, btn in tg_out[:30]:
+        _send_tg(text, btn)
+    if len(tg_out) > 30:
+        _send_tg(f"… và {len(tg_out) - 30} cảnh báo khác – xem trong app (Trình quản lý QC → Cảnh báo)")
     with _lock:
         d = load()
         d["last_check"] = fmt_vn(now_vn())
+        d["alert_sent"] = sent
         save(d)
     return found
 

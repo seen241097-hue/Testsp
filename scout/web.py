@@ -833,6 +833,8 @@ class Handler(BaseHTTPRequestHandler):
                                 a[k] = max(0, float(body[k] or 0))
                             except (TypeError, ValueError):
                                 pass
+                    if isinstance(body.get("rules"), list):
+                        a["rules"] = ads.clean_rules(body["rules"])
                     if isinstance(body.get("accounts"), list):
                         a["accounts"] = [{"id": str(x.get("id")), "name": str(x.get("name", "")),
                                           "currency": str(x.get("currency", "VND"))} for x in body["accounts"]][:50]
@@ -1012,7 +1014,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(200, tg.remove())
                     if sub == "opts":
                         with st.lock:
-                            for k in ("tg_on", "tg_story", "tg_ok"):
+                            for k in ("tg_on", "tg_story", "tg_ok", "tg_ads"):
                                 if k in body:
                                     st.data["settings"][k] = bool(body[k])
                             st.save()
@@ -1604,6 +1606,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .grow>span:not(.pav){flex:1}.grow a{cursor:pointer;color:var(--bad)}.grow input{width:auto;margin:0}.gchip{display:inline-block;padding:4px 12px;border-radius:99px;background:#2a2d33;cursor:pointer;font-weight:500;font-size:13px}
 .gchip.on{background:var(--acc);color:#08160f}.gchip small{opacity:.7}a[onclick]{cursor:pointer}
 .tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:14px}
+.alrule{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:10px}.alrule .agset{grid-template-columns:repeat(3,minmax(0,1fr))}
 tr.adtot td{font-weight:700;background:rgba(62,207,142,.08);border-bottom:2px solid var(--line);position:sticky;top:0}
 .chips b small{opacity:.75;font-weight:400;margin-left:4px}.chips b .x{margin-left:6px;opacity:.6}.chips b .x:hover{opacity:1}.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .tile small{color:var(--mute);display:block}.tile b{font-size:20px;color:#fff}@media(max-width:1100px){.tiles{grid-template-columns:repeat(3,1fr)}}
@@ -2038,7 +2041,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <h3 style="margin-top:18px">Đã tạo gần đây</h3><div id="an_created" class="muted"></div></div>
  </section>
  <section id="ad_alert" class="adsec hide"><div class="card">
-  <h2>Cảnh báo tự động</h2><div class="muted">App kiểm tra quảng cáo đang chạy hôm nay theo chu kỳ (khi app đang mở) và ghi cảnh báo; bật "tự tắt" để app tạm dừng quảng cáo vượt ngưỡng.</div>
+  <h2>Cảnh báo tự động</h2><div class="muted">App kiểm tra quảng cáo đang chạy hôm nay theo chu kỳ (khi app đang mở), ghi cảnh báo và gửi về Telegram (nếu đã liên kết ở Thông báo Telegram); bật "tự tắt" để app tạm dừng quảng cáo vượt ngưỡng. Phần dưới đây là <b>ngưỡng chung</b> cho mọi quảng cáo.</div>
   <label class="chk"><input type="checkbox" id="al_on"> Bật cảnh báo</label>
   <div class="agset" style="max-width:820px">
    <div><label>Kiểm tra mỗi (phút)</label><input id="al_int" type="number" min="10"></div>
@@ -2046,7 +2049,11 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <div><label>Tiêu bao nhiêu mà chưa có tin nhắn thì báo (0 = bỏ qua)</label><input id="al_nomsg" type="number" min="0"></div>
    <div><label>Tổng chi tiêu tối đa mỗi ngày của 1 tài khoản (0 = bỏ qua)</label><input id="al_day" type="number" min="0"></div></div>
   <label class="chk"><input type="checkbox" id="al_auto"> Tự tắt quảng cáo vượt ngưỡng giá mỗi tin nhắn / tiêu mà chưa có tin nhắn</label>
-  <div><b>Tài khoản theo dõi</b> <span class="muted">(bấm Kết nối ở trên để hiện danh sách)</span></div><div id="al_accs" class="muted" style="margin-top:6px"></div>
+  <div><b>Tài khoản theo dõi</b> <span class="muted">(bấm Kết nối ở trên để hiện danh sách)</span> <a href="#" onclick="alAll(true);return false">Chọn tất cả</a> · <a href="#" onclick="alAll(false);return false">Bỏ chọn</a></div><div id="al_accs" class="muted" style="margin-top:6px"></div>
+  <h3 style="margin-top:18px">Quy tắc riêng cho từng nhóm chiến dịch</h3>
+  <div class="muted">Nhóm tạo ở tab <b>Chiến dịch</b> (＋ Lưu nhóm từ ô tìm). Mỗi quy tắc chỉ xét quảng cáo có tên chiến dịch thuộc nhóm, trong các tài khoản đang theo dõi ở trên. Ô để 0 = bỏ qua. Cảnh báo gửi về Telegram nếu đã liên kết (mỗi quảng cáo / lý do 1 lần mỗi ngày, kèm nút ⏸ Tắt).</div>
+  <div id="al_rules" style="margin-top:8px"></div>
+  <button class="ghost sm" id="al_radd" style="width:auto;margin:6px 0 0;padding:7px 14px">＋ Thêm quy tắc cho nhóm</button>
   <div class="frow"><button id="al_save" style="width:auto;margin:0;padding:9px 20px">Lưu</button><button class="ghost" id="al_now" style="width:auto;margin:0;padding:9px 20px">Kiểm tra ngay</button><span class="muted" id="al_last"></span></div>
   <h3 style="margin-top:18px">Nhật ký quảng cáo</h3><div class="log" id="al_log"></div></div>
  </section>
@@ -2532,6 +2539,7 @@ function tgRender(d){const b=$("tg_body");let h="";
  else{h=`<div>Bot: <b>@${esc(d.bot)}</b> · <span class="badge">✓ Đã liên kết với ${esc(d.name)}</span></div>
   <label class="chk" style="margin-top:8px"><input type="checkbox" id="tg_on" ${d.on?"checked":""}> Gửi thông báo khi <b>bài đăng bị lỗi</b> (kèm nút 🔁 Đăng lại / Bỏ qua)</label>
   <label class="chk"><input type="checkbox" id="tg_story" ${d.story?"checked":""}> Báo cả khi <b>Story lỗi</b> (kèm nút 🔁 Đăng lại Story)</label>
+  <label class="chk"><input type="checkbox" id="tg_ads" ${d.ads!==false?"checked":""}> Báo <b>cảnh báo quảng cáo</b> (Trình quản lý QC → Cảnh báo, kèm nút ⏸ Tắt quảng cáo)</label>
   <div class="muted" style="font-size:12.5px;margin:4px 0 8px">Trên Telegram gõ <code>/loi</code> để xem mọi bài đang lỗi và <b>đăng lại tất cả</b> một lần. Đăng lại thành công sẽ có tin ✅ báo lại.</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" style="width:auto" onclick="tgDo('test')">Gửi tin thử</button><button class="ghost sm" style="width:auto" onclick="tgDo('avatar')">Đặt logo app làm ảnh bot</button>
   <button class="ghost sm" style="width:auto" onclick="tgDo('unlink')">Huỷ liên kết</button><button class="ghost sm" style="width:auto" onclick="tgDo('remove')">Xoá bot</button></div>`}
@@ -2539,7 +2547,7 @@ function tgRender(d){const b=$("tg_body");let h="";
  b.innerHTML=h;
  if($("tg_save"))$("tg_save").onclick=async()=>{const t=$("tg_tok").value.trim();if(!t)return alert("Dán mã bot trước");$("tg_save").disabled=true;
    try{tgRender(await fbpost("telegram/token",{token:t}))}catch(e){$("tg_save").disabled=false}};
- ["tg_on","tg_story"].forEach(k=>{if($(k))$(k).onchange=async()=>tgRender(await fbpost("telegram/opts",{[k]:$(k).checked}))})}
+ ["tg_on","tg_story","tg_ads"].forEach(k=>{if($(k))$(k).onchange=async()=>tgRender(await fbpost("telegram/opts",{[k]:$(k).checked}))})}
 window.tgDo=async a=>{if(a==="remove"&&!confirm("Xoá bot Telegram khỏi app? (Có thể thêm lại bằng mã bot)"))return;const d=await fbpost("telegram/"+a,{});if(a==="test")alert("Đã gửi tin thử – kiểm tra Telegram");if(a==="avatar")alert(d.msg||"Xong");tgRender(d)};
 function swRender(d){const now=d.now_full||"";const it=(d.queue||[]).filter(q=>q.status==="Đã duyệt – chờ đăng"&&q.fb_sched_fail&&q.scheduled_at);
   const el=$("swarn");if(!it.length||sessionStorage.getItem("sw_x")===String(it.length)){el.classList.add("hide");return}
@@ -3427,11 +3435,28 @@ function renderAlerts(){const a=(A.cfg||{}).alerts;if(!a)return;$("al_on").check
   $("al_nomsg").value=a.no_message_spend;$("al_day").value=a.max_daily_spend;$("al_auto").checked=a.auto_pause;
   const watch=new Set((a.accounts||[]).map(x=>x.id));const list=A.accounts.length?A.accounts:(a.accounts||[]);
   $("al_accs").innerHTML=list.map(x=>`<label class="chk" style="margin:2px 14px 2px 0;display:inline-flex"><input type="checkbox" class="al_acc" value="${esc(x.id)}" data-name="${esc(x.name)}" data-cur="${esc(x.currency||"VND")}" ${watch.has(x.id)?"checked":""}> ${esc(x.name)}</label>`).join("")||"Chưa có.";
+  A.rules=(a.rules||[]).map(r=>({...r}));renderRules();
   $("al_last").textContent=A.cfg.last_check?"Lần kiểm tra gần nhất: "+A.cfg.last_check:"";
   $("al_log").innerHTML=(A.cfg.events||[]).map(e=>`<div class="${esc(e.level.split(" ")[0])}">${esc(e.time)} · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có.</div>'}
+const RF=[["max_cost_per_message","Giá mỗi tin nhắn tối đa"],["no_message_spend","Tiêu bao nhiêu mà chưa có tin nhắn"],["max_ad_spend","Chi tiêu tối đa 1 quảng cáo / ngày"],
+  ["max_spend_day","Tổng chi tiêu cả nhóm / ngày"],["max_cpm","CPM tối đa"],["min_ctr","CTR tối thiểu (%)"]];
+function renderRules(){const gs=A.groups.length?A.groups:((A.cfg||{}).groups||[]);
+  $("al_rules").innerHTML=(A.rules||[]).map((r,i)=>`<div class="alrule"><div class="frow" style="margin-top:0;align-items:center">
+   <label class="chk" style="margin:0"><input type="checkbox" ${r.on!==false?"checked":""} onchange="alR(${i},'on',this.checked)"> Bật</label>
+   <span class="flab">Nhóm</span><select onchange="alR(${i},'group',this.value)" style="max-width:240px">${gs.map(g=>`<option value="${esc(g.name)}" ${g.name===r.group?"selected":""}>${esc(g.name)} (${esc(g.kw.join(", "))})</option>`).join("")||'<option value="">Chưa có nhóm – tạo ở tab Chiến dịch</option>'}</select>
+   <button class="ghost sm" style="width:auto;margin:0 0 0 auto;padding:5px 12px" onclick="alRdel(${i})">✕ Xoá quy tắc</button></div>
+   <div class="agset">${RF.map(([k,l])=>`<div><label>${l}</label><input type="number" min="0" step="any" value="${+r[k]||0}" onchange="alR(${i},'${k}',this.value)"></div>`).join("")}</div>
+   <label class="chk"><input type="checkbox" ${r.auto_pause?"checked":""} onchange="alR(${i},'auto_pause',this.checked)"> Tự tắt quảng cáo vượt ngưỡng (vượt tổng chi tiêu nhóm thì tắt cả nhóm)</label>
+   <label class="chk"><input type="checkbox" ${r.telegram!==false?"checked":""} onchange="alR(${i},'telegram',this.checked)"> Gửi cảnh báo về Telegram</label></div>`).join("")
+   ||'<div class="muted">Chưa có quy tắc riêng.</div>'}
+window.alR=(i,k,v)=>{const r=A.rules[i];if(!r)return;r[k]=(k==="group"||typeof v==="boolean")?v:+v||0;if(k==="group")r.name="Nhóm "+v};
+window.alRdel=i=>{A.rules.splice(i,1);renderRules()};
+window.alAll=on=>document.querySelectorAll(".al_acc").forEach(x=>x.checked=on);
+$("al_radd").onclick=()=>{const gs=A.groups.length?A.groups:((A.cfg||{}).groups||[]);if(!gs.length){alert("Chưa có nhóm chiến dịch. Vào tab Chiến dịch → gõ chữ trong tên chiến dịch vào ô tìm → ＋ Lưu nhóm từ ô tìm.");return}
+  A.rules=A.rules||[];A.rules.push({on:true,group:gs[0].name,name:"Nhóm "+gs[0].name,telegram:true,auto_pause:false});renderRules()};
 $("al_save").onclick=async()=>{const accs=[...document.querySelectorAll(".al_acc:checked")].map(x=>({id:x.value,name:x.dataset.name,currency:x.dataset.cur}));
   try{await adpost("alerts",{enabled:$("al_on").checked,interval_min:$("al_int").value,max_cost_per_message:$("al_cpm").value,no_message_spend:$("al_nomsg").value,
-   max_daily_spend:$("al_day").value,auto_pause:$("al_auto").checked,accounts:accs});A.cfg=await (await fetch("/api/ads")).json();renderAlerts();alert("Đã lưu")}catch(e){alert(e.message)}};
+   max_daily_spend:$("al_day").value,auto_pause:$("al_auto").checked,accounts:accs,rules:A.rules||[]});A.cfg=await (await fetch("/api/ads")).json();renderAlerts();alert("Đã lưu")}catch(e){alert(e.message)}};
 $("al_now").onclick=async()=>{$("al_last").textContent="Đang kiểm tra…";try{const j=await adpost("check");A.cfg=await (await fetch("/api/ads")).json();renderAlerts();
   alert(j.found.length?j.found.join("\n"):"Không có quảng cáo nào vượt ngưỡng")}catch(e){alert(e.message)}};
 

@@ -495,3 +495,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.82 – Không phải kết nối lại TKQC mỗi lần mở app
 - App lưu mã quyền Trình quản lý quảng cáo (mã hoá bằng DPAPI của Windows) và danh sách TKQC → mở app lại là hiện ngay tài khoản và số liệu, không chờ 30 giây mở trình duyệt. Danh sách tự làm mới ngầm; mã hết hạn thì app tự lấy mã mới. Dùng lại tối đa 7 ngày.
+
+## v1.3.83 – Cảnh báo QC theo nhóm + gửi Telegram
+- Trình quản lý QC → Cảnh báo: thêm **quy tắc riêng cho từng nhóm chiến dịch** (nhóm tạo ở tab Chiến dịch): giá/tin nhắn tối đa, tiêu mà chưa có tin nhắn, chi tiêu tối đa 1 quảng cáo/ngày, tổng chi tiêu cả nhóm/ngày, CPM tối đa, CTR tối thiểu; tự tắt (vượt tổng nhóm thì tắt cả nhóm); bật/tắt gửi Telegram từng quy tắc.
+- Cảnh báo gửi về **Telegram** (mỗi quảng cáo/lý do 1 lần mỗi ngày) kèm nút **⏸ Tắt quảng cáo này**; bật/tắt ở Thông báo Telegram → "Báo cảnh báo quảng cáo".
+- Tài khoản theo dõi: thêm Chọn tất cả / Bỏ chọn.
