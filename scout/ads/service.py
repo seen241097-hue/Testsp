@@ -208,6 +208,99 @@ def set_status(act: str, obj_id: str, active: bool) -> dict:
     return res
 
 
+# ---------------------------------------------------------------- hẹn giờ bật/tắt
+SCHED_LATE_H = 12        # app mở muộn quá 12 giờ so với giờ hẹn → bỏ, không bật/tắt nữa
+
+
+def add_schedules(act: str, items: list[dict], op: str, at: str, by: str = "", level: str = "campaigns") -> list[dict]:
+    """Hẹn bật ('on') hoặc tắt ('off') nhiều mục lúc `at` (YYYY-MM-DD HH:MM, giờ Việt Nam). App phải đang mở lúc đó."""
+    import uuid
+    from datetime import datetime
+    if op not in ("on", "off"):
+        raise ValueError("Thao tác không hợp lệ")
+    try:
+        t = datetime.strptime(at.replace("T", " ")[:16], "%Y-%m-%d %H:%M")
+    except ValueError as e:
+        raise ValueError("Ngày giờ hẹn không hợp lệ") from e
+    if t.strftime("%Y-%m-%d %H:%M") <= now_vn().strftime("%Y-%m-%d %H:%M"):
+        raise ValueError("Giờ hẹn phải ở tương lai")
+    if not items:
+        raise ValueError("Chưa chọn mục nào")
+    out = []
+    with _lock:
+        d = load()
+        lst = d.setdefault("schedules", [])
+        for it in items[:200]:
+            oid = str(it.get("id") or "")
+            if not oid:
+                continue
+            for x in lst:                                  # 1 mục chỉ giữ 1 lịch chờ cùng loại
+                if x["obj"] == oid and x["op"] == op and x["st"] == "wait":
+                    x["st"], x["note"] = "cancel", "Thay bằng lịch mới"
+            sc = {"sid": uuid.uuid4().hex[:10], "act": act, "obj": oid, "name": str(it.get("name") or oid)[:200],
+                  "level": level, "op": op, "at": t.strftime("%Y-%m-%d %H:%M"), "st": "wait", "note": "", "by": by,
+                  "created": fmt_vn(now_vn())}
+            lst.append(sc)
+            out.append(sc)
+        d["schedules"] = lst[-500:]
+        save(d)
+    event(f"Hẹn {'BẬT' if op == 'on' else 'TẮT'} {len(out)} mục lúc {t:%H:%M %d/%m}" + (f" ({by})" if by else ""))
+    return out
+
+
+def cancel_schedule(sids: list[str]) -> int:
+    n = 0
+    with _lock:
+        d = load()
+        for x in d.get("schedules") or []:
+            if x["sid"] in sids and x["st"] == "wait":
+                x["st"], x["note"] = "cancel", "Đã huỷ"
+                n += 1
+        save(d)
+    return n
+
+
+def schedules(limit: int = 200) -> list[dict]:
+    lst = load().get("schedules") or []
+    wait = [x for x in lst if x["st"] == "wait"]
+    rest = [x for x in lst if x["st"] != "wait"][-max(0, limit - len(wait)):]
+    return sorted(wait, key=lambda x: x["at"]) + rest[::-1]
+
+
+def run_schedules(now=None) -> int:
+    """Tới giờ hẹn → bật/tắt trên Facebook; báo Telegram kết quả."""
+    from datetime import datetime, timedelta
+    import html as _h
+    now = now or now_vn()
+    hm = now.strftime("%Y-%m-%d %H:%M")
+    due = [x for x in load().get("schedules") or [] if x["st"] == "wait" and x["at"] <= hm]
+    done = 0
+    for x in due:
+        late = now.replace(tzinfo=None) - datetime.strptime(x["at"], "%Y-%m-%d %H:%M") > timedelta(hours=SCHED_LATE_H)
+        st, note = "done", ""
+        if late:
+            st, note = "skip", f"App tắt lúc tới giờ, mở lại trễ hơn {SCHED_LATE_H} giờ nên không {('bật' if x['op'] == 'on' else 'tắt')} nữa"
+        else:
+            try:
+                set_status(x["act"], x["obj"], x["op"] == "on")
+                done += 1
+            except Exception as e:  # noqa: BLE001
+                st, note = "error", str(e)[:300]
+        with _lock:
+            d = load()
+            for y in d.get("schedules") or []:
+                if y["sid"] == x["sid"]:
+                    y.update(st=st, note=note, ran=fmt_vn(now))
+            save(d)
+        verb = "Bật" if x["op"] == "on" else "Tắt"
+        icon = {"done": "✅", "error": "❌", "skip": "⏭"}[st]
+        event(f"Hẹn giờ: {verb} {x['name']} – " + ({"done": "xong", "error": f"lỗi: {note}", "skip": note}[st]),
+              "LỖI" if st == "error" else "")
+        _send_tg(f"{icon} <b>Hẹn giờ {verb.lower()} quảng cáo</b>\n🎯 {_h.escape(x['name'])}\n⏰ {x['at'][11:]} {x['at'][8:10]}/{x['at'][5:7]}"
+                 + (f"\n❗ {_h.escape(note)}" if note else ""))
+    return done
+
+
 def set_budget(act: str, obj_id: str, amount: float, currency: str) -> dict:
     if amount <= 0:
         raise ValueError("Ngân sách phải lớn hơn 0")
@@ -401,7 +494,11 @@ def start_alerts():
     def loop():
         last = 0.0
         while True:
-            time.sleep(60)
+            time.sleep(30)
+            try:
+                run_schedules()
+            except Exception as e:  # noqa: BLE001
+                event(f"Hẹn giờ bật/tắt QC lỗi: {e}", "LỖI")
             a = load()["alerts"]
             if not a.get("enabled") or not a.get("accounts"):
                 continue

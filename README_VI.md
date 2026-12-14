@@ -500,3 +500,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Trình quản lý QC → Cảnh báo: thêm **quy tắc riêng cho từng nhóm chiến dịch** (nhóm tạo ở tab Chiến dịch): giá/tin nhắn tối đa, tiêu mà chưa có tin nhắn, chi tiêu tối đa 1 quảng cáo/ngày, tổng chi tiêu cả nhóm/ngày, CPM tối đa, CTR tối thiểu; tự tắt (vượt tổng nhóm thì tắt cả nhóm); bật/tắt gửi Telegram từng quy tắc.
 - Cảnh báo gửi về **Telegram** (mỗi quảng cáo/lý do 1 lần mỗi ngày) kèm nút **⏸ Tắt quảng cáo này**; bật/tắt ở Thông báo Telegram → "Báo cảnh báo quảng cáo".
 - Tài khoản theo dõi: thêm Chọn tất cả / Bỏ chọn.
+
+## v1.3.84 – Chọn nhiều chiến dịch + hẹn giờ bật/tắt
+- Trình quản lý QC: cột ô chọn từng chiến dịch/nhóm QC/quảng cáo + chọn tất cả mục đang hiện. Thanh thao tác: Bật ngay / Tắt ngay cho cả loạt, hoặc chọn ngày giờ → ⏰ Hẹn bật / ⏰ Hẹn tắt.
+- Bảng "Lịch hẹn bật / tắt": giờ hẹn, việc, mục, tài khoản, người hẹn, kết quả, nút Huỷ; mục có lịch hiện nhãn ⏰ ngay trong bảng. Tới giờ app bật/tắt trên Facebook và báo Telegram. Cần để máy + app mở lúc tới giờ (mở trễ quá 12 giờ thì bỏ qua).

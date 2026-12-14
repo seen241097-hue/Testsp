@@ -565,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"alerts": d["alerts"], "events": list(reversed(d["events"][-80:])),
                                     "created": list(reversed(d["created"][-30:])), "presets": PRESETS,
                                     "last_check": d.get("last_check", ""), "groups": d.get("groups", []),
-                                    "accounts": ads.cached_accounts()})
+                                    "accounts": ads.cached_accounts(), "schedules": ads.schedules()})
         if self.path == "/api/agents":
             from .agents import service as ags
             return self._send(200, {"agents": ags.all_public(), "openai": bool(os.environ.get("OPENAI_API_KEY"))})
@@ -805,6 +805,27 @@ class Handler(BaseHTTPRequestHandler):
                                                             body.get("currency") or "VND")})
             if action == "status":
                 return self._send(200, ads.set_status(body["act"], body["id"], bool(body.get("active"))))
+            if action == "status_many":
+                res = {}
+                for oid in (body.get("ids") or [])[:200]:
+                    try:
+                        ads.set_status(body["act"], oid, bool(body.get("active")))
+                        res[oid] = ""
+                    except Exception as e:  # noqa: BLE001
+                        res[oid] = str(e)[:200]
+                return self._send(200, {"results": res})
+            if action == "schedule":
+                try:
+                    st = _auth.auth().state()
+                    who = ((st.get("user") or {}).get("name") or (st.get("user") or {}).get("email") or "") if st.get("enabled") else ""
+                except Exception:  # noqa: BLE001
+                    who = ""
+                ads.add_schedules(body["act"], body.get("items") or [], body.get("op") or "on", str(body.get("at") or ""),
+                                  by=who, level=body.get("level") or "campaigns")
+                return self._send(200, {"schedules": ads.schedules()})
+            if action == "schedule_cancel":
+                ads.cancel_schedule([str(x) for x in body.get("sids") or []])
+                return self._send(200, {"schedules": ads.schedules()})
             if action == "budget":
                 return self._send(200, ads.set_budget(body["act"], body["id"], float(body["amount"]), body.get("currency") or "VND"))
             if action == "videos":
@@ -2024,7 +2045,18 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <div class="frow" style="align-items:center"><span class="flab">Nhóm</span><span class="chips" id="ad_grps"></span>
     <button class="ghost sm" id="ad_gadd" style="width:auto;margin:0;padding:5px 12px" title="Lưu chữ đang tìm thành 1 nhóm: mọi chiến dịch có tên chứa chữ đó">＋ Lưu nhóm từ ô tìm</button>
     <button class="ghost sm" id="ad_gedit" style="width:auto;margin:0;padding:5px 12px">✎ Sửa nhóm</button></div>
-   <div class="tbl"><table><thead><tr><th style="width:54px">Bật</th><th>Tên</th><th>Trạng thái</th><th class="num">Ngân sách ngày</th><th class="num">Chi tiêu</th><th class="num">Hiển thị</th><th class="num">CPM</th><th class="num">CTR</th><th class="num">Nhấp</th><th class="num">Tin nhắn</th><th class="num">Giá/tin nhắn</th><th class="num">Đơn</th><th class="num">Giá/đơn</th></tr></thead><tbody id="ad_rows"><tr><td colspan="13" class="muted" style="text-align:center;padding:30px">Chọn tài khoản quảng cáo.</td></tr></tbody></table></div></div>
+   <div class="frow hide" id="ad_bulk" style="align-items:center;background:rgba(62,207,142,.08);border-radius:10px;padding:8px 12px">
+    <b id="ad_selcnt"></b>
+    <button class="sm" style="width:auto;margin:0;padding:6px 12px" onclick="adBulk(true)">▶ Bật ngay</button>
+    <button class="ghost sm" style="width:auto;margin:0;padding:6px 12px" onclick="adBulk(false)">⏸ Tắt ngay</button>
+    <span class="flab" style="margin-left:10px">Hẹn lúc</span><input type="datetime-local" id="ad_at" style="width:auto;margin:0">
+    <button class="sm" style="width:auto;margin:0;padding:6px 12px" onclick="adSched('on')">⏰ Hẹn bật</button>
+    <button class="ghost sm" style="width:auto;margin:0;padding:6px 12px" onclick="adSched('off')">⏰ Hẹn tắt</button>
+    <button class="ghost sm" style="width:auto;margin:0 0 0 auto;padding:6px 12px" onclick="adSelClear()">Bỏ chọn</button></div>
+   <div class="tbl"><table><thead><tr><th style="width:34px"><input type="checkbox" id="ad_all" title="Chọn tất cả mục đang hiện"></th><th style="width:54px">Bật</th><th>Tên</th><th>Trạng thái</th><th class="num">Ngân sách ngày</th><th class="num">Chi tiêu</th><th class="num">Hiển thị</th><th class="num">CPM</th><th class="num">CTR</th><th class="num">Nhấp</th><th class="num">Tin nhắn</th><th class="num">Giá/tin nhắn</th><th class="num">Đơn</th><th class="num">Giá/đơn</th></tr></thead><tbody id="ad_rows"><tr><td colspan="14" class="muted" style="text-align:center;padding:30px">Chọn tài khoản quảng cáo.</td></tr></tbody></table></div></div>
+  <div class="card" id="ad_schcard"><h3 style="margin:0 0 6px">⏰ Lịch hẹn bật / tắt</h3>
+   <div class="muted">App bật/tắt đúng giờ trên Facebook và báo về Telegram. <b>Cần để máy + app mở lúc tới giờ</b>; mở lại trễ quá 12 giờ thì app bỏ qua lịch đó.</div>
+   <div id="ad_sch" style="margin-top:8px"></div></div>
  </section>
  <section id="ad_new" class="adsec hide"><div class="card">
   <h2>Tạo quảng cáo tin nhắn từ video đã đăng</h2><div class="muted">Chiến dịch Tương tác → tối ưu cuộc trò chuyện Messenger, nút "Gửi tin nhắn". Mặc định tạo ở trạng thái <b>tạm dừng</b> để bạn kiểm tra rồi bật.</div>
@@ -3338,7 +3370,7 @@ function renderWins(){const n=winN();
   $("ad_wins").innerHTML=[...Array(n).keys()].map(i=>{const o=i===A.w?{act:A.act}:winGet(i);const a=A.accounts.find(x=>x.id===o.act);
     return `<b class="${i===A.w?"on":""}" onclick="adWin(${i})" title="${esc(a?a.name:"")}">${i+1}. ${esc(a?a.name.slice(0,22):"Chưa chọn TK")}${n>1&&i===n-1?`<span class="x" onclick="event.stopPropagation();adWinClose(${i})" title="Đóng cửa sổ này">✕</span>`:""}</b>`}).join("");
   $("ad_wadd").disabled=n>=5;$("ad_wadd").textContent=n>=5?"Tối đa 5 cửa sổ":"＋ Thêm cửa sổ"}
-window.adWin=i=>{if(i===A.w)return;winSave();A.cache[A.w]={k:A.act+"|"+A.preset+"|"+A.level,rows:A.rows};A.w=i;winApply();renderWins();
+window.adWin=i=>{if(i===A.w)return;winSave();A.sel.clear();A.cache[A.w]={k:A.act+"|"+A.preset+"|"+A.level,rows:A.rows};A.w=i;winApply();renderWins();
   const c=A.cache[i];if(c&&c.k===A.act+"|"+A.preset+"|"+A.level){A.rows=c.rows;adsInfo();renderAds()}else{A.rows=[];adsLoad()}};
 window.adWinClose=i=>{const n=winN();if(n<=1)return;try{localStorage.removeItem(winKey(i))}catch(e){}delete A.cache[i];winSetN(n-1);if(A.w>=n-1)adWin(n-2);renderWins()};
 $("ad_wadd").onclick=()=>{const n=winN();if(n>=5)return;winSetN(n+1);winPut(n,{});adWin(n)};
@@ -3364,7 +3396,7 @@ window.adGrpDel=async i=>{const g=A.groups[i];if(!confirm(`Xoá nhóm "${g.name}
 const money=(v,c)=>v==null||v===""?"—":Number(v).toLocaleString("vi-VN",{maximumFractionDigits:c==="VND"||!c?0:2});
 function curAcc(){return A.accounts.find(a=>a.id===A.act)||{}}
 async function adpost(a,b){const r=await post("/api/ads/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"Lỗi");return j}
-async function adsOpen(){if(!$("ad_act").options.length||!A.presetsDone){const d=await (await fetch("/api/ads")).json();A.cfg=d;A.groups=d.groups||[];
+async function adsOpen(){if(!$("ad_act").options.length||!A.presetsDone){const d=await (await fetch("/api/ads")).json();A.cfg=d;A.groups=d.groups||[];A.sch=d.schedules||[];setTimeout(renderSch,0);
    document.querySelector('.chips[data-g="adp"]').innerHTML=Object.entries(d.presets).map(([k,v])=>`<b data-v="${k}" class="${k===A.preset?"on":""}">${v}</b>`).join("");A.presetsDone=1;renderAlerts();winApply()}
   if(!A.accounts.length&&A.cfg&&(A.cfg.accounts||[]).length){adsSetAccounts(A.cfg.accounts);if(!A.busy)adsConnect(true)}
   renderWins();if(!A.accounts.length&&!A.busy)adsConnect();else if(A.act)adsLoad();renderNew()}
@@ -3377,11 +3409,12 @@ async function adsConnect(quiet){A.busy=true;if(!quiet)$("ad_info").textContent=
   catch(e){if(!quiet)$("ad_info").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}finally{A.busy=false}}
 function adsInfo(){const a=curAcc();$("ad_info").textContent=`${a.name||A.act} · ${a.status_vi||""} · đã tiêu từ trước tới nay ${money((+a.amount_spent||0)/(a.currency==="VND"?1:100),a.currency)} ${a.currency||""}`}
 async function adsLoad(){if(!A.act||CUR!=="ads"||NAV.ads.subs[CURSUB][0].startsWith("Tạo")||NAV.ads.subs[CURSUB][0]==="Cảnh báo")return;
-  const a=curAcc(),w=A.w,act=A.act;$("ad_rows").innerHTML='<tr><td colspan="13" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
+  if(A.selKey!==A.act+"|"+A.level){A.sel.clear();A.selKey=A.act+"|"+A.level}
+  const a=curAcc(),w=A.w,act=A.act;$("ad_rows").innerHTML='<tr><td colspan="14" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
   adsInfo();
   try{const j=await adpost("objects",{act:A.act,level:A.level,preset:A.preset,currency:a.currency});
    A.cache[w]={k:act+"|"+A.preset+"|"+A.level,rows:j.rows};if(w!==A.w||act!==A.act)return;A.rows=j.rows;renderAds()}
-  catch(e){$("ad_rows").innerHTML=`<tr><td colspan="13" class="LỖI">${esc(e.message)}</td></tr>`}}
+  catch(e){$("ad_rows").innerHTML=`<tr><td colspan="14" class="LỖI">${esc(e.message)}</td></tr>`}}
 function renderAds(){const a=curAcc(),c=a.currency||"VND",q=$("ad_q").value.toLowerCase(),live=$("ad_live").checked;
   const g=A.groups.find(x=>x.name===A.grp);renderGrps(c);
   const rows=A.rows.filter(r=>(!q||(r.name+" "+r.campaign_name+" "+r.adset_name).toLowerCase().includes(q))&&(!live||r.effective_status==="ACTIVE")&&(!g||grpMatch(r,g)));
@@ -3389,16 +3422,42 @@ function renderAds(){const a=curAcc(),c=a.currency||"VND",q=$("ad_q").value.toLo
   $("ad_tiles").innerHTML=[["Chi tiêu",money(sp,c)+" "+c],["Tin nhắn",money(msg)],["Giá mỗi tin nhắn",msg?money(sp/msg,c):"—"],["Hiển thị",money(imp)],["CPM",imp?money(sp/imp*1000,c):"—"],["Đơn mua",money(pur)]].map(([k,v])=>`<div class="tile"><small>${k}</small><b>${v}</b></div>`).join("");
   $("ad_cnt").textContent=`${rows.length} mục`;
   const lvl=A.level,budgetable=lvl!=="ads";
-  const tot=rows.length?`<tr class="adtot"><td></td><td>Tổng ${rows.length} mục${g?` · nhóm ${esc(g.name)}`:""}</td><td></td><td class="num">${bud?money(bud,c):"—"}</td>
+  const tot=rows.length?`<tr class="adtot"><td></td><td></td><td>Tổng ${rows.length} mục${g?` · nhóm ${esc(g.name)}`:""}</td><td></td><td class="num">${bud?money(bud,c):"—"}</td>
    <td class="num">${money(sp,c)}</td><td class="num">${money(imp)}</td><td class="num">${imp?money(sp/imp*1000,c):"—"}</td><td class="num">${imp?(clk/imp*100).toFixed(2)+"%":"—"}</td><td class="num">${money(clk)}</td>
    <td class="num">${money(msg)}</td><td class="num">${msg?money(sp/msg,c):"—"}</td><td class="num">${money(pur)}</td><td class="num">${pur?money(sp/pur,c):"—"}</td></tr>`:"";
-  $("ad_rows").innerHTML=tot+rows.map(r=>`<tr><td><label class="sw"><input type="checkbox" ${r.status==="ACTIVE"?"checked":""} onchange="adToggle('${r.id}',this)"><i></i></label></td>
+  A.shown=rows.map(r=>r.id);adSelBar();
+  const schOf=id=>(A.sch||[]).filter(x=>x.st==="wait"&&x.obj===id).map(x=>`<span class="st2" style="margin-left:6px" title="Hẹn bởi ${esc(x.by||"")}">⏰ ${x.op==="on"?"Bật":"Tắt"} ${esc(x.at.slice(11))} ${esc(x.at.slice(8,10))}/${esc(x.at.slice(5,7))}</span>`).join("");
+  $("ad_rows").innerHTML=tot+rows.map(r=>`<tr><td><input type="checkbox" class="ad_sel" value="${esc(r.id)}" ${A.sel.has(r.id)?"checked":""} onchange="adSel('${r.id}',this.checked)"></td><td><label class="sw"><input type="checkbox" ${r.status==="ACTIVE"?"checked":""} onchange="adToggle('${r.id}',this)"><i></i></label></td>
    <td><div class="pcell">${r.thumbnail?`<img class="pav" src="${esc(r.thumbnail)}" referrerpolicy="no-referrer">`:""}<span>${esc(r.name)}<br><small class="muted">${esc([r.campaign_name,r.adset_name].filter(Boolean).join(" › ")||r.objective||"")} · ${esc(r.id)}</small></span></div></td>
-   <td><span class="st2 ${r.effective_status==="ACTIVE"?"done":(r.effective_status==="DISAPPROVED"||r.effective_status==="WITH_ISSUES"?"err":"")}">${esc(r.status_vi)}</span></td>
+   <td><span class="st2 ${r.effective_status==="ACTIVE"?"done":(r.effective_status==="DISAPPROVED"||r.effective_status==="WITH_ISSUES"?"err":"")}">${esc(r.status_vi)}</span>${schOf(r.id)}</td>
    <td class="num">${budgetable&&r.daily_budget!=null?`<input class="sm bud" value="${r.daily_budget}" onkeydown="if(event.key==='Enter')adBudget('${r.id}',this)" onchange="adBudget('${r.id}',this)" title="Sửa rồi Enter để lưu">`:(r.lifetime_budget?money(r.lifetime_budget,c)+"<br><small class='muted'>trọn đời</small>":"—")}</td>
    <td class="num">${money(r.spend,c)}</td><td class="num">${money(r.impressions)}</td><td class="num">${money(r.cpm,c)}</td><td class="num">${(+r.ctr||0).toFixed(2)}%</td><td class="num">${money(r.clicks)}</td>
    <td class="num"><b>${money(r.messages)}</b></td><td class="num">${money(r.cost_per_message,c)}</td><td class="num">${money(r.purchases)}</td><td class="num">${money(r.cost_per_purchase,c)}</td></tr>`).join("")
-   ||'<tr><td colspan="13" class="muted" style="text-align:center;padding:30px">Không có mục nào trong khoảng thời gian này.</td></tr>';}
+   ||'<tr><td colspan="14" class="muted" style="text-align:center;padding:30px">Không có mục nào trong khoảng thời gian này.</td></tr>';}
+A.sel=new Set();A.sch=[];
+function adSelBar(){const n=A.sel.size;$("ad_bulk").classList.toggle("hide",!n);$("ad_selcnt").textContent=`Đã chọn ${n} mục`;
+  const sh=A.shown||[];$("ad_all").checked=sh.length>0&&sh.every(id=>A.sel.has(id));$("ad_all").indeterminate=!$("ad_all").checked&&sh.some(id=>A.sel.has(id))}
+window.adSel=(id,on)=>{on?A.sel.add(id):A.sel.delete(id);adSelBar()};
+window.adSelClear=()=>{A.sel.clear();document.querySelectorAll(".ad_sel").forEach(x=>x.checked=false);adSelBar()};
+$("ad_all").onchange=()=>{const on=$("ad_all").checked;(A.shown||[]).forEach(id=>on?A.sel.add(id):A.sel.delete(id));document.querySelectorAll(".ad_sel").forEach(x=>x.checked=on);adSelBar()};
+const selItems=()=>A.rows.filter(r=>A.sel.has(r.id)).map(r=>({id:r.id,name:r.name}));
+window.adBulk=async on=>{const it=selItems();if(!it.length)return;
+  if(!confirm(`${on?"BẬT":"TẮT"} ngay ${it.length} mục trên Facebook?\n\n`+it.slice(0,12).map(x=>"• "+x.name).join("\n")+(it.length>12?`\n… và ${it.length-12} mục khác`:"")))return;
+  try{const j=await adpost("status_many",{act:A.act,ids:it.map(x=>x.id),active:on});const bad=Object.entries(j.results).filter(([k,v])=>v);
+   it.forEach(x=>{if(!j.results[x.id]){const r=A.rows.find(y=>y.id===x.id);if(r){r.status=on?"ACTIVE":"PAUSED";r.effective_status=on?"ACTIVE":"PAUSED";r.status_vi=on?"Đang chạy":"Tạm dừng"}}});
+   renderAds();alert(bad.length?`Xong ${it.length-bad.length}/${it.length}. Lỗi:\n`+bad.map(([k,v])=>k+": "+v).join("\n"):`Đã ${on?"bật":"tắt"} ${it.length} mục`)}catch(e){alert(e.message)}};
+window.adSched=async op=>{const it=selItems();const at=$("ad_at").value;if(!it.length)return;if(!at){alert("Chọn ngày giờ hẹn trước (ô Hẹn lúc)");$("ad_at").focus();return}
+  const t=at.replace("T"," ");if(!confirm(`Hẹn ${op==="on"?"BẬT":"TẮT"} ${it.length} mục lúc ${t.slice(11)} ngày ${t.slice(8,10)}/${t.slice(5,7)}/${t.slice(0,4)}?\n\nLưu ý: máy + app phải đang mở lúc đó.`))return;
+  try{const j=await adpost("schedule",{act:A.act,items:it,op,at,level:A.level});A.sch=j.schedules;adSelClear();renderAds();renderSch()}catch(e){alert(e.message)}};
+function renderSch(){const L=A.sch||[];const nm=act=>((A.accounts.find(a=>a.id===act)||{}).name||act);
+  const ST={wait:"Chờ",done:"Xong",error:"Lỗi",skip:"Bỏ qua",cancel:"Đã huỷ"};
+  $("ad_sch").innerHTML=L.length?`<div class="tbl"><table><thead><tr><th>Giờ hẹn</th><th>Việc</th><th>Mục</th><th>Tài khoản QC</th><th>Người hẹn</th><th>Kết quả</th><th></th></tr></thead><tbody>${L.slice(0,80).map(x=>`<tr>
+   <td>${esc(x.at.slice(11))} ${esc(x.at.slice(8,10))}/${esc(x.at.slice(5,7))}</td><td><b>${x.op==="on"?"▶ Bật":"⏸ Tắt"}</b></td><td>${esc(x.name)}</td><td class="muted">${esc(nm(x.act))}</td><td class="muted">${esc(x.by||"")}</td>
+   <td><span class="st2 ${x.st==="done"?"done":x.st==="error"?"err":""}">${ST[x.st]||x.st}</span>${x.note?`<br><small class="muted">${esc(x.note)}</small>`:""}</td>
+   <td>${x.st==="wait"?`<button class="ghost sm" style="width:auto;margin:0;padding:4px 10px" onclick="adSchCancel('${x.sid}')">Huỷ</button>`:""}</td></tr>`).join("")}</tbody></table></div>`:'<div class="muted">Chưa có lịch hẹn. Tích chọn chiến dịch ở bảng trên → chọn giờ → ⏰ Hẹn bật / Hẹn tắt.</div>'}
+window.adSchCancel=async sid=>{if(!confirm("Huỷ lịch hẹn này?"))return;try{const j=await adpost("schedule_cancel",{sids:[sid]});A.sch=j.schedules;renderSch();renderAds()}catch(e){alert(e.message)}};
+setInterval(async()=>{if(!$("v_ads")||$("v_ads").classList.contains("hide")||!(A.sch||[]).some(x=>x.st==="wait"))return;
+  try{const d=await (await fetch("/api/ads")).json();A.sch=d.schedules||[];renderSch();renderAds()}catch(e){}},60000);
 window.adToggle=async(id,el)=>{const on=el.checked;if(!confirm(`${on?"BẬT":"TẮT"} mục này trên Facebook?`)){el.checked=!on;return}
   try{await adpost("status",{act:A.act,id,active:on});const r=A.rows.find(x=>x.id===id);if(r){r.status=on?"ACTIVE":"PAUSED"}}catch(e){el.checked=!on;alert(e.message)}};
 window.adBudget=async(id,el)=>{const r=A.rows.find(x=>x.id===id);const v=+el.value;if(!r||!v||v===r.daily_budget)return;const c=curAcc().currency||"VND";

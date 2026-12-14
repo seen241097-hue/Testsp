@@ -152,6 +152,31 @@ class TestAdsService(unittest.TestCase):
         finally:
             ads._send_tg = old
 
+    def test_schedule_turn_on_at_time(self):
+        from datetime import timedelta
+        from scout.util import now_vn
+        sent = []
+        old = ads._send_tg
+        ads._send_tg = lambda text, buttons=None: sent.append(text)
+        try:
+            ads.accounts()
+            t0 = now_vn()
+            at = (t0 + timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M")
+            ads.add_schedules("act_1", [{"id": "C2", "name": "Balo"}], "on", at, by="Anh")
+            with self.assertRaises(ValueError):
+                ads.add_schedules("act_1", [{"id": "C2"}], "on", (t0 - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M"))
+            self.assertEqual(ads.run_schedules(t0), 0)                      # chưa tới giờ
+            self.assertEqual(ads.run_schedules(t0 + timedelta(minutes=31)), 1)
+            self.assertIn((("C2",), "ACTIVE"), [((p[0][1],), p[1].get("status")) for p in self.t.posts])
+            self.assertEqual(ads.schedules()[0]["st"], "done")
+            self.assertTrue(sent and "Hẹn giờ bật" in sent[0])
+            late = (t0 + timedelta(minutes=40)).strftime("%Y-%m-%d %H:%M")
+            sc = ads.add_schedules("act_1", [{"id": "C1", "name": "Túi"}], "off", late)
+            self.assertEqual(ads.run_schedules(t0 + timedelta(hours=14)), 0)  # app mở trễ > 12 giờ → bỏ
+            self.assertEqual(next(x for x in ads.schedules() if x["sid"] == sc[0]["sid"])["st"], "skip")
+        finally:
+            ads._send_tg = old
+
     def test_session_survives_app_restart(self):
         """Mở app lại: dùng mã + danh sách TKQC đã lưu, không lấy mã bằng trình duyệt nữa."""
         ads.accounts()
