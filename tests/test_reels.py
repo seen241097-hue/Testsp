@@ -267,6 +267,38 @@ class TestReelsFlow(Base):
         it = self.st.data["queue"][0]
         self.assertEqual((it["status"], it.get("sched_as")), (ST_DONE, "video"))
 
+    def test_global_pause_stops_everything(self):
+        """Tạm dừng đăng: không đăng, không hẹn trên Facebook; tiếp tục thì chạy lại bình thường."""
+        from datetime import timedelta
+        from scout.util import now_vn
+        d1 = self.root / "pz"
+        d1.mkdir(parents=True)
+        for i in range(2):
+            make_video(d1, f"p{i}.mp4", f"p{i}".encode() * 900)
+        self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="video")
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=9, fb_schedule=False, story=False)
+
+        class B(FakeBrowser):
+            n = 0
+
+            def post_video_cta(self, *a, **k):
+                B.n += 1
+                return {"url": "u", "video_id": "V"}
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=B())
+        poster.set_paused(True, reason="TK bị hạn chế")
+        poster.batch(["501"], 1, caption_mode="original", publish=True)
+        self.assertEqual(B.n, 0)
+        self.assertTrue(all(q["status"] == "Đã duyệt – chờ đăng" for q in self.st.data["queue"]))
+        self.st.data["settings"]["fb_schedule"] = True
+        poster.batch(["501"], 1, caption_mode="original", publish=True,
+                     schedule_start=(now_vn() + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M"), schedule_every=60)
+        self.assertEqual(poster.fb_schedule_pending(now=now_vn()), 0)
+        self.assertEqual(B.n, 0)
+        poster.set_paused(False)
+        self.assertFalse(poster.paused())
+        self.assertGreaterEqual(poster.fb_schedule_pending(now=now_vn()), 1)
+        self.assertGreaterEqual(B.n, 1)
+
     def test_rate_block_pauses_then_reschedules(self):
         """Facebook chặn tạm vì hẹn quá nhanh → dừng tài khoản đó, chờ rồi tự hẹn tiếp các bài còn lại."""
         from datetime import timedelta

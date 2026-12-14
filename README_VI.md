@@ -538,3 +538,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.95 – Sửa lỗi tải TikTok "Không đọc được link MP4 không logo trên snaptik.vn"
 - snaptik.vn thêm liên kết bài viết "Cách tải video TikTok không logo" ngay trên trang → app tưởng đó là nút tải. Nay app chỉ nhận đúng nút tải MP4 (Không Logo).
+
+## v1.3.96 – Nút "Tạm dừng đăng"
+- Nút "⏸ Tạm dừng đăng" trên thanh trên cùng: dừng MỌI việc đăng bài, hẹn lịch lên Facebook, đăng Story, lịch theo ngày (vd khi tài khoản Facebook bị hạn chế). Bài đang chờ giữ nguyên; thanh đỏ báo đang tạm dừng + nút "▶ Tiếp tục đăng". Khi bấm dừng, app hỏi có huỷ luôn lịch các bài ĐÃ HẸN trên Facebook không (Facebook vẫn tự đăng các bài đó nếu không huỷ).

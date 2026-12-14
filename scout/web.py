@@ -165,7 +165,7 @@ def _fb_payload():
             "browser": {"current": fbb.worker().current if fbb._worker else "", "pending": fbb._worker.pending() if fbb._worker else 0,
                         "missing": fbb.available()},
             "gemini": bool(os.environ.get("GEMINI_API_KEY")), "now": time.strftime("%H:%M"),
-            "writer": _writer_status()}
+            "writer": _writer_status(), "pause": fbs.poster().pause_state()}
 
 
 VSTATE = {"running": False, "msg": "", "logs": [], "error": None, "platforms": {}, "started": 0.0}
@@ -1198,6 +1198,19 @@ class Handler(BaseHTTPRequestHandler):
                             fbs.poster().plan_commit, items, mode, body.get("caption_mode") or None, ptype,
                             bool(body.get("publish", True)))
                 return self._bg_reply(ok)
+            if action == "pause":
+                try:
+                    st_ = _auth.auth().state()
+                    who = ((st_.get("user") or {}).get("name") or "") if st_.get("enabled") else os.environ.get("SCOUT_USER", "")
+                except Exception:  # noqa: BLE001
+                    who = ""
+                p = fbs.poster()
+                res = p.set_paused(bool(body.get("on")), float(body.get("hours") or 0), str(body.get("reason") or ""), who)
+                cancelled = None
+                if body.get("on") and body.get("cancel_fb"):
+                    ids = [q["id"] for q in st.data["queue"] if q["status"] == "Đã hẹn trên Facebook"]
+                    cancelled = p.sched_action(ids, "cancel") if ids else {"done": 0, "notes": []}
+                return self._send(200, {**res, "cancelled": cancelled})
             if action == "items/sched":
                 op = body.get("op")
                 if op not in ("retry", "move", "cancel", "remove"):
@@ -1676,6 +1689,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .gchip.on{background:var(--acc);color:#08160f}.gchip small{opacity:.7}a[onclick]{cursor:pointer}
 .tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:14px}
 .dbar{height:10px;background:var(--acc);border-radius:3px;min-width:1px}.dwk td{background:rgba(255,255,255,.025)}
+button.danger{background:#b42318!important;color:#fff!important;border-color:#b42318!important}
 .simb{position:absolute;left:8px;bottom:34px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px}
 .simb.hi{background:#1f9d5c}.simb.mid{background:#b7791f}
 .alrule{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:10px}.alrule .agset{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -1789,6 +1803,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <div class="muted hide" style="font-size:11px" id="meauth"><span id="merole"></span> · <span id="mepw" style="color:var(--acc);cursor:pointer">đổi mật khẩu</span> · <span id="meout" style="color:#ff8a80;cursor:pointer">đăng xuất</span></div></div></div></div>
 </aside>
 <div class="topbar"><span class="pillg" id="topstat">Acc FB: đang tải…</span><span class="muted" id="topbusy"></span>
+ <button class="ghost sm" id="pausebtn" style="width:auto;margin:0 0 0 auto;padding:6px 14px" title="Tạm dừng mọi việc đăng bài, hẹn lịch, Story (vd khi tài khoản Facebook bị hạn chế)">⏸ Tạm dừng đăng</button>
  <span style="display:none"><button id="t_vid"></button><button id="t_run"></button><button id="t_fb"></button><button id="t_ag"></button><button id="t_set"></button></span></div>
 <div class="phead"><h1 id="ptitle">Tìm video</h1><div class="subs" id="psubs"></div></div>
 <div id="namebox" class="hide" style="position:fixed;inset:0;background:rgba(16,24,40,.45);display:flex;align-items:center;justify-content:center;z-index:9">
@@ -2305,6 +2320,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  </div>
 </div>
 <div id="bpanel" class="hide"></div><div id="bpill" class="hide"></div><div id="swarn" class="hide"></div>
+<div id="pausebar" class="hide" style="position:sticky;top:0;z-index:30;background:#7a1f1f;color:#fff;padding:10px 16px;border-radius:10px;margin:0 0 12px;display:flex;gap:12px;align-items:center"></div>
 <div id="v_ag" class="hide">
  <div class="note" style="margin:0 0 14px" id="agnote"></div>
  <div class="ag" id="aglist"></div>
@@ -2607,7 +2623,7 @@ function renderFb(){const d=F.data;if(!d)return;
     $("qlist").innerHTML=q.length?q.map(qItem).join(""):'<div class="muted">Chưa có bài nào. Ở mục "Page & thư mục", bấm "Tạo bài ngay".</div>'}}
   $("evlist").innerHTML=d.events.map(e=>`<div class="${esc(e.level.split(" ")[0])}"><b>${esc(e.time)}</b> · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có hoạt động.</div>';
   fillSelects(d);if(vis("fb_mgr"))renderMgr(d);if(vis("fb_groups"))renderGroups(d);if(vis("fb_staff"))renderStaff(d);if(vis("fb_post"))renderPost(d);
-  if(vis("fb_sched"))renderSched(d);if(vis("fb_plan")){if(!F.planAt||Date.now()-F.planAt>5000){F.planAt=Date.now();loadPlan()}else renderPlan()}if(vis("fb_prog"))renderProg(d);if(vis("fb_cal"))calRender(d);bpRender(d);swRender(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
+  if(vis("fb_sched"))renderSched(d);if(vis("fb_plan")){if(!F.planAt||Date.now()-F.planAt>5000){F.planAt=Date.now();loadPlan()}else renderPlan()}if(vis("fb_prog"))renderProg(d);if(vis("fb_cal"))calRender(d);bpRender(d);swRender(d);pauseRender(d);if(vis("fb_limits")&&!F.limLoaded)renderLimits(d);
 }
 function pageCard(p){const id=esc(p.id);return `<div class="pg" data-id="${id}">${p.picture?`<img src="${esc(p.picture)}" referrerpolicy="no-referrer">`:'<img>'}
  <div><h3>${esc(p.name)} ${p.can_post?'<span class="badge ok">Đăng được</span>':'<span class="badge no">Thiếu quyền đăng</span>'}${p.has_token||p.method==="browser"?"":'<span class="badge no">Mất token</span>'}</h3>
@@ -2665,6 +2681,23 @@ function tgRender(d){const b=$("tg_body");let h="";
    try{tgRender(await fbpost("telegram/token",{token:t}))}catch(e){$("tg_save").disabled=false}};
  ["tg_on","tg_story","tg_ads"].forEach(k=>{if($(k))$(k).onchange=async()=>tgRender(await fbpost("telegram/opts",{[k]:$(k).checked}))})}
 window.tgDo=async a=>{if(a==="remove"&&!confirm("Xoá bot Telegram khỏi app? (Có thể thêm lại bằng mã bot)"))return;const d=await fbpost("telegram/"+a,{});if(a==="test")alert("Đã gửi tin thử – kiểm tra Telegram");if(a==="avatar")alert(d.msg||"Xong");tgRender(d)};
+function pauseRender(d){const p=d.pause||{};const bar=$("pausebar"),btn=$("pausebtn");if(!bar||!btn)return;
+  btn.textContent=p.paused?"▶ Tiếp tục đăng":"⏸ Tạm dừng đăng";btn.classList.toggle("danger",!!p.paused);
+  if(!p.paused){bar.classList.add("hide");return}
+  const wait=(d.queue||[]).filter(q=>q.status==="Đã duyệt – chờ đăng").length,fb=(d.queue||[]).filter(q=>q.status==="Đã hẹn trên Facebook").length;
+  bar.classList.remove("hide");bar.style.display="flex";
+  bar.innerHTML=`<span>⏸ <b>ĐANG TẠM DỪNG MỌI VIỆC ĐĂNG</b>${p.reason?" – "+esc(p.reason):""} · từ ${esc(p.at||"")}${p.by?" ("+esc(p.by)+")":""}${p.until?` · tự tiếp tục lúc ${new Date(p.until*1000).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"})}`:""}.
+   App không đăng, không hẹn, không đăng Story. ${wait} bài đang chờ giữ nguyên.${fb?` <b>${fb} bài đã hẹn trên Facebook vẫn sẽ tự lên</b> – vào Lịch đăng chọn và bấm Huỷ lịch nếu muốn dừng cả các bài này.`:""}</span>
+   <button class="sm" style="width:auto;margin:0 0 0 auto;padding:6px 14px" onclick="pauseToggle()">▶ Tiếp tục đăng</button>`}
+window.pauseToggle=async()=>{const p=(F.data||{}).pause||{};
+  if(p.paused){if(!confirm("Tiếp tục đăng? Các bài chờ tới giờ sẽ được đăng/hẹn lại bình thường (bài đã quá giờ sẽ đăng ngay)."))return;pauseRender({...F.data,...await fbpost("pause",{on:false}).then(r=>({pause:r}))});loadFb();return}
+  const fb=((F.data||{}).queue||[]).filter(q=>q.status==="Đã hẹn trên Facebook").length;
+  if(!confirm("Tạm dừng MỌI việc đăng (đăng bài, hẹn lịch, Story)? Bài đang chờ được giữ nguyên, bấm 'Tiếp tục đăng' khi tài khoản ổn."))return;
+  const reason=prompt("Lý do (không bắt buộc):","Tài khoản Facebook đang bị hạn chế")||"";
+  const cancel_fb=fb>0&&confirm(`Có ${fb} bài ĐÃ HẸN trên Facebook – Facebook vẫn tự đăng các bài này dù app tạm dừng.\n\nHuỷ luôn lịch của ${fb} bài này trên Facebook? (OK = huỷ, Cancel = để nguyên)`);
+  try{const r=await fbpost("pause",{on:true,reason,cancel_fb});
+   if(r.cancelled)alert(`Đã tạm dừng. Huỷ lịch trên Facebook: ${r.cancelled.done}/${fb} bài.`+((r.cancelled.notes||[]).length?"\n\n"+r.cancelled.notes.slice(0,6).join("\n"):""));loadFb()}catch(e){}};
+$("pausebtn").onclick=()=>pauseToggle();
 function swRender(d){const now=d.now_full||"";const it=(d.queue||[]).filter(q=>q.status==="Đã duyệt – chờ đăng"&&q.fb_sched_fail&&q.scheduled_at);
   const el=$("swarn");if(!it.length||sessionStorage.getItem("sw_x")===String(it.length)){el.classList.add("hide");return}
   const ts=[...new Set(it.map(q=>q.scheduled_at.slice(11,16)+" "+q.scheduled_at.slice(8,10)+"/"+q.scheduled_at.slice(5,7)))].sort();

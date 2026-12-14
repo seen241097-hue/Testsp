@@ -262,12 +262,37 @@ class Poster:
         return self._write(item, page, product_hint, caption_mode="ai", force=True)   # "viết lại" luôn nhờ ChatGPT xem lại
 
     # ---------------- đăng
+    def paused(self) -> bool:
+        """Tạm dừng MỌI việc đăng (vd tài khoản Facebook bị hạn chế): không đăng, không hẹn, không Story."""
+        S = self.store.data["settings"]
+        until = float(S.get("paused_until") or 0)
+        return bool(S.get("paused")) and (not until or time.time() < until)
+
+    def set_paused(self, on: bool, hours: float = 0, reason: str = "", by: str = "") -> dict:
+        with self.store.lock:
+            S = self.store.data["settings"]
+            S["paused"] = bool(on)
+            S["paused_until"] = time.time() + hours * 3600 if on and hours else 0
+            S["paused_reason"] = reason[:200] if on else ""
+            S["paused_at"] = fmt_vn(now_vn()) if on else ""
+            S["paused_by"] = by if on else ""
+            self.store.save()
+        self._event(("⏸ TẠM DỪNG mọi việc đăng" + (f" – {reason}" if reason else "")) if on else "▶ Tiếp tục đăng", "LỖI" if on else "OK")
+        return self.pause_state()
+
+    def pause_state(self) -> dict:
+        S = self.store.data["settings"]
+        return {"paused": self.paused(), "until": float(S.get("paused_until") or 0), "reason": S.get("paused_reason", ""),
+                "at": S.get("paused_at", ""), "by": S.get("paused_by", "")}
+
     def publish(self, item_id: str) -> dict:
         item = self.store.get_item(item_id)
         if item is None:
             raise KeyError(item_id)
         if item["status"] in (ST_DONE, ST_POSTING):
             return item
+        if self.paused():
+            return item                                   # đang tạm dừng: để nguyên "chờ đăng"
         page = self.store.data["pages"][item["page_id"]]
         acc_id = page.get("browser_account") if page.get("method") == "browser" else page.get("account_id")
         if not acc_id or acc_id not in self.store.data["accounts"]:
@@ -507,6 +532,8 @@ class Poster:
                 pass
 
     def _fb_schedule_one(self, item: dict, page: dict, br, t) -> int:
+        if self.paused():
+            return 0
         acc = self.store.data["accounts"].get(page["browser_account"]) or {}
         key = acc.get("browser_key") or f"fb_{page['browser_account']}"
         sent = {"finish": False}
@@ -587,6 +614,8 @@ class Poster:
 
     def post_story(self, item_id: str) -> bool:
         """Đăng video của bài lên Story của Page. Lỗi không làm hỏng bài đã đăng – app thử lại sau 5 phút (tối đa 3 lần)."""
+        if self.paused():
+            return False
         item = self.store.get_item(item_id)
         if not item:
             return False
@@ -1169,6 +1198,9 @@ class Poster:
                     self.recover_stuck()
                 except Exception:  # noqa: BLE001
                     pass
+                if self.paused():
+                    time.sleep(interval)
+                    continue
                 try:
                     self.run_due()
                 except Exception:  # noqa: BLE001
