@@ -61,9 +61,21 @@ def card(v: Video, hist=None) -> dict:
     }
 
 
-def search(cfg: dict, keyword: str, platforms: set, log, with_retry, hist=None, hook=None, cancel=None) -> dict:
-    """Tìm video cho MỘT từ khóa, tính chỉ số, lưu bộ nhớ đệm. Trả về {"videos": [...], "keyword": ...}."""
-    kws = expand_keywords([keyword], cfg)
+def cards_with_sim(result: dict, hist=None) -> list[dict]:
+    out = []
+    for d in result.get("videos", []):
+        c = card(video_from_dict(d), hist)
+        if d.get("sim") is not None:
+            c["sim"], c["sim_why"] = d["sim"], d.get("sim_why", "")
+        out.append(c)
+    return out
+
+
+def search(cfg: dict, keyword: str, platforms: set, log, with_retry, hist=None, hook=None, cancel=None,
+           kw_rows: list[dict] | None = None) -> dict:
+    """Tìm video cho MỘT từ khóa (hoặc các cặp từ khóa Việt–Trung có sẵn `kw_rows`), tính chỉ số.
+    Trả về {"videos": [...], "keyword": ...}; tìm bằng từ khóa thì lưu luôn bộ nhớ đệm."""
+    kws = kw_rows or expand_keywords([keyword], cfg)
     videos, comments = auto_search.search_videos(cfg, kws, platforms, log, with_retry, hook=hook, cancel=cancel)
     if cancel is not None and cancel.is_set() and not videos:
         return load_cache() or {}             # dừng giữa chừng → giữ kết quả lần trước
@@ -76,11 +88,16 @@ def search(cfg: dict, keyword: str, platforms: set, log, with_retry, hist=None, 
         "videos": [video_to_dict(v) for v in videos],
         "comments": [{"video_id": c.video_id, "text": c.text} for c in comments],
     }
+    if not kw_rows:
+        save_cache(result)
+    return result
+
+
+def save_cache(result: dict):
     try:
         (data_dir() / CACHE_FILE).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
-    return result
 
 
 def load_cache() -> dict | None:
@@ -93,7 +110,7 @@ def load_cache() -> dict | None:
 def cards_from_result(result: dict | None, hist=None) -> list[dict]:
     if not result:
         return []
-    return [card(video_from_dict(d), hist) for d in result.get("videos", [])]
+    return cards_with_sim(result, hist)
 
 
 def selected(result: dict, ids: list[str]) -> tuple[list[Video], list[Comment]]:

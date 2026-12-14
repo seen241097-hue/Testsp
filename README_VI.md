@@ -531,3 +531,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.91 – Nhân viên dùng chung bot Telegram
 - "Xuất cấu hình" mang theo mã bot Telegram của quản lý. Nhân viên "Nhập cấu hình" là có bot ngay – chỉ cần bấm link liên kết (mục Thông báo Telegram → Mở Telegram để liên kết → Start). Mỗi người nhận thông báo của máy mình, nút Đăng lại / Tắt QC chạy đúng trên máy đó.
 - Nhiều máy dùng chung 1 bot không còn tranh nhau nhận tin: mỗi máy hỏi tin ngắn 3 giây/lần, chỉ xử lý tin của mình (mã liên kết, tài khoản Telegram đã liên kết, bài có trong máy). TẤT CẢ các máy cần cập nhật bản này.
+
+## v1.3.94 – Tìm video TikTok / Douyin bằng hình ảnh
+- Tab Tìm video: nút "🖼 Tìm bằng ảnh" (hoặc dán ảnh Ctrl+V / kéo thả ảnh vào). AI (Gemini) nhận diện sản phẩm → tự tạo từ khóa tiếng Việt (TikTok VN) và tiếng Trung (Douyin) → tìm video → so ảnh bìa từng video với ảnh của bạn, chấm "Giống ảnh %", tự sắp video giống nhất lên đầu. Ô từ khóa dùng làm gợi ý (không bắt buộc).
+- Cần khóa Gemini (miễn phí) + Apify như tìm bằng từ khóa.

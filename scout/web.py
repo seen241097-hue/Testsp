@@ -195,8 +195,17 @@ def _video_job(params: dict):
     try:
         with VLOCK:
             VSTATE["msg"] = "Đang tìm video trên các nền tảng cùng lúc…"
-        videosearch.search(cfg, params["keyword"], set(params.get("platforms") or ["tiktok_vn", "douyin"]),
-                           log, with_retry, hook=hook, cancel=VCANCEL)
+        plats = set(params.get("platforms") or ["tiktok_vn", "douyin"])
+        if params.get("image"):
+            from . import imagesearch
+
+            def prog(msg):
+                with VLOCK:
+                    VSTATE["msg"] = msg
+            imagesearch.search(cfg, params["image"], plats, log, with_retry, hint=str(params.get("keyword") or "")[:100],
+                               hook=hook, cancel=VCANCEL, progress=prog)
+        else:
+            videosearch.search(cfg, params["keyword"], plats, log, with_retry, hook=hook, cancel=VCANCEL)
         with VLOCK:
             VSTATE["msg"] = "Đã dừng" if VCANCEL.is_set() else "Xong"
     except Exception as e:  # noqa: BLE001
@@ -216,6 +225,8 @@ def _video_payload():
     with VLOCK:
         st = {k: VSTATE[k] for k in ("running", "msg", "logs", "error", "platforms")}
         st["elapsed"] = int(time.monotonic() - VSTATE["started"]) if VSTATE["running"] else None
+    st.update(by_image=bool((res or {}).get("by_image")), image=(res or {}).get("image", ""), desc=(res or {}).get("desc"),
+              rank_error=(res or {}).get("rank_error", ""))
     st.update(keyword=(res or {}).get("keyword", ""), zh=(res or {}).get("zh", ""),
               searched_at=(res or {}).get("searched_at", ""), cards=videosearch.cards_from_result(res, hist))
     return st
@@ -602,8 +613,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/settings":
             return self._save_settings(body)
         if self.path == "/api/videos/search":
-            if not str(body.get("keyword", "")).strip():
-                return self._send(400, {"error": "Nhập từ khóa"})
+            if not str(body.get("keyword", "")).strip() and not body.get("image"):
+                return self._send(400, {"error": "Nhập từ khóa hoặc chọn ảnh"})
+            if body.get("image") and not os.environ.get("GEMINI_API_KEY"):
+                return self._send(400, {"error": "Tìm bằng ảnh cần khóa Gemini (miễn phí) – vào Cài đặt để nhập"})
             if not os.environ.get("APIFY_TOKEN"):
                 return self._send(400, {"error": "Chưa có Apify token – vào Cài đặt để nhập"})
             with VLOCK:
@@ -1663,6 +1676,8 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .gchip.on{background:var(--acc);color:#08160f}.gchip small{opacity:.7}a[onclick]{cursor:pointer}
 .tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:14px}
 .dbar{height:10px;background:var(--acc);border-radius:3px;min-width:1px}.dwk td{background:rgba(255,255,255,.025)}
+.simb{position:absolute;left:8px;bottom:34px;background:rgba(0,0,0,.7);color:#fff;font-size:12px;font-weight:700;padding:3px 8px;border-radius:999px}
+.simb.hi{background:#1f9d5c}.simb.mid{background:#b7791f}
 .alrule{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:10px}.alrule .agset{grid-template-columns:repeat(3,minmax(0,1fr))}
 tr.adtot td{font-weight:700;background:rgba(62,207,142,.08);border-bottom:2px solid var(--line);position:sticky;top:0}
 .chips b small{opacity:.75;font-weight:400;margin-left:4px}.chips b .x{margin-left:6px;opacity:.6}.chips b .x:hover{opacity:1}.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
@@ -1783,6 +1798,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
 <div id="v_vid">
  <section class="card">
   <div class="srow"><input id="vkw" placeholder="Nhập từ khóa tiếng Việt, vd: túi kẹp nách, túi tote canvas…">
+   <label class="ghost btnlike" id="vimgbtn" title="Tìm video bằng ảnh sản phẩm (hoặc dán ảnh bằng Ctrl+V)" style="width:auto;margin:0;padding:9px 14px;cursor:pointer;border:1px solid var(--line);border-radius:10px;white-space:nowrap">🖼 Tìm bằng ảnh<input type="file" id="vimg" accept="image/*" class="hide"></label>
    <button id="vgo" style="width:auto;margin:0;padding:9px 22px">Tìm</button>
    <button id="vstop" class="ghost hide" style="width:auto;margin:0;padding:9px 16px">Dừng</button></div>
   <div class="frow">
@@ -1792,6 +1808,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <label class="chk" title="Mỗi bình luận Apify tính phí như 1 video: 10 bình luận/video ≈ tốn gấp 11 lần"><input type="checkbox" id="vcmt"> Lấy bình luận hỏi mua (tốn gấp ~11 lần)</label>
    <span class="muted" id="vzh"></span>
   </div>
+  <div id="vimgbox" class="hide" style="display:flex;gap:12px;align-items:center;margin-top:10px"></div>
   <div id="vprog" class="vprog hide"></div>
   <div class="muted" id="vmsg" style="margin-top:8px">Mỗi lần tìm dùng tín dụng Apify (nhiều video hơn = tốn hơn). Kết quả lần tìm gần nhất được giữ lại khi mở lại app.</div>
  </section>
@@ -1799,7 +1816,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="frow" style="margin-top:0"><label class="chk"><input type="checkbox" id="vall"> <b id="vcount">0 video</b></label>
    <input id="vtopn" type="number" min="1" value="10" class="sm" style="width:70px"><button class="ghost sm" id="vtop" style="width:auto;margin:0;padding:6px 12px">Chọn video đầu</button>
    <span class="muted" id="vwhen" style="margin-left:auto"></span></div>
-  <div class="frow"><span class="flab">Sắp theo</span><span class="chips" data-g="sort"><b data-v="views" class="on">View nhiều nhất</b><b data-v="vpd">View/ngày</b><b data-v="new">Mới nhất</b><b data-v="intent">Nhiều người hỏi mua</b></span></div>
+  <div class="frow"><span class="flab">Sắp theo</span><span class="chips" data-g="sort"><b data-v="sim" id="vsortsim" class="hide">Giống ảnh nhất</b><b data-v="views" class="on">View nhiều nhất</b><b data-v="vpd">View/ngày</b><b data-v="new">Mới nhất</b><b data-v="intent">Nhiều người hỏi mua</b></span></div>
   <div class="frow"><span class="flab">View tối thiểu</span><span class="chips" data-g="minv"><b data-v="0" class="on">Tất cả</b><b data-v="10000">≥ 10k</b><b data-v="100000">≥ 100k</b><b data-v="1000000">≥ 1tr</b></span>
    <span class="flab">Nền tảng</span><span class="chips" data-g="plat"><b data-v="" class="on">Tất cả</b><b data-v="tiktok_vn">TikTok</b><b data-v="douyin">Douyin</b></span>
    <label class="chk" style="margin-left:8px"><input type="checkbox" id="vhide"> Ẩn video đã phân tích</label></div>
@@ -2492,7 +2509,7 @@ document.querySelectorAll(".chips").forEach(g=>g.addEventListener("click",e=>{co
   g.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));V[g.dataset.g]=g.dataset.g==="minv"?+b.dataset.v:b.dataset.v;renderV()}));
 $("vhide").onchange=renderV;
 function visible(){let c=V.cards.filter(x=>(x.views||0)>=V.minv&&(!V.plat||x.platform===V.plat)&&!($("vhide").checked&&x.product));
-  const key={views:x=>x.views||0,vpd:x=>x.views_per_day||0,new:x=>-(x.age_days??1e9),intent:x=>(x.intent||0)*1e9+(x.views||0)}[V.sort];
+  const key={sim:x=>(x.sim??-1)*1e12+(x.views||0),views:x=>x.views||0,vpd:x=>x.views_per_day||0,new:x=>-(x.age_days??1e9),intent:x=>(x.intent||0)*1e9+(x.views||0)}[V.sort];
   return c.sort((a,b)=>key(b)-key(a))}
 function hotCut(){const v=V.cards.map(x=>x.views_per_day||0).sort((a,b)=>b-a);return Math.max(v[Math.floor(v.length/4)]||0,5000)}
 function renderV(){const list=visible(),hot=hotCut();
@@ -2502,6 +2519,7 @@ function renderV(){const list=visible(),hot=hotCut();
    <a class="vth" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="Mở video">
     <div class="ph">${x.platform==="douyin"?"Douyin":"TikTok"}</div>${x.cover?`<img src="${esc(x.cover)}" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()">`:""}
     ${(x.views_per_day||0)>=hot?'<span class="hot">🔥 Tăng nhanh</span>':""}
+    ${x.sim!=null?`<span class="simb ${x.sim>=80?"hi":x.sim>=55?"mid":""}" title="${esc(x.sim_why||"")}">Giống ảnh ${x.sim}%</span>`:""}
     <input type="checkbox" ${V.sel.has(x.id)?"checked":""} onclick="event.stopPropagation()" onchange="toggleV('${esc(x.id)}',this.checked)">
     <span class="pf">${x.platform==="douyin"?"Douyin":"TikTok"}</span>${x.duration?`<span class="du">${dur(x.duration)}</span>`:""}</a>
    <div class="vb"><div class="vcap" title="${esc(x.caption)}">${esc(x.caption||"(không có mô tả)")}</div>
@@ -2519,8 +2537,11 @@ function updSel(){$("vsel").textContent=`${V.sel.size} video đã chọn`;$("van
   $("vana").textContent=V.sel.size?`Phân tích sản phẩm từ ${V.sel.size} video đã chọn`:"Phân tích sản phẩm từ video đã chọn"}
 async function loadV(){const r=await (await fetch("/api/videos")).json();
   if(r.cards){const ids=new Set(r.cards.map(c=>c.id));V.cards=r.cards;[...V.sel].forEach(i=>{if(!ids.has(i))V.sel.delete(i)})}
-  if(r.keyword&&!$("vkw").value)$("vkw").value=r.keyword;
-  $("vwhen").textContent=r.searched_at?`Tìm "${r.keyword}" lúc ${r.searched_at}`:"";$("vzh").textContent=r.zh?`Douyin tìm bằng: ${r.zh}`:"";
+  if(r.keyword&&!$("vkw").value&&!r.by_image)$("vkw").value=r.keyword;
+  $("vsortsim").classList.toggle("hide",!r.by_image);
+  if(r.by_image&&!r.running&&V.lastImg!==r.searched_at){V.lastImg=r.searched_at;V.sort="sim";document.querySelectorAll('.chips[data-g="sort"] b').forEach(x=>x.classList.toggle("on",x.dataset.v==="sim"))}
+  if(!r.by_image&&V.sort==="sim"){V.sort="views";document.querySelectorAll('.chips[data-g="sort"] b').forEach(x=>x.classList.toggle("on",x.dataset.v==="views"))}
+  $("vwhen").innerHTML=r.searched_at?(r.by_image?`${r.image?`<img src="${r.image}" style="width:34px;height:34px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:6px">`:""}Tìm bằng ảnh: <b>${esc(r.keyword)}</b>${r.desc&&r.desc.vi?` (${esc(r.desc.vi.join(", "))})`:""} lúc ${esc(r.searched_at)}${r.rank_error?` · <span class="LỖI">chưa so được ảnh: ${esc(r.rank_error)}</span>`:""}`:`Tìm "${esc(r.keyword)}" lúc ${esc(r.searched_at)}`):"";$("vzh").textContent=r.zh?`Douyin tìm bằng: ${r.zh}`:"";
   const errs=(r.logs||[]).filter(e=>e.result!=="OK");
   const pl=Object.entries(r.platforms||{});
   $("vprog").classList.toggle("hide",!r.running||!pl.length);
@@ -2532,11 +2553,24 @@ async function loadV(){const r=await (await fetch("/api/videos")).json();
     "Mỗi lần tìm dùng tín dụng Apify (nhiều video hơn = tốn hơn). Kết quả lần tìm gần nhất được giữ lại khi mở lại app.";
   $("vgo").disabled=!!r.running;$("vgo").textContent=r.running?"Đang tìm…":"Tìm";
   renderV();if(!r.running){clearInterval(V.timer);V.timer=null}}
-$("vgo").onclick=async()=>{const kw=$("vkw").value.trim();if(!kw){alert("Nhập từ khóa");return}
+V.img="";
+function vImgShow(){const b=$("vimgbox");if(!V.img){b.classList.add("hide");b.innerHTML="";$("vgo").textContent="Tìm";$("vkw").placeholder="Nhập từ khóa tiếng Việt, vd: túi kẹp nách, túi tote canvas…";return}
+  b.classList.remove("hide");b.innerHTML=`<img src="${V.img}" style="width:72px;height:72px;object-fit:cover;border-radius:10px;border:1px solid var(--line)">
+   <div><b>Tìm video bằng ảnh này</b><div class="muted">AI nhận diện sản phẩm → tìm video TikTok/Douyin → so ảnh bìa với ảnh của bạn và xếp video giống nhất lên đầu. Ô từ khóa (nếu điền) dùng làm gợi ý.</div></div>
+   <button class="ghost sm" style="width:auto;margin:0 0 0 auto;padding:6px 12px" onclick="V.img='';vImgShow()">✕ Bỏ ảnh</button>`;
+  $("vgo").textContent="Tìm bằng ảnh";$("vkw").placeholder="(Không bắt buộc) gợi ý thêm, vd: túi đựng giày du lịch"}
+function vImgFile(f){if(!f||!f.type.startsWith("image/"))return;if(f.size>12e6){alert("Ảnh quá lớn (tối đa 12MB)");return}
+  const r=new FileReader();r.onload=()=>{V.img=r.result;vImgShow()};r.readAsDataURL(f)}
+$("vimg").onchange=e=>{vImgFile(e.target.files[0]);e.target.value=""};
+document.addEventListener("paste",e=>{if($("v_vid").classList.contains("hide"))return;const it=[...(e.clipboardData||{}).items||[]].find(x=>x.type.startsWith("image/"));
+  if(it){e.preventDefault();vImgFile(it.getAsFile())}});
+$("v_vid").addEventListener("dragover",e=>{if([...e.dataTransfer.items].some(x=>x.type.startsWith("image/")))e.preventDefault()});
+$("v_vid").addEventListener("drop",e=>{const f=[...e.dataTransfer.files].find(x=>x.type.startsWith("image/"));if(f){e.preventDefault();vImgFile(f)}});
+$("vgo").onclick=async()=>{const kw=$("vkw").value.trim();if(!kw&&!V.img){alert("Nhập từ khóa hoặc chọn ảnh");return}
   if(!S.user){$("namebox").classList.remove("hide");return}
   const plats=[];if($("vtt").checked)plats.push("tiktok_vn");if($("vdy").checked)plats.push("douyin");if(!plats.length){alert("Chọn ít nhất một nền tảng");return}
   const days=+$("vdays").value,t=new Date();
-  const r=await post("/api/videos/search",{keyword:kw,platforms:plats,days_back:days,limit:+$("vlim").value,comments:$("vcmt").checked?10:0,
+  const r=await post("/api/videos/search",{keyword:kw,image:V.img||undefined,platforms:plats,days_back:days,limit:+$("vlim").value,comments:$("vcmt").checked?10:0,
     date_from:iso(new Date(t.getTime()-(days-1)*864e5)),date_to:iso(t)});
   if(!r.ok){alert((await r.json()).error);return}
   V.sel.clear();loadV();clearInterval(V.timer);V.timer=setInterval(loadV,2500)};
