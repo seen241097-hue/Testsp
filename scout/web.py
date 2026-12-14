@@ -2102,7 +2102,8 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  </section>
  <section id="ad_alert" class="adsec hide"><div class="card">
   <h2>Cảnh báo tự động</h2><div class="muted">App kiểm tra quảng cáo đang chạy hôm nay theo chu kỳ (khi app đang mở), ghi cảnh báo và gửi về Telegram (nếu đã liên kết ở Thông báo Telegram); bật "tự tắt" để app tạm dừng quảng cáo vượt ngưỡng. Phần dưới đây là <b>ngưỡng chung</b> cho mọi quảng cáo.</div>
-  <label class="chk"><input type="checkbox" id="al_on"> Bật cảnh báo</label>
+  <label class="chk"><input type="checkbox" id="al_on"> Bật cảnh báo <span class="muted">(phải tích ô này thì app mới tự kiểm tra theo chu kỳ)</span></label>
+  <div id="al_offwarn" class="hide" style="color:#f5c26b;margin:4px 0 8px">⚠ Cảnh báo đang TẮT – app sẽ không tự kiểm tra hay gửi Telegram. Tích "Bật cảnh báo" rồi bấm Lưu.</div>
   <div class="agset" style="max-width:820px">
    <div><label>Kiểm tra mỗi (phút)</label><input id="al_int" type="number" min="10"></div>
    <div><label>Giá mỗi tin nhắn tối đa (0 = bỏ qua)</label><input id="al_cpm" type="number" min="0"></div>
@@ -3596,6 +3597,8 @@ function renderAlerts(){const a=(A.cfg||{}).alerts;if(!a)return;$("al_on").check
   const watch=new Set((a.accounts||[]).map(x=>x.id));const list=A.accounts.length?A.accounts:(a.accounts||[]);
   $("al_accs").innerHTML=list.map(x=>`<label class="chk" style="margin:2px 14px 2px 0;display:inline-flex"><input type="checkbox" class="al_acc" value="${esc(x.id)}" data-name="${esc(x.name)}" data-cur="${esc(x.currency||"VND")}" ${watch.has(x.id)?"checked":""}> ${esc(x.name)}</label>`).join("")||"Chưa có.";
   A.rules=(a.rules||[]).map(r=>({...r}));renderRules();
+  $("al_offwarn").classList.toggle("hide",!!a.enabled||!((a.rules||[]).length||a.max_cost_per_message||a.no_message_spend||a.max_daily_spend));
+  if(!a.enabled&&!(a.accounts||[]).length)$("al_offwarn").classList.add("hide");
   $("al_last").textContent=A.cfg.last_check?"Lần kiểm tra gần nhất: "+A.cfg.last_check:"";
   $("al_log").innerHTML=(A.cfg.events||[]).map(e=>`<div class="${esc(e.level.split(" ")[0])}">${esc(e.time)} · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có.</div>'}
 const RF=[["max_cost_per_message","Giá mỗi tin nhắn tối đa"],["no_message_spend","Tiêu bao nhiêu mà chưa có tin nhắn"],
@@ -3618,6 +3621,8 @@ window.alAll=on=>document.querySelectorAll(".al_acc").forEach(x=>x.checked=on);
 $("al_radd").onclick=()=>{const gs=A.groups.length?A.groups:((A.cfg||{}).groups||[]);if(!gs.length){alert("Chưa có nhóm chiến dịch. Vào tab Chiến dịch → gõ chữ trong tên chiến dịch vào ô tìm → ＋ Lưu nhóm từ ô tìm.");return}
   A.rules=A.rules||[];A.rules.push({on:true,group:gs[0].name,name:"Nhóm "+gs[0].name,telegram:true,auto_pause:false});renderRules()};
 $("al_save").onclick=async()=>{const accs=[...document.querySelectorAll(".al_acc:checked")].map(x=>({id:x.value,name:x.dataset.name,currency:x.dataset.cur}));
+  if(!$("al_on").checked&&((A.rules||[]).length||+$("al_cpm").value||+$("al_nomsg").value||+$("al_day").value)&&confirm("Ô \"Bật cảnh báo\" đang tắt nên app sẽ KHÔNG tự kiểm tra. Bật luôn?"))$("al_on").checked=true;
+  if($("al_on").checked&&!accs.length){alert("Chưa tích tài khoản QC nào để theo dõi");return}
   try{await adpost("alerts",{enabled:$("al_on").checked,interval_min:$("al_int").value,max_cost_per_message:$("al_cpm").value,no_message_spend:$("al_nomsg").value,
    max_daily_spend:$("al_day").value,auto_pause:$("al_auto").checked,accounts:accs,rules:A.rules||[]});A.cfg=await (await fetch("/api/ads")).json();renderAlerts();alert("Đã lưu")}catch(e){alert(e.message)}};
 $("al_now").onclick=async()=>{$("al_last").textContent="Đang kiểm tra…";try{const j=await adpost("check");A.cfg=await (await fetch("/api/ads")).json();renderAlerts();

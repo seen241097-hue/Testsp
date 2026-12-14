@@ -524,3 +524,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.89 – Sửa "not found" khi Thêm tài khoản Facebook; nhập cấu hình hiện đăng nhập ngay
 - Nút "＋ Thêm tài khoản Facebook" báo "not found" (mất dòng xử lý từ bản 09/12) → đã sửa; thêm kiểm thử tự động: mọi nút gọi máy chủ đều phải có xử lý.
 - Nhập cấu hình xong app đọc ngay danh sách tài khoản nhân viên trên Google Sheet và hiện màn hình đăng nhập (trước đây phải chờ hoặc mở lại app); không đọc được thì báo rõ lý do.
+
+## v1.3.90
+- Cảnh báo QC: hiện cảnh báo vàng khi đã đặt ngưỡng/quy tắc mà ô "Bật cảnh báo" đang tắt; bấm Lưu khi chưa bật thì app hỏi bật luôn; bật mà chưa chọn tài khoản thì báo.
