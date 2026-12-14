@@ -1,0 +1,19 @@
+{
+ "alerts": {
+  "enabled": false,
+  "interval_min": 30,
+  "max_cost_per_message": 0,
+  "no_message_spend": 0,
+  "max_daily_spend": 0,
+  "auto_pause": false,
+  "accounts": []
+ },
+ "events": [
+  {
+   "time": "2026-12-14 08:40",
+   "level": "LỖI",
+   "text": "Facebook giới hạn đọc số liệu act_9 – nghỉ 5 phút"
+  }
+ ],
+ "created": []
+}

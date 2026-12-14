@@ -515,3 +515,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.87 – Cảnh báo theo lượt mua / hoàn tất đăng ký
 - Quy tắc cảnh báo của nhóm thêm: Giá mỗi lượt mua tối đa, Tiêu bao nhiêu mà chưa có lượt mua, Giá mỗi lượt hoàn tất đăng ký tối đa, Tiêu bao nhiêu mà chưa có lượt hoàn tất đăng ký (cũng gửi Telegram + tự tắt nếu bật).
+
+## v1.3.88 – Xử lý "Application request limit reached"
+- Đọc lại cùng bảng trong 90 giây → dùng số vừa đọc (chuyển cửa sổ, nhóm, chỉ số không gọi Facebook thêm). Nút Làm mới vẫn đọc mới.
+- Facebook báo giới hạn → app nghỉ đọc tài khoản đó 5 phút, trong lúc nghỉ vẫn hiện số lần đọc gần nhất (ghi rõ giờ) thay vì báo lỗi; cảnh báo QC bỏ qua tài khoản đang nghỉ và giãn 1,5 giây giữa các tài khoản.
+- Danh sách TKQC chỉ tự làm mới ngầm khi đã cũ hơn 6 giờ.

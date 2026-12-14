@@ -565,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"alerts": d["alerts"], "events": list(reversed(d["events"][-80:])),
                                     "created": list(reversed(d["created"][-30:])), "presets": PRESETS,
                                     "last_check": d.get("last_check", ""), "groups": d.get("groups", []),
-                                    "accounts": ads.cached_accounts(), "schedules": ads.schedules(),
+                                    "accounts": ads.cached_accounts(), "accounts_at": d.get("accounts_at", 0), "schedules": ads.schedules(),
                                     "cols_default": d.get("cols_default") or []})
         if self.path == "/api/agents":
             from .agents import service as ags
@@ -802,8 +802,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"accounts": ads.accounts()})
             if action == "objects":
                 level = body.get("level") if body.get("level") in ("campaigns", "adsets", "ads") else "campaigns"
-                return self._send(200, {"rows": ads.objects(body["act"], level, body.get("preset") or "today",
-                                                            body.get("currency") or "VND")})
+                rows, stale = ads.objects_ex(body["act"], level, body.get("preset") or "today",
+                                             body.get("currency") or "VND", force=bool(body.get("force")))
+                return self._send(200, {"rows": rows, "stale": stale})
             if action == "status":
                 return self._send(200, ads.set_status(body["act"], body["id"], bool(body.get("active"))))
             if action == "daily":
@@ -3420,7 +3421,7 @@ function curAcc(){return A.accounts.find(a=>a.id===A.act)||{}}
 async function adpost(a,b){const r=await post("/api/ads/"+a,b||{});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||"Lỗi");return j}
 async function adsOpen(){if(!$("ad_act").options.length||!A.presetsDone){const d=await (await fetch("/api/ads")).json();A.cfg=d;A.groups=d.groups||[];A.sch=d.schedules||[];setTimeout(renderSch,0);
    document.querySelector('.chips[data-g="adp"]').innerHTML=Object.entries(d.presets).map(([k,v])=>`<b data-v="${k}" class="${k===A.preset?"on":""}">${v}</b>`).join("");A.presetsDone=1;renderAlerts();winApply()}
-  if(!A.accounts.length&&A.cfg&&(A.cfg.accounts||[]).length){adsSetAccounts(A.cfg.accounts);if(!A.busy)adsConnect(true)}
+  if(!A.accounts.length&&A.cfg&&(A.cfg.accounts||[]).length){adsSetAccounts(A.cfg.accounts);if(!A.busy&&Date.now()/1000-(A.cfg.accounts_at||0)>6*3600)adsConnect(true)}
   renderWins();if(!A.accounts.length&&!A.busy)adsConnect();else if(A.act)adsLoad();renderNew()}
 function adsSetAccounts(list){A.accounts=list;
    $("ad_act").innerHTML=A.accounts.map(a=>`<option value="${esc(a.id)}">${esc(a.name)} · ${esc(a.currency)} · ${esc(a.status_vi)}${a.fb_account?" · "+esc(a.fb_account):""}</option>`).join("")||'<option value="">Không có tài khoản quảng cáo</option>';
@@ -3471,7 +3472,8 @@ async function adsLoad(){if(!A.act||CUR!=="ads"||NAV.ads.subs[CURSUB][0].startsW
   if(A.selKey!==A.act+"|"+A.level){A.sel.clear();A.selKey=A.act+"|"+A.level}
   const a=curAcc(),w=A.w,act=A.act;$("ad_rows").innerHTML='<tr><td colspan="14" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
   adsInfo();
-  try{const j=await adpost("objects",{act:A.act,level:A.level,preset:A.preset,currency:a.currency});
+  try{const j=await adpost("objects",{act:A.act,level:A.level,preset:A.preset,currency:a.currency,force:!!A.force});A.force=false;
+   if(j.stale)setTimeout(()=>{$("ad_info").innerHTML+=` · <span style="color:#f5c26b">⏸ Facebook đang giới hạn số lần đọc – đang hiện số lúc ${esc(j.stale)}, app tự đọc lại sau vài phút</span>`},0);
    A.cache[w]={k:act+"|"+A.preset+"|"+A.level,rows:j.rows};if(w!==A.w||act!==A.act)return;A.rows=j.rows;renderAds()}
   catch(e){$("ad_rows").innerHTML=`<tr><td colspan="14" class="LỖI">${esc(e.message)}</td></tr>`}}
 function renderAds(){const a=curAcc(),c=a.currency||"VND",q=$("ad_q").value.toLowerCase(),live=$("ad_live").checked;
@@ -3557,7 +3559,7 @@ window.adBudget=async(id,el)=>{const r=A.rows.find(x=>x.id===id);const v=+el.val
   try{await adpost("budget",{act:A.act,id,amount:v,currency:c});r.daily_budget=v;el.style.borderColor="var(--acc)"}catch(e){el.value=r.daily_budget;alert(e.message)}};
 document.querySelector('.chips[data-g="adp"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;A.preset=b.dataset.v;
   b.parentNode.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));winSave();adsLoad()});
-$("ad_act").onchange=()=>{A.act=$("ad_act").value;winSave();renderWins();adsLoad()};$("ad_conn").onclick=adsConnect;$("ad_ref").onclick=adsLoad;
+$("ad_act").onchange=()=>{A.act=$("ad_act").value;winSave();renderWins();adsLoad()};$("ad_conn").onclick=adsConnect;$("ad_ref").onclick=()=>{A.force=true;adsLoad()};
 for(const id of ["ad_q","ad_live"])$(id).addEventListener("input",()=>{winSave();renderAds()});
 $("ad_exp").onclick=async()=>{if(!A.rows.length){alert("Chưa có số liệu để xuất");return}
   try{const j=await adpost("export",{act_name:curAcc().name||A.act,level:A.level,preset:A.preset,rows:A.rows});alert("Đã ghi vào tab QUẢNG CÁO ("+(j.where.includes("Google")?"Google Sheets":"Excel")+")")}catch(e){alert(e.message)}};

@@ -193,13 +193,68 @@ def accounts() -> list[dict]:
     with _lock:
         d = load()
         d["accounts_cache"] = out
+        d["accounts_at"] = time.time()
         save(d)
     _sess_save()
     return out
 
 
+# Facebook giới hạn số lần đọc số liệu (lỗi 4 / 17 / 32 / 613 / 80000…): dùng lại số liệu vừa đọc, tạm nghỉ rồi đọc lại
+CACHE_S = 90              # đọc lại cùng 1 bảng trong 90 giây → dùng số vừa đọc
+COOL_S = 5 * 60           # bị giới hạn → nghỉ đọc tài khoản đó 5 phút
+_obj_cache: dict[tuple, tuple[float, list]] = {}
+_cool: dict[str, float] = {}
+
+
+def is_limit(e: Exception) -> bool:
+    c = getattr(e, "code", None)
+    return c in (4, 17, 32, 613) or (isinstance(c, int) and 80000 <= c <= 80014) or "request limit" in str(e).lower()
+
+
+class Limited(RuntimeError):
+    pass
+
+
+def _limited_msg(act: str) -> str:
+    left = max(1, int((_cool.get(act, 0) - time.time()) // 60) + 1)
+    return (f"Facebook đang tạm giới hạn số lần đọc số liệu của tài khoản này (gọi quá nhiều trong thời gian ngắn). "
+            f"App tự nghỉ và đọc lại sau khoảng {left} phút")
+
+
+def _cached_read(key: tuple, act: str, fn, force: bool = False):
+    """Trả về (dữ liệu, giờ đọc nếu là số cũ do đang bị giới hạn | '')."""
+    hit = _obj_cache.get(key)
+    now = time.time()
+    if hit and (now - hit[0] < CACHE_S and not force):
+        return hit[1], ""
+    if _cool.get(act, 0) > now:
+        if hit:
+            return hit[1], time.strftime("%H:%M", time.localtime(hit[0]))
+        raise Limited(_limited_msg(act))
+    try:
+        data = fn()
+    except Exception as e:  # noqa: BLE001
+        if not is_limit(e):
+            raise
+        _cool[act] = now + COOL_S
+        event(f"Facebook giới hạn đọc số liệu {act} – nghỉ {COOL_S // 60} phút", "LỖI")
+        if hit:
+            return hit[1], time.strftime("%H:%M", time.localtime(hit[0]))
+        raise Limited(_limited_msg(act)) from e
+    _obj_cache[key] = (now, data)
+    if len(_obj_cache) > 300:
+        for k in sorted(_obj_cache, key=lambda k: _obj_cache[k][0])[:100]:
+            _obj_cache.pop(k, None)
+    return data, ""
+
+
 def objects(act: str, level: str, preset: str, currency: str) -> list[dict]:
-    return _call(owner(act), lambda a: a.objects(act, level, preset, currency))
+    return objects_ex(act, level, preset, currency)[0]
+
+
+def objects_ex(act: str, level: str, preset: str, currency: str, force: bool = False):
+    return _cached_read(("obj", act, level, preset), act,
+                        lambda: _call(owner(act), lambda a: a.objects(act, level, preset, currency)), force)
 
 
 def daily(act: str, since: str, until: str, ids=None, level: str = "campaigns") -> list[dict]:
@@ -210,7 +265,9 @@ def daily(act: str, since: str, until: str, ids=None, level: str = "campaigns") 
         d0, d1 = d1, d0
     if (d1 - d0).days > 92:
         raise ValueError("Chọn tối đa 93 ngày")
-    rows = {r["date"]: r for r in _call(owner(act), lambda a: a.daily(act, d0.isoformat(), d1.isoformat(), ids, level))}
+    data, _ = _cached_read(("day", act, d0.isoformat(), d1.isoformat(), tuple(ids or ()), level), act,
+                           lambda: _call(owner(act), lambda a: a.daily(act, d0.isoformat(), d1.isoformat(), ids, level)))
+    rows = {r["date"]: r for r in data}
     from .api import parse_insights
     out, d = [], d0
     while d <= d1:
@@ -416,11 +473,15 @@ def check_alerts(now=None) -> list[str]:
     for act in a.get("accounts") or []:
         try:
             uid = owner(act["id"])
-            rows = _call(uid, lambda api: api.objects(act["id"], "ads", "today", act.get("currency", "VND")))
+            rows, _old = _cached_read(("obj", act["id"], "ads", "today"), act["id"],
+                                      lambda: _call(uid, lambda api: api.objects(act["id"], "ads", "today", act.get("currency", "VND"))))
             data[act["id"]] = (uid, rows, act)
+        except Limited:
+            continue                                      # đang bị giới hạn, lượt sau xét
         except Exception as e:  # noqa: BLE001
             event(f"Cảnh báo QC: không đọc được {act.get('name')}: {e}", "LỖI")
             continue
+        time.sleep(1.5)                                   # giãn các lần đọc giữa nhiều tài khoản
         total = sum(r["spend"] for r in rows)
         if a.get("max_daily_spend") and total > a["max_daily_spend"]:
             m = f"{act.get('name')}: đã tiêu {total:,.0f} hôm nay, vượt {a['max_daily_spend']:,.0f}"

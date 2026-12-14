@@ -313,3 +313,29 @@ class TestExtraMetrics(unittest.TestCase):
                                     "action_values": [{"action_type": "offsite_conversion.fb_pixel_purchase", "value": "500000"}]})
         self.assertEqual((r["outbound_clicks"], r["cost_per_outbound"], r["registrations"], r["cost_per_registration"], r["roas"]),
                          (40, 2500, 4, 25000, 5.0))
+
+
+class TestLimit(unittest.TestCase):
+    def test_rate_limit_serves_cached_then_cools_down(self):
+        import time as _t
+        ads._obj_cache.clear(); ads._cool.clear()
+        calls = []
+
+        def ok():
+            calls.append(1)
+            return [{"id": "C1"}]
+
+        def lim():
+            calls.append(1)
+            raise ads.GraphError("Application request limit reached", 4, 1504022)
+        self.assertEqual(ads._cached_read(("obj", "act_9", "c", "t"), "act_9", ok)[1], "")
+        self.assertEqual(ads._cached_read(("obj", "act_9", "c", "t"), "act_9", lim)[1], "")      # < 90 giây: dùng số vừa đọc
+        rows, stale = ads._cached_read(("obj", "act_9", "c", "t"), "act_9", lim, force=True)    # bị giới hạn → số cũ
+        self.assertTrue(stale and rows == [{"id": "C1"}])
+        n = len(calls)
+        ads._cached_read(("obj", "act_9", "c", "t"), "act_9", lim, force=True)                  # đang nghỉ → không gọi
+        self.assertEqual(len(calls), n)
+        with self.assertRaises(ads.Limited):
+            ads._cached_read(("obj", "act_9", "x", "t"), "act_9", ok)
+        ads._cool["act_9"] = _t.time() - 1
+        self.assertEqual(ads._cached_read(("obj", "act_9", "x", "t"), "act_9", ok)[1], "")
