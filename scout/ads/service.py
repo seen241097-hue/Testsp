@@ -202,6 +202,23 @@ def objects(act: str, level: str, preset: str, currency: str) -> list[dict]:
     return _call(owner(act), lambda a: a.objects(act, level, preset, currency))
 
 
+def daily(act: str, since: str, until: str, ids=None, level: str = "campaigns") -> list[dict]:
+    """Từng ngày trong khoảng; ngày không chi tiêu vẫn có dòng (số 0)."""
+    from datetime import date, timedelta
+    d0, d1 = date.fromisoformat(since), date.fromisoformat(until)
+    if d1 < d0:
+        d0, d1 = d1, d0
+    if (d1 - d0).days > 92:
+        raise ValueError("Chọn tối đa 93 ngày")
+    rows = {r["date"]: r for r in _call(owner(act), lambda a: a.daily(act, d0.isoformat(), d1.isoformat(), ids, level))}
+    from .api import parse_insights
+    out, d = [], d0
+    while d <= d1:
+        out.append(rows.get(d.isoformat()) or {"date": d.isoformat(), **parse_insights({})})
+        d += timedelta(days=1)
+    return out
+
+
 def set_status(act: str, obj_id: str, active: bool) -> dict:
     res = _call(owner(act), lambda a: a.set_status(obj_id, active))
     event(f"{'Bật' if active else 'Tắt'} {obj_id} ({act})")

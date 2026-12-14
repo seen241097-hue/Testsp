@@ -504,3 +504,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.84 – Chọn nhiều chiến dịch + hẹn giờ bật/tắt
 - Trình quản lý QC: cột ô chọn từng chiến dịch/nhóm QC/quảng cáo + chọn tất cả mục đang hiện. Thanh thao tác: Bật ngay / Tắt ngay cho cả loạt, hoặc chọn ngày giờ → ⏰ Hẹn bật / ⏰ Hẹn tắt.
 - Bảng "Lịch hẹn bật / tắt": giờ hẹn, việc, mục, tài khoản, người hẹn, kết quả, nút Huỷ; mục có lịch hiện nhãn ⏰ ngay trong bảng. Tới giờ app bật/tắt trên Facebook và báo Telegram. Cần để máy + app mở lúc tới giờ (mở trễ quá 12 giờ thì bỏ qua).
+
+## v1.3.85 – Số liệu từng ngày
+- Trình quản lý QC → "📅 Số liệu từng ngày": Tháng này / Tháng trước / 7 / 30 ngày / chọn ngày (tối đa 93 ngày). Mỗi ngày: chi tiêu (kèm thanh so sánh), hiển thị, CPM, CTR, nhấp, tin nhắn, giá/tin nhắn, đơn, giá/đơn; dòng tổng + trung bình/ngày; cuối tuần tô khác màu.
+- Phạm vi tự theo: mục đang tích chọn → nhóm đang chọn → cả tài khoản (hoặc chọn "Cả tài khoản").

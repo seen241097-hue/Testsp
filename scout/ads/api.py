@@ -130,6 +130,20 @@ class AdsAPI:
                  "post_id": v.get("post_id", ""), "length": v.get("length")} for v in d.get("data", [])]
 
     # ---------------------------------------------------------------- sửa
+    def daily(self, account_id: str, since: str, until: str, ids: list[str] | None = None, level: str = "campaigns") -> list[dict]:
+        """Số liệu từng ngày (since..until, YYYY-MM-DD) của cả tài khoản, hoặc chỉ các mục `ids` (cùng cấp `level`)."""
+        import json as _json
+        params = {"fields": INSIGHT_FIELDS.replace(",cost_per_action_type", "") + ",date_start",
+                  "time_range": _json.dumps({"since": since, "until": until}), "time_increment": "1", "limit": "100"}
+        if ids:
+            field = {"campaigns": "campaign.id", "adsets": "adset.id", "ads": "ad.id"}.get(level, "campaign.id")
+            params["filtering"] = _json.dumps([{"field": field, "operator": "IN", "value": list(ids)[:500]}])
+        rows = self._all(f"{account_id}/insights", **params)
+        out = []
+        for r in rows:
+            out.append({"date": r.get("date_start", ""), **parse_insights(r)})
+        return sorted(out, key=lambda x: x["date"])
+
     def set_status(self, obj_id: str, active: bool) -> dict:
         return self._post(obj_id, status="ACTIVE" if active else "PAUSED")
 

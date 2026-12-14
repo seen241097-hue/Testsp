@@ -260,3 +260,28 @@ class TestSessionTransport(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDaily(unittest.TestCase):
+    def test_daily_fills_missing_days_and_filters(self):
+        seen = {}
+
+        def t(method, url, params=None, data=None, headers=None, timeout=120, opener=None):
+            seen.update(params or {})
+            return {"data": [{"date_start": "2026-12-02", "spend": "50000", "impressions": "400",
+                              "actions": [{"action_type": "onsite_conversion.messaging_conversation_started_7d", "value": "5"}]}]}
+        a = ads_api.AdsAPI("TOK", t)
+        rows = a.daily("act_1", "2026-12-01", "2026-12-03", ["C1"], "campaigns")
+        self.assertEqual(rows[0]["cost_per_message"], 10000)
+        self.assertEqual(seen["time_increment"], "1")
+        self.assertIn('"campaign.id"', seen["filtering"])
+        ads._api_factory = lambda tok: ads_api.AdsAPI(tok, t)
+        ads._token_getter = lambda uid: "TOK"
+        ads._act_owner["act_1"] = "U1"
+        try:
+            d = ads.daily("act_1", "2026-12-01", "2026-12-03")
+            self.assertEqual([x["date"] for x in d], ["2026-12-01", "2026-12-02", "2026-12-03"])
+            self.assertEqual((d[0]["spend"], d[1]["spend"]), (0, 50000))
+        finally:
+            ads._api_factory, ads._token_getter = ads_api.AdsAPI, None
+            ads._act_owner.clear()

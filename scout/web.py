@@ -805,6 +805,9 @@ class Handler(BaseHTTPRequestHandler):
                                                             body.get("currency") or "VND")})
             if action == "status":
                 return self._send(200, ads.set_status(body["act"], body["id"], bool(body.get("active"))))
+            if action == "daily":
+                return self._send(200, {"days": ads.daily(body["act"], str(body.get("since")), str(body.get("until")),
+                                                          body.get("ids") or None, body.get("level") or "campaigns")})
             if action == "status_many":
                 res = {}
                 for oid in (body.get("ids") or [])[:200]:
@@ -1627,6 +1630,7 @@ th{color:var(--mute)}td,th{border-color:var(--line)}.y{background:#16422c}.n{bac
 .grow>span:not(.pav){flex:1}.grow a{cursor:pointer;color:var(--bad)}.grow input{width:auto;margin:0}.gchip{display:inline-block;padding:4px 12px;border-radius:99px;background:#2a2d33;cursor:pointer;font-weight:500;font-size:13px}
 .gchip.on{background:var(--acc);color:#08160f}.gchip small{opacity:.7}a[onclick]{cursor:pointer}
 .tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:14px}
+.dbar{height:10px;background:var(--acc);border-radius:3px;min-width:1px}.dwk td{background:rgba(255,255,255,.025)}
 .alrule{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-top:10px}.alrule .agset{grid-template-columns:repeat(3,minmax(0,1fr))}
 tr.adtot td{font-weight:700;background:rgba(62,207,142,.08);border-bottom:2px solid var(--line);position:sticky;top:0}
 .chips b small{opacity:.75;font-weight:400;margin-left:4px}.chips b .x{margin-left:6px;opacity:.6}.chips b .x:hover{opacity:1}.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
@@ -2040,6 +2044,14 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="muted" id="ad_info" style="margin-top:6px">App dùng phiên đăng nhập Facebook trong Acc FB để đọc Trình quản lý quảng cáo – lần đầu mất khoảng 30 giây.</div></div>
  <section id="ad_list" class="adsec">
   <div class="tiles" id="ad_tiles"></div>
+  <div class="card" style="margin-top:14px"><div class="frow" style="margin-top:0;align-items:center">
+   <h3 style="margin:0">📅 Số liệu từng ngày</h3>
+   <span class="chips" data-g="addr"><b class="on" data-v="this_month">Tháng này</b><b data-v="last_month">Tháng trước</b><b data-v="7">7 ngày</b><b data-v="30">30 ngày</b><b data-v="custom">Chọn ngày</b></span>
+   <span id="ad_drc" class="hide"><input type="date" id="ad_d0" style="width:auto;margin:0"> → <input type="date" id="ad_d1" style="width:auto;margin:0"></span>
+   <select id="ad_dscope" style="width:auto;margin:0"><option value="auto">Theo mục đang chọn / nhóm / cả tài khoản</option><option value="all">Cả tài khoản</option></select>
+   <button class="sm" id="ad_dgo" style="width:auto;margin:0;padding:6px 16px">Xem</button>
+   <button class="ghost sm hide" id="ad_dhide" style="width:auto;margin:0 0 0 auto;padding:6px 12px">Thu gọn</button></div>
+   <div id="ad_daily" class="muted" style="margin-top:8px">Bấm <b>Xem</b> để xem chi tiêu, tin nhắn, giá mỗi tin nhắn… của từng ngày.</div></div>
   <div class="card" style="margin-top:14px"><div class="frow" style="margin-top:0"><input id="ad_q" placeholder="Tìm theo tên…" style="max-width:260px">
    <label class="chk" style="margin:0"><input type="checkbox" id="ad_live"> Chỉ đang chạy</label><span class="muted" id="ad_cnt" style="margin-left:auto"></span></div>
    <div class="frow" style="align-items:center"><span class="flab">Nhóm</span><span class="chips" id="ad_grps"></span>
@@ -3434,6 +3446,35 @@ function renderAds(){const a=curAcc(),c=a.currency||"VND",q=$("ad_q").value.toLo
    <td class="num">${money(r.spend,c)}</td><td class="num">${money(r.impressions)}</td><td class="num">${money(r.cpm,c)}</td><td class="num">${(+r.ctr||0).toFixed(2)}%</td><td class="num">${money(r.clicks)}</td>
    <td class="num"><b>${money(r.messages)}</b></td><td class="num">${money(r.cost_per_message,c)}</td><td class="num">${money(r.purchases)}</td><td class="num">${money(r.cost_per_purchase,c)}</td></tr>`).join("")
    ||'<tr><td colspan="14" class="muted" style="text-align:center;padding:30px">Không có mục nào trong khoảng thời gian này.</td></tr>';}
+A.dr="this_month";
+document.querySelector('.chips[data-g="addr"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;A.dr=b.dataset.v;
+  b.parentNode.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));$("ad_drc").classList.toggle("hide",A.dr!=="custom");if(A.dr!=="custom")adDaily()});
+const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+function drange(){const t=new Date();t.setHours(0,0,0,0);
+  if(A.dr==="this_month")return [ymd(new Date(t.getFullYear(),t.getMonth(),1)),ymd(t)];
+  if(A.dr==="last_month")return [ymd(new Date(t.getFullYear(),t.getMonth()-1,1)),ymd(new Date(t.getFullYear(),t.getMonth(),0))];
+  if(A.dr==="custom")return [$("ad_d0").value,$("ad_d1").value];
+  const n=+A.dr;return [ymd(new Date(t.getTime()-(n-1)*864e5)),ymd(t)]}
+async function adDaily(){if(!A.act)return;const [since,until]=drange();if(!since||!until){alert("Chọn ngày bắt đầu và kết thúc");return}
+  let ids=null,label="cả tài khoản";
+  if($("ad_dscope").value==="auto"){const g=A.groups.find(x=>x.name===A.grp);
+    if(A.sel.size){ids=[...A.sel];label=`${ids.length} mục đang tích chọn`}
+    else if(g){ids=A.rows.filter(r=>grpMatch(r,g)).map(r=>r.id);label=`nhóm ${g.name} (${ids.length} mục)`;if(!ids.length){$("ad_daily").innerHTML=`<span class="muted">Nhóm ${esc(g.name)} không có mục nào ở danh sách hiện tại.</span>`;return}}}
+  const c=curAcc().currency||"VND";$("ad_daily").innerHTML='<span class="muted">Đang tải số liệu từng ngày…</span>';
+  try{const j=await adpost("daily",{act:A.act,since,until,ids,level:A.level});const D=j.days;
+   const S=k=>D.reduce((s,r)=>s+(+r[k]||0),0),sp=S("spend"),imp=S("impressions"),clk=S("clicks"),msg=S("messages"),pur=S("purchases");
+   const mx=Math.max(1,...D.map(r=>+r.spend||0));const WD=["CN","T2","T3","T4","T5","T6","T7"];
+   const dd=x=>{const d=new Date(x+"T00:00:00");return `${WD[d.getDay()]} ${x.slice(8,10)}/${x.slice(5,7)}`};
+   $("ad_daily").classList.remove("muted");$("ad_dhide").classList.remove("hide");
+   $("ad_daily").innerHTML=`<div class="muted" style="margin-bottom:6px">${esc(since.split("-").reverse().join("/"))} → ${esc(until.split("-").reverse().join("/"))} · ${esc(label)}</div>
+   <div class="tbl"><table><thead><tr><th>Ngày</th><th style="width:22%">Chi tiêu</th><th class="num">Chi tiêu</th><th class="num">Hiển thị</th><th class="num">CPM</th><th class="num">CTR</th><th class="num">Nhấp</th><th class="num">Tin nhắn</th><th class="num">Giá/tin nhắn</th><th class="num">Đơn</th><th class="num">Giá/đơn</th></tr></thead><tbody>
+   <tr class="adtot"><td>Tổng ${D.length} ngày</td><td class="muted">TB ${money(sp/Math.max(1,D.length),c)}/ngày</td><td class="num">${money(sp,c)}</td><td class="num">${money(imp)}</td><td class="num">${imp?money(sp/imp*1000,c):"—"}</td><td class="num">${imp?(clk/imp*100).toFixed(2)+"%":"—"}</td><td class="num">${money(clk)}</td><td class="num">${money(msg)}</td><td class="num">${msg?money(sp/msg,c):"—"}</td><td class="num">${money(pur)}</td><td class="num">${pur?money(sp/pur,c):"—"}</td></tr>
+   ${D.slice().reverse().map(r=>{const w=new Date(r.date+"T00:00:00").getDay();return `<tr class="${w===0||w===6?"dwk":""}"><td>${dd(r.date)}</td><td><div class="dbar" style="width:${(+r.spend||0)/mx*100}%"></div></td>
+    <td class="num">${money(r.spend,c)}</td><td class="num">${money(r.impressions)}</td><td class="num">${r.impressions?money(r.cpm,c):"—"}</td><td class="num">${r.impressions?(+r.ctr||0).toFixed(2)+"%":"—"}</td><td class="num">${money(r.clicks)}</td>
+    <td class="num"><b>${money(r.messages)}</b></td><td class="num">${money(r.cost_per_message,c)}</td><td class="num">${money(r.purchases)}</td><td class="num">${money(r.cost_per_purchase,c)}</td></tr>`}).join("")}</tbody></table></div>`}
+  catch(e){$("ad_daily").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}}
+$("ad_dgo").onclick=adDaily;
+$("ad_dhide").onclick=()=>{$("ad_daily").innerHTML='Bấm <b>Xem</b> để xem lại số liệu từng ngày.';$("ad_daily").classList.add("muted");$("ad_dhide").classList.add("hide")};
 A.sel=new Set();A.sch=[];
 function adSelBar(){const n=A.sel.size;$("ad_bulk").classList.toggle("hide",!n);$("ad_selcnt").textContent=`Đã chọn ${n} mục`;
   const sh=A.shown||[];$("ad_all").checked=sh.length>0&&sh.every(id=>A.sel.has(id));$("ad_all").indeterminate=!$("ad_all").checked&&sh.some(id=>A.sel.has(id))}
