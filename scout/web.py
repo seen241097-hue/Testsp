@@ -1425,7 +1425,16 @@ def export_config() -> dict:
         "format": "productscout-config", "version": 1, "created_by": os.environ.get("SCOUT_USER", ""),
         "values": {k: os.environ.get(k, "") for k in SHARED_KEYS if os.environ.get(k)},
         "service_account_json": sa.read_text(encoding="utf-8") if sa and sa.exists() else "",
+        "telegram_bot_token": _tg_token_for_export(),
     }
+
+
+def _tg_token_for_export() -> str:
+    try:
+        from .facebook import service as fbs
+        return (fbs.store().data["settings"].get("tg_token") or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def import_config(content: str) -> None:
@@ -1442,6 +1451,15 @@ def import_config(content: str) -> None:
         (d / "service_account.json").write_text(sa, encoding="utf-8")
         values["GOOGLE_SERVICE_ACCOUNT_FILE"] = "secrets/service_account.json"
     save_env(values)
+    tok = str(data.get("telegram_bot_token") or "").strip()
+    if tok:                                         # dùng chung bot của quản lý – máy này liên kết Telegram riêng
+        try:
+            from .facebook import service as fbs
+            tg = fbs.telegram()
+            if tg.token() != tok:
+                tg.set_token(tok)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _sheet_id(v: str | None) -> str | None:
@@ -2319,7 +2337,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="note">Khóa được lưu trên máy này tại <span id="ddir"></span> (file .env), không gửi đi đâu ngoài nhà cung cấp tương ứng.</div>
   <h2 style="margin-top:18px">Dùng chung cho nhân viên</h2>
   <p class="muted">Người quản lý bấm <b>Xuất cấu hình</b> → gửi file cho nhân viên qua kênh riêng tư. Nhân viên mở MKT-TALLC → Cài đặt → <b>Nhập cấu hình</b> → nhập tên của mình là dùng được, kết quả đổ chung về một Google Sheets.</p>
-  <div class="note" style="background:#fef0c7">File cấu hình chứa toàn bộ khóa (Apify, AI, Google). Chỉ gửi cho người tin cậy, không đăng lên nhóm chat công khai.</div>
+  <div class="note" style="background:#fef0c7">File cấu hình chứa toàn bộ khóa (Apify, AI, Google, mã bot Telegram). Chỉ gửi cho người tin cậy, không đăng lên nhóm chat công khai. Nhân viên nhập xong dùng chung bot Telegram của anh – mỗi người chỉ cần bấm link liên kết Telegram của mình.</div>
   <div class="row"><button class="ghost" id="expc" style="width:auto;padding:8px 14px">Xuất cấu hình</button>
   <label class="ghost" style="margin:16px 0 0;padding:8px 14px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-weight:500">Nhập cấu hình<input type="file" id="impc" accept=".json" style="display:none"></label>
   <button class="ghost" id="chname" style="width:auto;padding:8px 14px">Đổi tên người dùng</button></div>
@@ -2423,6 +2441,7 @@ $("expc").onclick=async()=>{const j=await (await post("/api/export-config")).jso
 $("impc").onchange=async()=>{const f=$("impc").files[0];if(!f)return;const r=await post("/api/import-config",{content:await f.text()});const j=await r.json();
   $("impc").value="";if(!r.ok){$("impmsg").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
   showSettings(j.settings);$("mode").value="auto";$("impmsg").textContent="Đã nhập cấu hình.";
+  try{const t=await (await post("/api/fb/telegram/state",{})).json();if(t.link)$("impmsg").insertAdjacentHTML("afterend",`<div class="note" style="margin-top:8px">📨 Đã nhận bot Telegram <b>@${esc(t.bot)}</b> của quản lý. Liên kết Telegram của bạn: <a href="${esc(t.link)}" target="_blank">bấm vào đây</a> rồi bấm <b>Start</b> trong Telegram (hoặc vào mục Thông báo Telegram).</div>`)}catch(e){}
   await authInit();if(AUTH.st&&AUTH.st.need_login)$("impmsg").textContent="Đã nhập cấu hình – đăng nhập bằng email/mật khẩu quản lý cấp cho bạn.";
   else if(AUTH.st&&!AUTH.st.enabled)$("impmsg").innerHTML=`Đã nhập cấu hình. <span class="LỖI">Chưa thấy danh sách tài khoản nhân viên trên Google Sheet${AUTH.st.error?": "+esc(AUTH.st.error):""}</span> – nhờ quản lý kiểm tra đã tạo tài khoản cho bạn ở mục Tài khoản nhân viên và file cấu hình có Google Sheet.`};
 $("clearh").onclick=async()=>{if(!confirm("Xóa lịch sử? Lần chạy sau sẽ coi mọi sản phẩm là mới (file cũ được giữ lại dạng backup)."))return;

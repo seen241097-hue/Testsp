@@ -134,8 +134,8 @@ class TestTelegram(unittest.TestCase):
         self.assertEqual(s["link"], f"https://t.me/mkt_tallc_bot?start={s['code']}")
         # người lạ gửi mã sai → không liên kết
         push({"message": {"chat": {"id": OTHER}, "from": {"first_name": "Lạ"}, "text": "/start 000"}})
-        self.assertTrue(wait(lambda: FakeTg.sent))
-        self.assertIn("không đúng", FakeTg.sent[-1]["text"])
+        time.sleep(1.5)                                       # mã của máy khác dùng chung bot → máy này im lặng
+        self.assertFalse(FakeTg.sent)
         self.assertFalse(tg.linked())
         push({"message": {"chat": {"id": ME}, "from": {"first_name": "Xuân", "last_name": "Anh"}, "text": f"/start {s['code']}"}})
         self.assertTrue(wait(tg.linked))
@@ -153,8 +153,8 @@ class TestTelegram(unittest.TestCase):
         # người lạ bấm nút → bị từ chối, bài không đổi
         push({"callback_query": {"id": "c0", "from": {"id": OTHER}, "data": f"r:{it['id']}",
                                  "message": {"chat": {"id": OTHER}, "message_id": 1, "text": "x"}}})
-        self.assertTrue(wait(lambda: FakeTg.answers))
-        self.assertIn("chưa được liên kết", FakeTg.answers[-1])
+        time.sleep(1.5)
+        self.assertFalse(FakeTg.answers)                      # nút của máy/người khác → bỏ qua
         self.assertEqual(self.st.get_item(it["id"])["status"], ST_ERROR)
         # mình bấm 🔁 Đăng lại → đăng lại thành công → tin ✅
         fb.fail_on = set()
@@ -168,7 +168,7 @@ class TestTelegram(unittest.TestCase):
         # bấm lại lần nữa → không đăng trùng
         push({"callback_query": {"id": "c2", "from": {"id": ME}, "data": f"r:{it['id']}",
                                  "message": {"chat": {"id": ME}, "message_id": 2, "text": "x"}}})
-        self.assertTrue(wait(lambda: len(FakeTg.answers) >= 3))
+        self.assertTrue(wait(lambda: len(FakeTg.answers) >= 2))
         self.assertIn("Không đăng lại được", FakeTg.answers[-1])
         self.assertEqual(len(fb.posts), 1)
         # /loi khi không còn bài lỗi
@@ -203,3 +203,21 @@ class TestTelegram(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSharedBot(TestTelegram):
+    def test_two_machines_share_one_bot(self):
+        """Máy chủ + máy nhân viên dùng chung 1 bot: mỗi máy liên kết Telegram riêng bằng mã của máy đó."""
+        a = service.telegram()
+        st2 = Store(self.tmp / "staff.json")
+        b = tgm.Telegram(st2, lambda: None)
+        sa, sb = a.set_token(TOKEN), b.set_token(TOKEN)
+        try:
+            self.assertNotEqual(sa["code"], sb["code"])
+            push({"message": {"chat": {"id": OTHER}, "from": {"first_name": "Dũng"}, "text": f"/start {sb['code']}"}})
+            push({"message": {"chat": {"id": ME}, "from": {"first_name": "Chủ"}, "text": f"/start {sa['code']}"}})
+            self.assertTrue(wait(lambda: a.linked() and b.linked()))
+            self.assertEqual((a.S["tg_chat"], b.S["tg_chat"]), (str(ME), str(OTHER)))
+            self.assertEqual(sorted(m["chat"] for m in FakeTg.sent if "Đã liên kết" in m["text"]), sorted([str(ME), str(OTHER)]))
+        finally:
+            b._poll_gen += 1

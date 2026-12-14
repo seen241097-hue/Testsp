@@ -5,8 +5,9 @@ Cách liên kết (làm trong app, không cần gửi mã cho ai):
   2. App tạo mã liên kết 6 số + nút "Mở Telegram để liên kết" (t.me/<bot>?start=<mã>) → bấm Start trong Telegram.
   3. App nhận /start <mã> → ghi nhớ đúng tài khoản Telegram đó. Chỉ tài khoản đã liên kết mới bấm được nút Đăng lại.
 
-Dùng long-polling getUpdates (không cần máy chủ / tên miền). Dữ liệu lưu trong settings của kho Facebook trên máy
-(tg_token, tg_chat, tg_name, tg_code, tg_offset, tg_on) – không đi theo file "Xuất cấu hình".
+Dùng getUpdates hỏi ngắn (không cần máy chủ / tên miền). Dữ liệu lưu trong settings của kho Facebook trên máy
+(tg_token, tg_chat, tg_name, tg_code, tg_offset, tg_on). Mã bot đi theo file "Xuất cấu hình" để nhân viên dùng chung bot:
+mỗi máy liên kết Telegram riêng bằng mã 6 số của máy đó.
 """
 from __future__ import annotations
 
@@ -116,8 +117,7 @@ class Telegram:
             if e.code == 401:
                 raise TgError("Mã bot Telegram sai hoặc đã bị thu hồi – lấy mã mới ở @BotFather") from None
             if e.code == 409:
-                raise TgError("Bot đang được một chương trình/máy khác nhận tin (mỗi bot chỉ dùng cho 1 máy) – "
-                              "mỗi máy nên tạo bot riêng") from None
+                raise TgError("Bot đang được máy khác hỏi tin cùng lúc – thử lại ngay") from None
             raise TgError(out.get("description") or f"Telegram lỗi {e.code}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             raise TgError(f"Không kết nối được Telegram: {e}") from None
@@ -180,28 +180,54 @@ class Telegram:
             time.sleep(0.4)                            # Telegram: ~1 tin/giây/cuộc trò chuyện
 
     # ------------------------------------------------------------ nhận tin / bấm nút
+    # Nhiều máy (chủ + nhân viên) có thể dùng CHUNG 1 bot: mỗi máy hỏi tin ngắn (không giữ kết nối dài → không tranh
+    # nhau), tự xét tin nào của mình (mã liên kết của máy, chat đã liên kết, bài có trong máy), chỉ xác nhận "đã đọc"
+    # với Telegram các tin cũ hơn CONFIRM_S để máy khác kịp thấy.
+    CONFIRM_S = 600
+    POLL_EVERY = 3
+
     def _poll(self, gen: int):
+        seen: dict[int, float] = {}
+        done = set(int(x) for x in (self.S.get("tg_seen") or []))
         while gen == self._poll_gen and self.token():
             try:
                 ups = self._get_updates()
+                now = time.time()
+                new_done = False
                 for u in ups or []:
-                    self._save(tg_offset=int(u["update_id"]) + 1)
+                    uid = int(u["update_id"])
+                    seen.setdefault(uid, now)
+                    if uid in done:
+                        continue
+                    done.add(uid)
+                    new_done = True
                     try:
                         self.handle(u)
                     except Exception as e:  # noqa: BLE001
                         self.last_error = str(e)[:200]
-                self.last_error = "" if self.last_error.startswith("Không kết nối") else self.last_error
+                old = [k for k, t in seen.items() if now - t > self.CONFIRM_S]
+                if old:
+                    off = max(old) + 1
+                    if off > int(self.S.get("tg_offset") or 0):
+                        self._save(tg_offset=off)
+                    for k in old:
+                        seen.pop(k, None)
+                if new_done:
+                    self._save(tg_seen=sorted(done)[-400:])
+                    done = set(sorted(done)[-400:])
+                self.last_error = "" if self.last_error.startswith(("Không kết nối", "Bot đang")) else self.last_error
+                time.sleep(self.POLL_EVERY)
             except TgError as e:
                 self.last_error = str(e)[:200]
-                time.sleep(30 if "sai" in str(e) or "máy khác" in str(e) else 8)
+                time.sleep(30 if "sai" in str(e) else (2 if "máy khác" in str(e) else 8))
             except Exception as e:  # noqa: BLE001
                 self.last_error = str(e)[:200]
                 time.sleep(8)
 
     def _get_updates(self) -> list:
         token = self.token()
-        params = {"offset": int(self.S.get("tg_offset") or 0), "timeout": int(os.environ.get("SCOUT_TG_POLL", "25")),
-                  "allowed_updates": ["message", "callback_query"]}
+        params = {"offset": int(self.S.get("tg_offset") or 0), "timeout": int(os.environ.get("SCOUT_TG_POLL", "0")),
+                  "allowed_updates": ["message", "callback_query"], "limit": 100}
         res = self.api("getUpdates", token=token, http_timeout=params["timeout"] + 15, **params)
         return res if isinstance(res, list) else []
 
@@ -217,18 +243,15 @@ class Telegram:
         cmd = text.split()[0].split("@")[0].lower()
         if cmd == "/start":
             arg = text.split()[1] if len(text.split()) > 1 else ""
-            if mine:
+            if mine and not arg:
                 return self.send("Bạn đã liên kết với MKT-TALLC rồi. Gõ /loi để xem các bài đang lỗi.", chat=chat)
-            if self.S.get("tg_chat"):
-                return self.send("Bot này đã liên kết với tài khoản Telegram khác.", chat=chat)
-            if arg and arg == self.S.get("tg_code"):
+            if not self.S.get("tg_chat") and arg and arg == self.S.get("tg_code"):
                 fr = m.get("from") or {}
                 name = " ".join(x for x in (fr.get("first_name"), fr.get("last_name")) if x) or fr.get("username") or chat
                 self._save(tg_chat=chat, tg_name=name, tg_code="")
                 return self.send(f"✅ Đã liên kết MKT-TALLC với <b>{_esc(name)}</b>.\nTừ giờ bài đăng lỗi sẽ được báo về đây, "
                                  f"kèm nút <b>🔁 Đăng lại</b>.\nGõ /loi để xem các bài đang lỗi.", chat=chat)
-            return self.send("Mã liên kết không đúng. Trong app MKT-TALLC → Cài đặt → Telegram, bấm "
-                             "<b>Mở Telegram để liên kết</b> (hoặc gửi: /start &lt;mã 6 số trong app&gt;).", chat=chat)
+            return                                 # mã của máy khác dùng chung bot → máy đó trả lời
         if not mine:
             return
         if cmd in ("/loi", "/errors"):
@@ -262,7 +285,7 @@ class Telegram:
     def _callback(self, cq: dict):
         chat = str(((cq.get("message") or {}).get("chat") or {}).get("id") or (cq.get("from") or {}).get("id") or "")
         if chat != str(self.S.get("tg_chat") or ""):
-            return self._answer(cq, "Tài khoản Telegram này chưa được liên kết với app")
+            return                                 # nút của máy khác dùng chung bot
         act, _, iid = (cq.get("data") or "").partition(":")
         if act == "ap":                               # tắt 1 quảng cáo từ cảnh báo QC
             ad_act, _, ad_id = iid.partition("|")
@@ -280,7 +303,7 @@ class Telegram:
             return self._edit(cq, f"🔁 Đang đăng lại {n} bài – sẽ báo kết quả từng bài.")
         it = self.st.get_item(iid)
         if not it:
-            return self._answer(cq, "Bài này không còn trong app (đã xoá)")
+            return                                 # bài của máy khác (cùng tài khoản Telegram) – máy đó xử lý
         if act == "x":
             self._answer(cq, "Đã bỏ qua")
             return self._edit(cq, "🙈 <i>Đã bỏ qua</i>")

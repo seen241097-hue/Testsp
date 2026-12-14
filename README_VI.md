@@ -527,3 +527,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.90
 - Cảnh báo QC: hiện cảnh báo vàng khi đã đặt ngưỡng/quy tắc mà ô "Bật cảnh báo" đang tắt; bấm Lưu khi chưa bật thì app hỏi bật luôn; bật mà chưa chọn tài khoản thì báo.
+
+## v1.3.91 – Nhân viên dùng chung bot Telegram
+- "Xuất cấu hình" mang theo mã bot Telegram của quản lý. Nhân viên "Nhập cấu hình" là có bot ngay – chỉ cần bấm link liên kết (mục Thông báo Telegram → Mở Telegram để liên kết → Start). Mỗi người nhận thông báo của máy mình, nút Đăng lại / Tắt QC chạy đúng trên máy đó.
+- Nhiều máy dùng chung 1 bot không còn tranh nhau nhận tin: mỗi máy hỏi tin ngắn 3 giây/lần, chỉ xử lý tin của mình (mã liên kết, tài khoản Telegram đã liên kết, bài có trong máy). TẤT CẢ các máy cần cập nhật bản này.
