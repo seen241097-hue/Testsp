@@ -15,7 +15,10 @@ LIVE_STATUSES = ["ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "PENDING
                  "WITH_ISSUES", "IN_PROCESS", "PREAPPROVED", "PENDING_BILLING_INFO"]
 PRESETS = {"today": "Hôm nay", "yesterday": "Hôm qua", "last_7d": "7 ngày", "last_30d": "30 ngày",
            "this_month": "Tháng này", "maximum": "Toàn bộ"}
-INSIGHT_FIELDS = "spend,impressions,reach,clicks,cpm,ctr,cpc,frequency,actions,cost_per_action_type"
+INSIGHT_FIELDS = ("spend,impressions,reach,clicks,inline_link_clicks,outbound_clicks,cpm,ctr,cpc,frequency,actions,action_values,"
+                  "cost_per_action_type")
+REG_ACTIONS = ("complete_registration", "offsite_conversion.fb_pixel_complete_registration",
+               "onsite_conversion.complete_registration")
 MSG_ACTIONS = ("onsite_conversion.messaging_conversation_started_7d",)
 PURCHASE_ACTIONS = ("onsite_web_purchase", "offsite_conversion.fb_pixel_purchase", "purchase",
                     "onsite_conversion.purchase")
@@ -44,12 +47,20 @@ def parse_insights(ins: dict | None) -> dict:
     spend = float(ins.get("spend") or 0)
     msgs = sum(acts.get(k, 0) for k in MSG_ACTIONS)
     purchases = max((acts.get(k, 0) for k in PURCHASE_ACTIONS), default=0)
+    vals = {a.get("action_type"): float(a.get("value") or 0) for a in ins.get("action_values") or []}
+    regs = max((acts.get(k, 0) for k in REG_ACTIONS), default=0)
+    outb = sum(float(a.get("value") or 0) for a in ins.get("outbound_clicks") or [])
+    pval = max((vals.get(k, 0) for k in PURCHASE_ACTIONS), default=0)
     return {"spend": spend, "impressions": int(float(ins.get("impressions") or 0)),
             "reach": int(float(ins.get("reach") or 0)), "clicks": int(float(ins.get("clicks") or 0)),
             "cpm": float(ins.get("cpm") or 0), "ctr": float(ins.get("ctr") or 0), "cpc": float(ins.get("cpc") or 0),
             "frequency": float(ins.get("frequency") or 0), "messages": int(msgs), "purchases": int(purchases),
             "cost_per_message": round(spend / msgs) if msgs else None,
-            "cost_per_purchase": round(spend / purchases) if purchases else None}
+            "cost_per_purchase": round(spend / purchases) if purchases else None,
+            "link_clicks": int(float(ins.get("inline_link_clicks") or 0)), "outbound_clicks": int(outb),
+            "cost_per_outbound": round(spend / outb) if outb else None,
+            "registrations": int(regs), "cost_per_registration": round(spend / regs) if regs else None,
+            "purchase_value": pval, "roas": round(pval / spend, 2) if spend and pval else None}
 
 
 def session_transport(cookie: str, ua: str = ""):

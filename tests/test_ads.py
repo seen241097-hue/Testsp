@@ -285,3 +285,14 @@ class TestDaily(unittest.TestCase):
         finally:
             ads._api_factory, ads._token_getter = ads_api.AdsAPI, None
             ads._act_owner.clear()
+
+
+class TestExtraMetrics(unittest.TestCase):
+    def test_outbound_registration_roas(self):
+        r = ads_api.parse_insights({"spend": "100000", "impressions": "5000", "reach": "4000",
+                                    "outbound_clicks": [{"action_type": "outbound_click", "value": "40"}],
+                                    "actions": [{"action_type": "offsite_conversion.fb_pixel_complete_registration", "value": "4"},
+                                                {"action_type": "offsite_conversion.fb_pixel_purchase", "value": "2"}],
+                                    "action_values": [{"action_type": "offsite_conversion.fb_pixel_purchase", "value": "500000"}]})
+        self.assertEqual((r["outbound_clicks"], r["cost_per_outbound"], r["registrations"], r["cost_per_registration"], r["roas"]),
+                         (40, 2500, 4, 25000, 5.0))

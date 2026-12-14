@@ -565,7 +565,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"alerts": d["alerts"], "events": list(reversed(d["events"][-80:])),
                                     "created": list(reversed(d["created"][-30:])), "presets": PRESETS,
                                     "last_check": d.get("last_check", ""), "groups": d.get("groups", []),
-                                    "accounts": ads.cached_accounts(), "schedules": ads.schedules()})
+                                    "accounts": ads.cached_accounts(), "schedules": ads.schedules(),
+                                    "cols_default": d.get("cols_default") or []})
         if self.path == "/api/agents":
             from .agents import service as ags
             return self._send(200, {"agents": ags.all_public(), "openai": bool(os.environ.get("OPENAI_API_KEY"))})
@@ -864,13 +865,20 @@ class Handler(BaseHTTPRequestHandler):
                                           "currency": str(x.get("currency", "VND"))} for x in body["accounts"]][:50]
                     ads.save(d)
                 return self._send(200, {"ok": True, "alerts": a})
+            if action == "cols":
+                with ads._lock:
+                    d = ads.load()
+                    d["cols_default"] = [str(c)[:40] for c in (body.get("cols") or [])][:30]
+                    ads.save(d)
+                return self._send(200, {"ok": True, "cols_default": d["cols_default"]})
             if action == "groups":
                 gs = []
                 for g in (body.get("groups") or [])[:60]:
                     name = str((g or {}).get("name", "")).strip()[:60]
                     kw = [str(k).strip()[:80] for k in ((g or {}).get("kw") or []) if str(k).strip()][:20]
+                    cols = [str(c)[:40] for c in ((g or {}).get("cols") or [])][:30]
                     if name and kw:
-                        gs.append({"name": name, "kw": kw})
+                        gs.append({"name": name, "kw": kw, **({"cols": cols} if cols else {})})
                 with ads._lock:
                     d = ads.load()
                     d["groups"] = gs
@@ -2056,7 +2064,9 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <label class="chk" style="margin:0"><input type="checkbox" id="ad_live"> Chỉ đang chạy</label><span class="muted" id="ad_cnt" style="margin-left:auto"></span></div>
    <div class="frow" style="align-items:center"><span class="flab">Nhóm</span><span class="chips" id="ad_grps"></span>
     <button class="ghost sm" id="ad_gadd" style="width:auto;margin:0;padding:5px 12px" title="Lưu chữ đang tìm thành 1 nhóm: mọi chiến dịch có tên chứa chữ đó">＋ Lưu nhóm từ ô tìm</button>
-    <button class="ghost sm" id="ad_gedit" style="width:auto;margin:0;padding:5px 12px">✎ Sửa nhóm</button></div>
+    <button class="ghost sm" id="ad_gedit" style="width:auto;margin:0;padding:5px 12px">✎ Sửa nhóm</button>
+    <button class="ghost sm" id="ad_colbtn" style="width:auto;margin:0 0 0 auto;padding:5px 12px" title="Chọn chỉ số (cột) hiện cho nhóm đang chọn">⚙ Chỉ số hiển thị</button></div>
+   <div id="ad_colbox" class="hide" style="border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:8px"></div>
    <div class="frow hide" id="ad_bulk" style="align-items:center;background:rgba(62,207,142,.08);border-radius:10px;padding:8px 12px">
     <b id="ad_selcnt"></b>
     <button class="sm" style="width:auto;margin:0;padding:6px 12px" onclick="adBulk(true)">▶ Bật ngay</button>
@@ -2065,7 +2075,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
     <button class="sm" style="width:auto;margin:0;padding:6px 12px" onclick="adSched('on')">⏰ Hẹn bật</button>
     <button class="ghost sm" style="width:auto;margin:0;padding:6px 12px" onclick="adSched('off')">⏰ Hẹn tắt</button>
     <button class="ghost sm" style="width:auto;margin:0 0 0 auto;padding:6px 12px" onclick="adSelClear()">Bỏ chọn</button></div>
-   <div class="tbl"><table><thead><tr><th style="width:34px"><input type="checkbox" id="ad_all" title="Chọn tất cả mục đang hiện"></th><th style="width:54px">Bật</th><th>Tên</th><th>Trạng thái</th><th class="num">Ngân sách ngày</th><th class="num">Chi tiêu</th><th class="num">Hiển thị</th><th class="num">CPM</th><th class="num">CTR</th><th class="num">Nhấp</th><th class="num">Tin nhắn</th><th class="num">Giá/tin nhắn</th><th class="num">Đơn</th><th class="num">Giá/đơn</th></tr></thead><tbody id="ad_rows"><tr><td colspan="14" class="muted" style="text-align:center;padding:30px">Chọn tài khoản quảng cáo.</td></tr></tbody></table></div></div>
+   <div class="tbl"><table><thead><tr id="ad_head"><th style="width:34px"><input type="checkbox" id="ad_all" title="Chọn tất cả mục đang hiện"></th><th style="width:54px">Bật</th><th>Tên</th><th>Trạng thái</th></tr></thead><tbody id="ad_rows"><tr><td colspan="14" class="muted" style="text-align:center;padding:30px">Chọn tài khoản quảng cáo.</td></tr></tbody></table></div></div>
   <div class="card" id="ad_schcard"><h3 style="margin:0 0 6px">⏰ Lịch hẹn bật / tắt</h3>
    <div class="muted">App bật/tắt đúng giờ trên Facebook và báo về Telegram. <b>Cần để máy + app mở lúc tới giờ</b>; mở lại trễ quá 12 giờ thì app bỏ qua lịch đó.</div>
    <div id="ad_sch" style="margin-top:8px"></div></div>
@@ -3419,6 +3429,43 @@ async function adsConnect(quiet){A.busy=true;if(!quiet)$("ad_info").textContent=
   try{const j=await adpost("accounts");const had=A.act;adsSetAccounts(j.accounts);
    if(!quiet)$("ad_info").textContent=`${A.accounts.length} tài khoản quảng cáo.`;renderAlerts();if(A.act&&(!quiet||A.act!==had))adsLoad()}
   catch(e){if(!quiet)$("ad_info").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}finally{A.busy=false}}
+const COLS=[
+ {k:"budget",l:"Ngân sách ngày"},
+ {k:"spend",l:"Chi tiêu",m:1,f:"m",t:"sum"},
+ {k:"impressions",l:"Hiển thị",f:"n",t:"sum"},
+ {k:"reach",l:"Người tiếp cận",f:"n",t:"sum"},
+ {k:"frequency",l:"Tần suất",f:"x",t:r=>r.reach?r.impressions/r.reach:null},
+ {k:"cpm",l:"CPM",f:"m",t:r=>r.impressions?r.spend/r.impressions*1000:null},
+ {k:"ctr",l:"CTR",f:"p",t:r=>r.impressions?r.clicks/r.impressions*100:null},
+ {k:"clicks",l:"Nhấp",f:"n",t:"sum"},
+ {k:"cpc",l:"CPC",f:"m",t:r=>r.clicks?r.spend/r.clicks:null},
+ {k:"link_clicks",l:"Nhấp vào liên kết",f:"n",t:"sum"},
+ {k:"outbound_clicks",l:"Lượt click ra ngoài",f:"n",t:"sum"},
+ {k:"cost_per_outbound",l:"Giá/click ra ngoài",f:"m",t:r=>r.outbound_clicks?r.spend/r.outbound_clicks:null},
+ {k:"messages",l:"Tin nhắn",f:"n",b:1,t:"sum"},
+ {k:"cost_per_message",l:"Giá/tin nhắn",f:"m",t:r=>r.messages?r.spend/r.messages:null},
+ {k:"registrations",l:"Hoàn tất đăng ký",f:"n",b:1,t:"sum"},
+ {k:"cost_per_registration",l:"Giá/đăng ký",f:"m",t:r=>r.registrations?r.spend/r.registrations:null},
+ {k:"purchases",l:"Lượt mua",f:"n",b:1,t:"sum"},
+ {k:"cost_per_purchase",l:"Giá/lượt mua",f:"m",t:r=>r.purchases?r.spend/r.purchases:null},
+ {k:"purchase_value",l:"Doanh thu (giá trị mua)",f:"m",t:"sum"},
+ {k:"roas",l:"ROAS",f:"x",t:r=>r.spend&&r.purchase_value?r.purchase_value/r.spend:null}];
+const COLS_ALWAYS=["spend","cpc","frequency"];
+const COLS_DEF=["budget","spend","impressions","frequency","cpm","ctr","clicks","cpc","messages","cost_per_message","purchases","cost_per_purchase"];
+function curCols(){const g=A.groups.find(x=>x.name===A.grp);const base=(g&&g.cols&&g.cols.length?g.cols:((A.cfg||{}).cols_default||[]).length?A.cfg.cols_default:COLS_DEF);
+  const set=new Set([...base,...COLS_ALWAYS]);return COLS.filter(c=>set.has(c.k))}
+function fmtCol(c,v,cur){if(v==null||v===""||(typeof v==="number"&&!isFinite(v)))return "—";
+  if(c.f==="m")return money(v,cur);if(c.f==="p")return (+v||0).toFixed(2)+"%";if(c.f==="x")return v?(+v).toFixed(2):"—";return money(v)}
+function totOf(rows){const T={};for(const c of COLS)if(c.t==="sum")T[c.k]=rows.reduce((s,r)=>s+(+r[c.k]||0),0);
+  for(const c of COLS)if(typeof c.t==="function")T[c.k]=c.t(T);return T}
+function renderColBox(){const g=A.groups.find(x=>x.name===A.grp);const on=new Set(curCols().map(c=>c.k));
+  $("ad_colbox").innerHTML=`<div class="muted" style="margin-bottom:6px">Chỉ số hiện cho <b>${g?"nhóm "+esc(g.name):"Tất cả (mặc định)"}</b>. Chi tiêu, CPC và Tần suất luôn hiện. Mỗi nhóm nhớ bộ chỉ số riêng – vd nhóm tin nhắn: Tin nhắn + Lượt mua; nhóm doanh số: Click ra ngoài + Hoàn tất đăng ký.</div>
+   <div style="display:flex;flex-wrap:wrap;gap:4px 16px">${COLS.map(c=>`<label class="chk" style="margin:0"><input type="checkbox" class="ad_colck" value="${c.k}" ${on.has(c.k)?"checked":""} ${COLS_ALWAYS.includes(c.k)?"disabled":""}> ${esc(c.l)}</label>`).join("")}</div>
+   <div class="frow"><button class="sm" style="width:auto;margin:0;padding:6px 16px" onclick="adColSave()">Lưu</button>${g&&g.cols?`<button class="ghost sm" style="width:auto;margin:0;padding:6px 12px" onclick="adColSave(true)">Dùng lại mặc định</button>`:""}<button class="ghost sm" style="width:auto;margin:0;padding:6px 12px" onclick="$('ad_colbox').classList.add('hide')">Đóng</button></div>`}
+$("ad_colbtn").onclick=()=>{const b=$("ad_colbox");b.classList.toggle("hide");if(!b.classList.contains("hide"))renderColBox()};
+window.adColSave=async reset=>{const cols=reset?[]:[...document.querySelectorAll(".ad_colck:checked")].map(x=>x.value);const g=A.groups.find(x=>x.name===A.grp);
+  try{if(g){await adGrpSave(A.groups.map(x=>x.name===g.name?{...x,cols}:x))}else{const j=await adpost("cols",{cols});A.cfg=A.cfg||{};A.cfg.cols_default=j.cols_default;renderAds()}
+   $("ad_colbox").classList.add("hide")}catch(e){alert(e.message)}};
 function adsInfo(){const a=curAcc();$("ad_info").textContent=`${a.name||A.act} · ${a.status_vi||""} · đã tiêu từ trước tới nay ${money((+a.amount_spent||0)/(a.currency==="VND"?1:100),a.currency)} ${a.currency||""}`}
 async function adsLoad(){if(!A.act||CUR!=="ads"||NAV.ads.subs[CURSUB][0].startsWith("Tạo")||NAV.ads.subs[CURSUB][0]==="Cảnh báo")return;
   if(A.selKey!==A.act+"|"+A.level){A.sel.clear();A.selKey=A.act+"|"+A.level}
@@ -3431,21 +3478,23 @@ function renderAds(){const a=curAcc(),c=a.currency||"VND",q=$("ad_q").value.toLo
   const g=A.groups.find(x=>x.name===A.grp);renderGrps(c);
   const rows=A.rows.filter(r=>(!q||(r.name+" "+r.campaign_name+" "+r.adset_name).toLowerCase().includes(q))&&(!live||r.effective_status==="ACTIVE")&&(!g||grpMatch(r,g)));
   const S=k=>rows.reduce((s,r)=>s+(+r[k]||0),0);const sp=S("spend"),msg=S("messages"),imp=S("impressions"),pur=S("purchases"),clk=S("clicks"),bud=S("daily_budget");
-  $("ad_tiles").innerHTML=[["Chi tiêu",money(sp,c)+" "+c],["Tin nhắn",money(msg)],["Giá mỗi tin nhắn",msg?money(sp/msg,c):"—"],["Hiển thị",money(imp)],["CPM",imp?money(sp/imp*1000,c):"—"],["Đơn mua",money(pur)]].map(([k,v])=>`<div class="tile"><small>${k}</small><b>${v}</b></div>`).join("");
+  const TT=totOf(rows),tc=curCols().filter(x=>x.k!=="budget"&&x.k!=="spend").sort((a,b)=>COLS_ALWAYS.includes(a.k)-COLS_ALWAYS.includes(b.k)).slice(0,5);
+  $("ad_tiles").innerHTML=[["Chi tiêu",money(sp,c)+" "+c],...tc.map(x=>[x.l,fmtCol(x,TT[x.k],c)])].map(([k,v])=>`<div class="tile"><small>${k}</small><b>${v}</b></div>`).join("");
   $("ad_cnt").textContent=`${rows.length} mục`;
-  const lvl=A.level,budgetable=lvl!=="ads";
-  const tot=rows.length?`<tr class="adtot"><td></td><td></td><td>Tổng ${rows.length} mục${g?` · nhóm ${esc(g.name)}`:""}</td><td></td><td class="num">${bud?money(bud,c):"—"}</td>
-   <td class="num">${money(sp,c)}</td><td class="num">${money(imp)}</td><td class="num">${imp?money(sp/imp*1000,c):"—"}</td><td class="num">${imp?(clk/imp*100).toFixed(2)+"%":"—"}</td><td class="num">${money(clk)}</td>
-   <td class="num">${money(msg)}</td><td class="num">${msg?money(sp/msg,c):"—"}</td><td class="num">${money(pur)}</td><td class="num">${pur?money(sp/pur,c):"—"}</td></tr>`:"";
+  const lvl=A.level,budgetable=lvl!=="ads";const CC=curCols(),T=totOf(rows),NC=4+CC.length;A.ncol=NC;
+  const ck=$("ad_all").checked;
+  $("ad_head").innerHTML=`<th style="width:34px"><input type="checkbox" id="ad_all" title="Chọn tất cả mục đang hiện"></th><th style="width:54px">Bật</th><th>Tên</th><th>Trạng thái</th>`+CC.map(x=>`<th class="num">${esc(x.l)}</th>`).join("");
+  $("ad_all").checked=ck;$("ad_all").onchange=adAllChange;
+  const cell=(x,r)=>x.k==="budget"?`<td class="num">${budgetable&&r.daily_budget!=null?`<input class="sm bud" value="${r.daily_budget}" onkeydown="if(event.key==='Enter')adBudget('${r.id}',this)" onchange="adBudget('${r.id}',this)" title="Sửa rồi Enter để lưu">`:(r.lifetime_budget?money(r.lifetime_budget,c)+"<br><small class='muted'>trọn đời</small>":"—")}</td>`
+    :`<td class="num">${x.b?"<b>":""}${fmtCol(x,r[x.k],c)}${x.b?"</b>":""}</td>`;
+  const tot=rows.length?`<tr class="adtot"><td></td><td></td><td>Tổng ${rows.length} mục${g?` · nhóm ${esc(g.name)}`:""}</td><td></td>`+CC.map(x=>`<td class="num">${x.k==="budget"?(bud?money(bud,c):"—"):fmtCol(x,T[x.k],c)}</td>`).join("")+`</tr>`:"";
   A.shown=rows.map(r=>r.id);adSelBar();
   const schOf=id=>(A.sch||[]).filter(x=>x.st==="wait"&&x.obj===id).map(x=>`<span class="st2" style="margin-left:6px" title="Hẹn bởi ${esc(x.by||"")}">⏰ ${x.op==="on"?"Bật":"Tắt"} ${esc(x.at.slice(11))} ${esc(x.at.slice(8,10))}/${esc(x.at.slice(5,7))}</span>`).join("");
   $("ad_rows").innerHTML=tot+rows.map(r=>`<tr><td><input type="checkbox" class="ad_sel" value="${esc(r.id)}" ${A.sel.has(r.id)?"checked":""} onchange="adSel('${r.id}',this.checked)"></td><td><label class="sw"><input type="checkbox" ${r.status==="ACTIVE"?"checked":""} onchange="adToggle('${r.id}',this)"><i></i></label></td>
    <td><div class="pcell">${r.thumbnail?`<img class="pav" src="${esc(r.thumbnail)}" referrerpolicy="no-referrer">`:""}<span>${esc(r.name)}<br><small class="muted">${esc([r.campaign_name,r.adset_name].filter(Boolean).join(" › ")||r.objective||"")} · ${esc(r.id)}</small></span></div></td>
    <td><span class="st2 ${r.effective_status==="ACTIVE"?"done":(r.effective_status==="DISAPPROVED"||r.effective_status==="WITH_ISSUES"?"err":"")}">${esc(r.status_vi)}</span>${schOf(r.id)}</td>
-   <td class="num">${budgetable&&r.daily_budget!=null?`<input class="sm bud" value="${r.daily_budget}" onkeydown="if(event.key==='Enter')adBudget('${r.id}',this)" onchange="adBudget('${r.id}',this)" title="Sửa rồi Enter để lưu">`:(r.lifetime_budget?money(r.lifetime_budget,c)+"<br><small class='muted'>trọn đời</small>":"—")}</td>
-   <td class="num">${money(r.spend,c)}</td><td class="num">${money(r.impressions)}</td><td class="num">${money(r.cpm,c)}</td><td class="num">${(+r.ctr||0).toFixed(2)}%</td><td class="num">${money(r.clicks)}</td>
-   <td class="num"><b>${money(r.messages)}</b></td><td class="num">${money(r.cost_per_message,c)}</td><td class="num">${money(r.purchases)}</td><td class="num">${money(r.cost_per_purchase,c)}</td></tr>`).join("")
-   ||'<tr><td colspan="14" class="muted" style="text-align:center;padding:30px">Không có mục nào trong khoảng thời gian này.</td></tr>';}
+   ${CC.map(x=>cell(x,r)).join("")}</tr>`).join("")
+   ||`<tr><td colspan="${NC}" class="muted" style="text-align:center;padding:30px">Không có mục nào trong khoảng thời gian này.</td></tr>`;}
 A.dr="this_month";
 document.querySelector('.chips[data-g="addr"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;A.dr=b.dataset.v;
   b.parentNode.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));$("ad_drc").classList.toggle("hide",A.dr!=="custom");if(A.dr!=="custom")adDaily()});
@@ -3465,13 +3514,14 @@ async function adDaily(){if(!A.act)return;const [since,until]=drange();if(!since
    const S=k=>D.reduce((s,r)=>s+(+r[k]||0),0),sp=S("spend"),imp=S("impressions"),clk=S("clicks"),msg=S("messages"),pur=S("purchases");
    const mx=Math.max(1,...D.map(r=>+r.spend||0));const WD=["CN","T2","T3","T4","T5","T6","T7"];
    const dd=x=>{const d=new Date(x+"T00:00:00");return `${WD[d.getDay()]} ${x.slice(8,10)}/${x.slice(5,7)}`};
+   const DC=curCols().filter(x=>x.k!=="budget"),DT=totOf(D);
+   const dv=(x,r)=>x.k==="reach"||x.k==="frequency"?(x.k==="frequency"?(r.frequency?(+r.frequency).toFixed(2):"—"):money(r.reach)):(r.impressions||x.t==="sum"?fmtCol(x,r[x.k],c):"—");
    $("ad_daily").classList.remove("muted");$("ad_dhide").classList.remove("hide");
    $("ad_daily").innerHTML=`<div class="muted" style="margin-bottom:6px">${esc(since.split("-").reverse().join("/"))} → ${esc(until.split("-").reverse().join("/"))} · ${esc(label)}</div>
-   <div class="tbl"><table><thead><tr><th>Ngày</th><th style="width:22%">Chi tiêu</th><th class="num">Chi tiêu</th><th class="num">Hiển thị</th><th class="num">CPM</th><th class="num">CTR</th><th class="num">Nhấp</th><th class="num">Tin nhắn</th><th class="num">Giá/tin nhắn</th><th class="num">Đơn</th><th class="num">Giá/đơn</th></tr></thead><tbody>
-   <tr class="adtot"><td>Tổng ${D.length} ngày</td><td class="muted">TB ${money(sp/Math.max(1,D.length),c)}/ngày</td><td class="num">${money(sp,c)}</td><td class="num">${money(imp)}</td><td class="num">${imp?money(sp/imp*1000,c):"—"}</td><td class="num">${imp?(clk/imp*100).toFixed(2)+"%":"—"}</td><td class="num">${money(clk)}</td><td class="num">${money(msg)}</td><td class="num">${msg?money(sp/msg,c):"—"}</td><td class="num">${money(pur)}</td><td class="num">${pur?money(sp/pur,c):"—"}</td></tr>
+   <div class="tbl"><table><thead><tr><th>Ngày</th><th style="width:18%"></th>${DC.map(x=>`<th class="num">${esc(x.l)}</th>`).join("")}</tr></thead><tbody>
+   <tr class="adtot"><td>Tổng ${D.length} ngày</td><td class="muted">TB ${money(sp/Math.max(1,D.length),c)}/ngày</td>${DC.map(x=>`<td class="num">${x.k==="reach"||x.k==="frequency"?"—":fmtCol(x,DT[x.k],c)}</td>`).join("")}</tr>
    ${D.slice().reverse().map(r=>{const w=new Date(r.date+"T00:00:00").getDay();return `<tr class="${w===0||w===6?"dwk":""}"><td>${dd(r.date)}</td><td><div class="dbar" style="width:${(+r.spend||0)/mx*100}%"></div></td>
-    <td class="num">${money(r.spend,c)}</td><td class="num">${money(r.impressions)}</td><td class="num">${r.impressions?money(r.cpm,c):"—"}</td><td class="num">${r.impressions?(+r.ctr||0).toFixed(2)+"%":"—"}</td><td class="num">${money(r.clicks)}</td>
-    <td class="num"><b>${money(r.messages)}</b></td><td class="num">${money(r.cost_per_message,c)}</td><td class="num">${money(r.purchases)}</td><td class="num">${money(r.cost_per_purchase,c)}</td></tr>`}).join("")}</tbody></table></div>`}
+    ${DC.map(x=>`<td class="num">${x.b?"<b>":""}${dv(x,r)}${x.b?"</b>":""}</td>`).join("")}</tr>`}).join("")}</tbody></table></div>`}
   catch(e){$("ad_daily").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}}
 $("ad_dgo").onclick=adDaily;
 $("ad_dhide").onclick=()=>{$("ad_daily").innerHTML='Bấm <b>Xem</b> để xem lại số liệu từng ngày.';$("ad_daily").classList.add("muted");$("ad_dhide").classList.add("hide")};
@@ -3480,7 +3530,8 @@ function adSelBar(){const n=A.sel.size;$("ad_bulk").classList.toggle("hide",!n);
   const sh=A.shown||[];$("ad_all").checked=sh.length>0&&sh.every(id=>A.sel.has(id));$("ad_all").indeterminate=!$("ad_all").checked&&sh.some(id=>A.sel.has(id))}
 window.adSel=(id,on)=>{on?A.sel.add(id):A.sel.delete(id);adSelBar()};
 window.adSelClear=()=>{A.sel.clear();document.querySelectorAll(".ad_sel").forEach(x=>x.checked=false);adSelBar()};
-$("ad_all").onchange=()=>{const on=$("ad_all").checked;(A.shown||[]).forEach(id=>on?A.sel.add(id):A.sel.delete(id));document.querySelectorAll(".ad_sel").forEach(x=>x.checked=on);adSelBar()};
+function adAllChange(){const on=$("ad_all").checked;(A.shown||[]).forEach(id=>on?A.sel.add(id):A.sel.delete(id));document.querySelectorAll(".ad_sel").forEach(x=>x.checked=on);adSelBar()}
+$("ad_all").onchange=adAllChange;
 const selItems=()=>A.rows.filter(r=>A.sel.has(r.id)).map(r=>({id:r.id,name:r.name}));
 window.adBulk=async on=>{const it=selItems();if(!it.length)return;
   if(!confirm(`${on?"BẬT":"TẮT"} ngay ${it.length} mục trên Facebook?\n\n`+it.slice(0,12).map(x=>"• "+x.name).join("\n")+(it.length>12?`\n… và ${it.length-12} mục khác`:"")))return;

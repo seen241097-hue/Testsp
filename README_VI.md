@@ -508,3 +508,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.85 – Số liệu từng ngày
 - Trình quản lý QC → "📅 Số liệu từng ngày": Tháng này / Tháng trước / 7 / 30 ngày / chọn ngày (tối đa 93 ngày). Mỗi ngày: chi tiêu (kèm thanh so sánh), hiển thị, CPM, CTR, nhấp, tin nhắn, giá/tin nhắn, đơn, giá/đơn; dòng tổng + trung bình/ngày; cuối tuần tô khác màu.
 - Phạm vi tự theo: mục đang tích chọn → nhóm đang chọn → cả tài khoản (hoặc chọn "Cả tài khoản").
+
+## v1.3.86 – Chỉ số riêng cho từng nhóm chiến dịch
+- "⚙ Chỉ số hiển thị": chọn cột cho từng nhóm (vd TDC08 tin nhắn: Tin nhắn, Giá/tin nhắn, Lượt mua; TDC05 doanh số: Lượt click ra ngoài, Giá/click ra ngoài, Hoàn tất đăng ký, Giá/đăng ký) hoặc mặc định cho "Tất cả". Bảng, dòng Tổng, các ô số liệu và bảng từng ngày theo đúng bộ chỉ số của nhóm.
+- Thêm chỉ số: Người tiếp cận, Tần suất, CPC, Nhấp vào liên kết, Lượt click ra ngoài (+ giá), Hoàn tất đăng ký (+ giá), Doanh thu, ROAS. **Chi tiêu, CPC và Tần suất luôn hiện** ở mọi nhóm.
