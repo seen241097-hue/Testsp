@@ -162,14 +162,13 @@ class TestTelegram(unittest.TestCase):
                                  "message": {"chat": {"id": ME}, "message_id": 2, "text": m["text"]}}})
         self.assertTrue(wait(lambda: self.st.get_item(it["id"])["status"] == ST_DONE))
         self.assertTrue(wait(lambda: any("Đã đăng lại thành công" in x["text"] for x in FakeTg.sent)))
-        self.assertIn("Đang đăng lại", FakeTg.answers[-1])
+        self.assertTrue(wait(lambda: any("Đang đăng lại" in a for a in FakeTg.answers)))
         self.assertTrue(any("Đang đăng lại" in e for e in FakeTg.edits))
         self.assertEqual(len(fb.posts), 1)
         # bấm lại lần nữa → không đăng trùng
         push({"callback_query": {"id": "c2", "from": {"id": ME}, "data": f"r:{it['id']}",
                                  "message": {"chat": {"id": ME}, "message_id": 2, "text": "x"}}})
-        self.assertTrue(wait(lambda: len(FakeTg.answers) >= 2))
-        self.assertIn("Không đăng lại được", FakeTg.answers[-1])
+        self.assertTrue(wait(lambda: any("Không đăng lại được" in a for a in FakeTg.answers)))
         self.assertEqual(len(fb.posts), 1)
         # /loi khi không còn bài lỗi
         push({"message": {"chat": {"id": ME}, "text": "/loi"}})
