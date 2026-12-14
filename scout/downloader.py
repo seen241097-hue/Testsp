@@ -63,7 +63,9 @@ def _snaptik(page, url: str, timeout_ms: int) -> tuple[str, str, dict]:
     page.fill("#url", url)
     before = _page_error(page)
     page.click("#submit")
-    link = page.locator("a", has_text=re.compile(r"Không Logo|No Watermark|Without Watermark", re.I)).first
+    # chỉ nút tải thật (có downloadFile hoặc link http) – trang còn có liên kết bài viết "Cách tải video TikTok không logo"
+    link = page.locator("a[onclick*='downloadFile'], a[href^='http']",
+                        has_text=re.compile(r"Không Logo|No Watermark|Without Watermark", re.I)).first
     _wait_result(page, link, timeout_ms, "snaptik.vn", before)
     onclick = link.get_attribute("onclick") or ""
     m = re.search(r"downloadFile\(\s*this\s*,\s*'([^']+)'", onclick)

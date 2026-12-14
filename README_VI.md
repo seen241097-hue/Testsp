@@ -535,3 +535,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.94 – Tìm video TikTok / Douyin bằng hình ảnh
 - Tab Tìm video: nút "🖼 Tìm bằng ảnh" (hoặc dán ảnh Ctrl+V / kéo thả ảnh vào). AI (Gemini) nhận diện sản phẩm → tự tạo từ khóa tiếng Việt (TikTok VN) và tiếng Trung (Douyin) → tìm video → so ảnh bìa từng video với ảnh của bạn, chấm "Giống ảnh %", tự sắp video giống nhất lên đầu. Ô từ khóa dùng làm gợi ý (không bắt buộc).
 - Cần khóa Gemini (miễn phí) + Apify như tìm bằng từ khóa.
+
+## v1.3.95 – Sửa lỗi tải TikTok "Không đọc được link MP4 không logo trên snaptik.vn"
+- snaptik.vn thêm liên kết bài viết "Cách tải video TikTok không logo" ngay trên trang → app tưởng đó là nút tải. Nay app chỉ nhận đúng nút tải MP4 (Không Logo).
