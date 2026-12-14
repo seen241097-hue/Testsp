@@ -3589,7 +3589,10 @@ function renderAlerts(){const a=(A.cfg||{}).alerts;if(!a)return;$("al_on").check
   A.rules=(a.rules||[]).map(r=>({...r}));renderRules();
   $("al_last").textContent=A.cfg.last_check?"Lần kiểm tra gần nhất: "+A.cfg.last_check:"";
   $("al_log").innerHTML=(A.cfg.events||[]).map(e=>`<div class="${esc(e.level.split(" ")[0])}">${esc(e.time)} · ${esc(e.text)}</div>`).join("")||'<div class="muted">Chưa có.</div>'}
-const RF=[["max_cost_per_message","Giá mỗi tin nhắn tối đa"],["no_message_spend","Tiêu bao nhiêu mà chưa có tin nhắn"],["max_ad_spend","Chi tiêu tối đa 1 quảng cáo / ngày"],
+const RF=[["max_cost_per_message","Giá mỗi tin nhắn tối đa"],["no_message_spend","Tiêu bao nhiêu mà chưa có tin nhắn"],
+  ["max_cost_per_purchase","Giá mỗi lượt mua tối đa"],["no_purchase_spend","Tiêu bao nhiêu mà chưa có lượt mua"],
+  ["max_cost_per_registration","Giá mỗi lượt hoàn tất đăng ký tối đa"],["no_registration_spend","Tiêu bao nhiêu mà chưa có lượt hoàn tất đăng ký"],
+  ["max_ad_spend","Chi tiêu tối đa 1 quảng cáo / ngày"],
   ["max_spend_day","Tổng chi tiêu cả nhóm / ngày"],["max_cpm","CPM tối đa"],["min_ctr","CTR tối thiểu (%)"]];
 function renderRules(){const gs=A.groups.length?A.groups:((A.cfg||{}).groups||[]);
   $("al_rules").innerHTML=(A.rules||[]).map((r,i)=>`<div class="alrule"><div class="frow" style="margin-top:0;align-items:center">

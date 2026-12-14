@@ -359,7 +359,8 @@ def export_sheet(act_name: str, level: str, preset: str, rows: list[dict], user:
 
 
 # ---------------------------------------------------------------- cảnh báo tự động
-RULE_KEYS = ("max_cost_per_message", "no_message_spend", "max_spend_day", "max_ad_spend", "min_ctr", "max_cpm", "min_impr")
+RULE_KEYS = ("max_cost_per_message", "no_message_spend", "max_cost_per_purchase", "no_purchase_spend",
+             "max_cost_per_registration", "no_registration_spend", "max_spend_day", "max_ad_spend", "min_ctr", "max_cpm", "min_impr")
 
 
 def _num(v) -> float:
@@ -458,6 +459,16 @@ def check_alerts(now=None) -> list[str]:
                     why, kind = f"giá mỗi tin nhắn {r['cost_per_message']:,.0f} > {cpmsg:,.0f}", "cpmsg"
                 elif rule["no_message_spend"] and not r["messages"] and r["spend"] >= rule["no_message_spend"]:
                     why, kind = f"đã tiêu {r['spend']:,.0f} mà chưa có tin nhắn", "nomsg"
+                elif rule.get("max_cost_per_purchase") and r.get("purchases") and (r.get("cost_per_purchase") or 0) > rule["max_cost_per_purchase"]:
+                    why, kind = f"giá mỗi lượt mua {r['cost_per_purchase']:,.0f} > {rule['max_cost_per_purchase']:,.0f}", "cppur"
+                elif rule.get("no_purchase_spend") and not r.get("purchases") and r["spend"] >= rule["no_purchase_spend"]:
+                    why, kind = f"đã tiêu {r['spend']:,.0f} mà chưa có lượt mua", "nopur"
+                elif rule.get("max_cost_per_registration") and r.get("registrations") \
+                        and (r.get("cost_per_registration") or 0) > rule["max_cost_per_registration"]:
+                    why, kind = (f"giá mỗi lượt hoàn tất đăng ký {r['cost_per_registration']:,.0f} > "
+                                 f"{rule['max_cost_per_registration']:,.0f}"), "cpreg"
+                elif rule.get("no_registration_spend") and not r.get("registrations") and r["spend"] >= rule["no_registration_spend"]:
+                    why, kind = f"đã tiêu {r['spend']:,.0f} mà chưa có lượt hoàn tất đăng ký", "noreg"
                 elif rule["max_ad_spend"] and r["spend"] > rule["max_ad_spend"]:
                     why, kind = f"1 quảng cáo đã tiêu {r['spend']:,.0f} > {rule['max_ad_spend']:,.0f} hôm nay", "adspend"
                 elif rule["max_cpm"] and r.get("impressions", 0) >= 1000 and (r.get("cpm") or 0) > rule["max_cpm"]:

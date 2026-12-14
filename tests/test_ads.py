@@ -152,6 +152,23 @@ class TestAdsService(unittest.TestCase):
         finally:
             ads._send_tg = old
 
+    def test_rule_purchase_and_registration(self):
+        sent = []
+        old = ads._send_tg
+        ads._send_tg = lambda text, buttons=None: sent.append(text)
+        try:
+            d = ads.load()
+            d["groups"] = [{"name": "all", "kw": ["QC"]}]
+            d["alerts"].update(enabled=True, accounts=[{"id": "act_1", "name": "TK Túi", "currency": "VND"}],
+                               rules=ads.clean_rules([{"group": "all", "name": "DS", "no_purchase_spend": 80000,
+                                                       "no_registration_spend": 1}]))
+            ads.save(d)
+            found = ads.check_alerts()
+            self.assertTrue(any("QC đắt" in f and "chưa có lượt mua" in f for f in found))
+            self.assertTrue(any("QC tốt" in f and "chưa có lượt hoàn tất đăng ký" in f for f in found))
+        finally:
+            ads._send_tg = old
+
     def test_schedule_turn_on_at_time(self):
         from datetime import timedelta
         from scout.util import now_vn
