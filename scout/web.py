@@ -784,6 +784,10 @@ class Handler(BaseHTTPRequestHandler):
                 import_config(body.get("content", ""))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
+            try:
+                _auth.auth().load(force=True)            # có Google Sheet rồi → đọc danh sách tài khoản ngay để hiện đăng nhập
+            except Exception:  # noqa: BLE001
+                pass
             return self._send(200, {"ok": True, "settings": _settings_status()})
         if self.path == "/api/open-folder":
             _open_path(data_dir())
@@ -993,6 +997,7 @@ class Handler(BaseHTTPRequestHandler):
                 if n:
                     threading.Thread(target=fbs.poster().publish_approved, daemon=True).start()
                 return self._send(200, {"ok": True, "items": n})
+            if action == "browser/add":
                 ok = _fb_bg("Đăng nhập Facebook bằng trình duyệt", lambda: _fb_note(fbs.browser_add_account(), "Đã thêm tài khoản"))
                 return self._bg_reply(ok)
             if action == "browser/relogin":
@@ -2416,7 +2421,9 @@ $("expc").onclick=async()=>{const j=await (await post("/api/export-config")).jso
   a.download="cau_hinh_MKT-TALLC.json";a.click();$("impmsg").textContent="Đã xuất file cau_hinh_MKT-TALLC.json (trong thư mục Tải về).";};
 $("impc").onchange=async()=>{const f=$("impc").files[0];if(!f)return;const r=await post("/api/import-config",{content:await f.text()});const j=await r.json();
   $("impc").value="";if(!r.ok){$("impmsg").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
-  showSettings(j.settings);$("mode").value="auto";$("impmsg").textContent="Đã nhập cấu hình. Kiểm tra tên người dùng của bạn ở góc trên.";};
+  showSettings(j.settings);$("mode").value="auto";$("impmsg").textContent="Đã nhập cấu hình.";
+  await authInit();if(AUTH.st&&AUTH.st.need_login)$("impmsg").textContent="Đã nhập cấu hình – đăng nhập bằng email/mật khẩu quản lý cấp cho bạn.";
+  else if(AUTH.st&&!AUTH.st.enabled)$("impmsg").innerHTML=`Đã nhập cấu hình. <span class="LỖI">Chưa thấy danh sách tài khoản nhân viên trên Google Sheet${AUTH.st.error?": "+esc(AUTH.st.error):""}</span> – nhờ quản lý kiểm tra đã tạo tài khoản cho bạn ở mục Tài khoản nhân viên và file cấu hình có Google Sheet.`};
 $("clearh").onclick=async()=>{if(!confirm("Xóa lịch sử? Lần chạy sau sẽ coi mọi sản phẩm là mới (file cũ được giữ lại dạng backup)."))return;
   const j=await (await post("/api/history/clear")).json();showSettings(j.settings)};
 $("fillbtn").onclick=()=>{if(!S.apify){alert("Chưa có Apify token – vào Cài đặt để nhập.");return}
