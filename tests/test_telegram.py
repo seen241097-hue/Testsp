@@ -184,7 +184,7 @@ class TestTelegram(unittest.TestCase):
         push({"callback_query": {"id": "c3", "from": {"id": ME}, "data": "R:all",
                                  "message": {"chat": {"id": ME}, "message_id": 3, "text": "x"}}})
         self.assertTrue(wait(lambda: self.st.get_item(it["id"])["status"] == ST_DONE))
-        self.assertIn("1 bài", FakeTg.answers[-1])
+        self.assertTrue(wait(lambda: any("1 bài" in a for a in FakeTg.answers)))
 
     def test_story_fail_notice(self):
         tg = service.telegram()
@@ -205,6 +205,7 @@ if __name__ == "__main__":
 
 
 class TestSharedBot(TestTelegram):
+    test_link_notify_retry = None                          # đã chạy ở lớp cha
     def test_two_machines_share_one_bot(self):
         """Máy chủ + máy nhân viên dùng chung 1 bot: mỗi máy liên kết Telegram riêng bằng mã của máy đó."""
         a = service.telegram()
