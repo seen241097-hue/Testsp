@@ -403,9 +403,28 @@ def _open_path(p: Path):
         subprocess.Popen(["xdg-open", str(p)])
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+def _host_ok(host: str | None, port: int) -> bool:
+    """Header Host phải là 127.0.0.1 hoặc localhost đúng cổng của app."""
+    h = (host or "").strip().lower()
+    return h in {f"{n}:{port}" for n in LOCAL_HOSTS}
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def parse_request(self) -> bool:
+        """Chỉ nhận yêu cầu gửi tới đúng 127.0.0.1 / localhost (chặn trang web lạ trỏ tên miền về máy này)."""
+        if not super().parse_request():
+            return False
+        if not _host_ok(self.headers.get("Host"), self.server.server_address[1]):
+            self.close_connection = True
+            self._send(403, {"error": "Host không hợp lệ"})
+            return False
+        return True
 
     def _bg_reply(self, ok, **extra):
         if ok:

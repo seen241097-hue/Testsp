@@ -274,5 +274,31 @@ class OwnerOnlyTest(EnvCase):
             self.assertEqual(code, 403, (path, j))
 
 
+    def test_host_header_checked(self):
+        import http.client
+        port = self.srv.server_address[1]
+
+        def get(host):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.putrequest("GET", "/api/ping", skip_host=True)
+            if host is not None:
+                c.putheader("Host", host)
+            c.endheaders()
+            r = c.getresponse()
+            r.read()
+            c.close()
+            return r.status
+
+        self.assertEqual(get(f"127.0.0.1:{port}"), 200)
+        self.assertEqual(get(f"localhost:{port}"), 200)
+        for bad in ("evil.example:%d" % port, "evil.example", f"127.0.0.1:{port + 1}", "", None):
+            self.assertEqual(get(bad), 403, bad)
+        req = urllib.request.Request(self.url + "/api/export-config", data=b"{}", method="POST",
+                                     headers={"X-Scout": "1", "Host": f"attacker.test:{port}"})
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(cm.exception.code, 403)
+
+
 if __name__ == "__main__":
     unittest.main()

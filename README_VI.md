@@ -556,3 +556,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.102 – Mã hoá khoá lưu trên máy
 - Các khoá API trong file .env (Apify, Gemini, OpenAI, Claude, Vercel, AI Muse), mã bot Telegram và file khoá Google (service account) nay được mã hoá bằng tài khoản Windows (DPAPI) như token Facebook – copy thư mục dữ liệu sang máy khác cũng không đọc được.
 - Mở app bản này lần đầu: app tự mã hoá các khoá cũ, không cần nhập lại. Lưu ý: chuyển sang máy mới thì dùng "Nhập cấu hình" hoặc nhập lại khoá (không copy file .env được nữa).
+
+## v1.3.103 – Chặn truy cập lạ vào app
+- App chỉ nhận yêu cầu gửi đúng tới 127.0.0.1 / localhost của chính máy này; trang web lạ không gọi được vào app qua tên miền khác.

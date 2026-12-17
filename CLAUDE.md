@@ -30,6 +30,9 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - `scout/auth.py` – staff accounts in Google Sheet (PBKDF2), `FEATURES`/`perm_for`.
 - Others: `videosearch.py` + `imagesearch.py` (TikTok/Douyin search, by image via Gemini), `downloader.py` (snaptik/fdown),
   `sourcing1688.py`, `imageedit.py` (Vercel/Muse/Gemini), `assistant.py`, `inbox.py`, `secretstore.py` (DPAPI).
+- `teamkeys.py` – main vs staff Google service account, accounts-tab protection, slim config export + export log
+  (fingerprints only), key rotation. Export/rotation is owner-only (`_not_owner`). Secrets at rest go through
+  `secretstore` (`config.save_env`, `teamkeys.write_sa_text`, `Telegram.token`).
 
 ## Rules
 - Repo is **public**: never commit secrets, `.env`, tokens, real data. Keys are entered by the user in the app's Settings.
@@ -38,7 +41,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - Confirm before anything that posts, deletes, cancels FB schedules, pauses ads or messages customers.
 
 ## Open items (as of 2026-12-17)
-- A security review was done in the claude.ai chat; the owner hasn't decided on the fixes yet. Ask the owner for the list –
-  do not write vulnerability details into this public repo.
+- Security fixes from the claude.ai review shipped in v1.3.100–v1.3.103 (staff Google key + locked accounts tab,
+  slim export + key rotation, DPAPI for .env/Telegram/Google key files, Host-header check). Do not write vulnerability
+  details into this public repo.
 - Unverified on real Facebook: inbox send, cancel/move schedule on FB, Story API (gets "(#10) Permission Denied").
 - Main FB account is restricted; user may use the "⏸ Tạm dừng đăng" switch (v1.3.96+).
