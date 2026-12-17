@@ -89,6 +89,20 @@ class Telegram:
         self.start()
         return self.state()
 
+    def rotate_token(self, token: str) -> dict:
+        """Đổi mã bot (sau khi /revoke ở @BotFather). Cùng bot → giữ liên kết Telegram đang có."""
+        token = (token or "").strip()
+        if not TOKEN_RE.match(token):
+            raise TgError("Mã bot không đúng dạng (ví dụ 123456789:AAH…). Lấy ở @BotFather → /revoke")
+        me = self.api("getMe", token=token)
+        if not self.S.get("tg_bot") or me.get("username", "") != self.S.get("tg_bot"):
+            return self.set_token(token)
+        self._save(tg_token=token, tg_offset=0)
+        self.last_error = ""
+        self._poll_gen += 1
+        self.start()
+        return self.state()
+
     def unlink(self) -> dict:
         self._save(tg_chat="", tg_name="", tg_code=f"{random.randint(0, 999999):06d}")
         return self.state()

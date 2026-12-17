@@ -138,3 +138,191 @@ def check(main_backend=None, staff_backend=None) -> dict:
         out["problems"].append(f"Khoá nhân viên chưa mở được Google Sheet – chia sẻ file Sheet cho "
                                f"{out['staff_email']} (quyền Người chỉnh sửa). Chi tiết: {e}")
     return out
+
+
+# ================================================================ file cấu hình rút gọn + đổi khoá
+# Cài đặt chung không bí mật – luôn kèm trong file cấu hình.
+PREF_KEYS = ["CAPTION_AI", "VERCEL_IMG_MODEL", "VERCEL_CHECK_MODEL", "OPENAI_MODEL", "SCOUT_AI_PROVIDER"]
+
+# Nhóm khoá chọn được khi xuất (mặc định chỉ Google Sheet).
+GROUPS = [
+    ("sheet", "Google Sheet (link + khoá Google cho nhân viên)", ["GOOGLE_SHEET_ID", "SCOUT_SINK"]),
+    ("gemini", "Gemini (AI miễn phí)", ["GEMINI_API_KEY"]),
+    ("apify", "Apify (tìm video/sản phẩm)", ["APIFY_TOKEN"]),
+    ("openai", "OpenAI – ChatGPT", ["OPENAI_API_KEY"]),
+    ("anthropic", "Anthropic – Claude", ["ANTHROPIC_API_KEY"]),
+    ("vercel", "Vercel AI Gateway (chỉnh ảnh)", ["AI_GATEWAY_API_KEY"]),
+    ("muse", "AI Muse (chỉnh ảnh)", ["META_API_KEY"]),
+    ("telegram", "Bot Telegram", []),
+]
+DEFAULT_GROUPS = ["sheet"]
+
+# Khoá đổi được: id → (tên, kiểu ô nhập, cách huỷ khoá cũ / tạo khoá mới, link)
+KEYS = [
+    ("main_sa", "Khoá Google chính (máy quản lý)", "file",
+     "Google Cloud → Service Accounts → bấm service account chính → Keys → xoá khoá cũ → Add key → JSON. "
+     "Tạo khoá mới cho CHÍNH service account đó (giữ nguyên email).", "https://console.cloud.google.com/iam-admin/serviceaccounts"),
+    ("staff_sa", "Khoá Google cho nhân viên", "file",
+     "Google Cloud → Service Accounts → bấm service account nhân viên → Keys → xoá khoá cũ → Add key → JSON.",
+     "https://console.cloud.google.com/iam-admin/serviceaccounts"),
+    ("APIFY_TOKEN", "Apify", "text", "Apify → Settings → API & Integrations → tạo token mới, xoá token cũ.",
+     "https://console.apify.com/settings/integrations"),
+    ("GEMINI_API_KEY", "Gemini", "text", "Google AI Studio → API keys → xoá khoá cũ → Create API key.",
+     "https://aistudio.google.com/apikey"),
+    ("OPENAI_API_KEY", "OpenAI – ChatGPT", "text", "OpenAI → API keys → Revoke khoá cũ → Create new secret key.",
+     "https://platform.openai.com/api-keys"),
+    ("ANTHROPIC_API_KEY", "Anthropic – Claude", "text", "Anthropic Console → API Keys → xoá khoá cũ → Create key.",
+     "https://console.anthropic.com/settings/keys"),
+    ("AI_GATEWAY_API_KEY", "Vercel AI Gateway", "text", "Vercel → AI Gateway → API Keys → xoá khoá cũ → Create Key.",
+     "https://vercel.com/dashboard"),
+    ("META_API_KEY", "AI Muse", "text", "dev.meta.ai → API keys → xoá khoá cũ → tạo khoá mới.", "https://dev.meta.ai"),
+    ("telegram", "Bot Telegram", "text",
+     "Telegram → @BotFather → gửi /revoke → chọn bot → nhận mã bot mới (bot và liên kết của máy này giữ nguyên).",
+     "https://t.me/BotFather"),
+]
+KEY_IDS = [k[0] for k in KEYS]
+LOG_FILE = "export_log.json"
+
+
+def _fp(value: str) -> str:
+    import hashlib
+    return hashlib.sha256((value or "").encode("utf-8")).hexdigest()[:16] if value else ""
+
+
+def _sa_fp(path: Path | None) -> str:
+    t = read_sa_text(path)
+    if not t:
+        return ""
+    try:
+        info = json.loads(t)
+        return _fp(str(info.get("private_key_id") or info.get("private_key") or ""))
+    except (json.JSONDecodeError, AttributeError):
+        return ""
+
+
+def tg_token() -> str:
+    try:
+        from .facebook import service as fbs
+        return fbs.telegram().token()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def current_fps() -> dict:
+    """Dấu vân tay (băm, không lộ khoá) của các khoá đang dùng trên máy này."""
+    out = {"main_sa": _sa_fp(main_sa_path()), "staff_sa": _sa_fp(staff_sa_path()), "telegram": _fp(tg_token())}
+    for k in KEY_IDS:
+        if k not in out:
+            out[k] = _fp(os.environ.get(k, ""))
+    return out
+
+
+def _log() -> dict:
+    try:
+        d = json.loads((data_dir() / LOG_FILE).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_log(d: dict) -> None:
+    try:
+        (data_dir() / LOG_FILE).write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _now() -> str:
+    from .util import fmt_vn, now_vn
+    return fmt_vn(now_vn())
+
+
+def build_export(include: list[str] | None = None) -> dict:
+    """File cấu hình rút gọn: chỉ các nhóm khoá được chọn. Không bao giờ kèm khoá Google chính."""
+    ids = [g[0] for g in GROUPS]
+    inc = [g for g in (include if include is not None else DEFAULT_GROUPS) if g in ids]
+    keys = {g: ks for g, _, ks in GROUPS}
+    values = {k: os.environ[k] for k in PREF_KEYS if os.environ.get(k)}
+    for g in inc:
+        for k in keys[g]:
+            if os.environ.get(k):
+                values[k] = os.environ[k]
+    staff_sa = read_sa_text(staff_sa_path()) if "sheet" in inc else ""
+    tok = tg_token() if "telegram" in inc else ""
+    warnings = []
+    if "sheet" in inc and not staff_sa and os.environ.get("GOOGLE_SHEET_ID"):
+        warnings.append("File chưa có khoá Google cho nhân viên → máy nhân viên sẽ không đọc/ghi được Google Sheet. "
+                        "Thêm khoá ở mục \"Khoá Google cho nhân viên\" rồi xuất lại.")
+    cfg = {"format": "productscout-config", "version": 2, "created_by": os.environ.get("SCOUT_USER", ""),
+           "values": values, "service_account_json": staff_sa, "telegram_bot_token": tok}
+    # ghi lại đã giao khoá nào (chỉ lưu dấu vân tay) để biết cần đổi khoá nào khi nhân viên nghỉ
+    fps = current_fps()
+    given = {k: fps[k] for k in KEY_IDS if fps.get(k) and (
+        (k == "staff_sa" and staff_sa) or (k == "telegram" and tok) or (k in values))}
+    lg = _log()
+    lg.setdefault("exports", []).append({"time": _now(), "by": os.environ.get("SCOUT_USER", ""), "keys": given})
+    lg["exports"] = lg["exports"][-200:]
+    _save_log(lg)
+    return {"config": cfg, "warnings": warnings}
+
+
+def groups_state() -> list[dict]:
+    have = {"sheet": bool(os.environ.get("GOOGLE_SHEET_ID")), "telegram": bool(tg_token())}
+    for g, _, ks in GROUPS:
+        have.setdefault(g, any(os.environ.get(k) for k in ks))
+    return [{"id": g, "label": label, "has": have[g], "default": g in DEFAULT_GROUPS} for g, label, _ in GROUPS]
+
+
+def keys_state() -> list[dict]:
+    fps, lg = current_fps(), _log()
+    rotated = lg.get("rotated", {})
+    out = []
+    for kid, label, kind, howto, link in KEYS:
+        fp = fps.get(kid, "")
+        hits = [e for e in lg.get("exports", []) if fp and e.get("keys", {}).get(kid) == fp]
+        if not fp:
+            status, level = "Chưa có khoá này", "none"
+        elif hits:
+            status, level = f"Đã giao trong {len(hits)} file cấu hình (lần cuối {hits[-1]['time']})", "given"
+        elif not rotated.get(kid):
+            status, level = "Chưa đổi lần nào – file cấu hình xuất ở bản cũ (trước 1.3.100) có chứa khoá này", "old"
+        else:
+            status, level = f"Đã đổi lúc {rotated[kid]} – chưa giao cho ai", "ok"
+        out.append({"id": kid, "label": label, "kind": kind, "howto": howto, "link": link, "status": status,
+                    "level": level})
+    return out
+
+
+def rotate(kid: str, value: str) -> dict:
+    """Thay khoá cũ bằng khoá mới trên máy quản lý. Trả về {"protect": …} nếu có khoá lại tab tài khoản."""
+    from .config import save_env
+    value = (value or "").strip()
+    if kid not in KEY_IDS:
+        raise ValueError("Không rõ khoá cần đổi")
+    if not value:
+        raise ValueError("Nhập khoá mới")
+    extra = {}
+    if kid == "main_sa":
+        info = parse_sa(value)
+        old = main_email()
+        em = str(info["client_email"]).lower()
+        if old and not old.startswith("(") and em != old:
+            raise ValueError(f"Hãy tạo khoá mới cho chính service account cũ ({old}) – tab tài khoản đang khoá theo email này")
+        if em == staff_email():
+            raise ValueError("Đây là khoá của service account nhân viên, không phải khoá chính")
+        write_sa_text(data_dir() / MAIN_REL, value)
+        save_env({MAIN_ENV: MAIN_REL})
+    elif kid == "staff_sa":
+        save_staff_sa(value)
+        extra["protect"] = protect_accounts()
+    elif kid == "telegram":
+        from .facebook import service as fbs
+        fbs.telegram().rotate_token(value)
+    else:
+        if _fp(value) == _fp(os.environ.get(kid, "")):
+            raise ValueError("Khoá mới giống hệt khoá cũ")
+        save_env({kid: value})
+    lg = _log()
+    lg.setdefault("rotated", {})[kid] = _now()
+    _save_log(lg)
+    return extra

@@ -810,7 +810,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/export-config":
             if self._not_owner():
                 return
-            return self._send(200, export_config())
+            inc = body.get("include")
+            return self._send(200, export_config([str(x) for x in inc] if isinstance(inc, list) else None))
         if self.path.startswith("/api/team/"):
             if self._not_owner():
                 return
@@ -827,6 +828,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"protect": teamkeys.protect_accounts(), "check": teamkeys.check()})
             if act == "check":
                 return self._send(200, {"check": teamkeys.check()})
+            if act == "keys":
+                return self._send(200, {"groups": teamkeys.groups_state(), "keys": teamkeys.keys_state()})
+            if act == "rotate":
+                try:
+                    extra = teamkeys.rotate(str(body.get("key") or ""), str(body.get("value") or ""))
+                except Exception as e:  # noqa: BLE001 – khoá sai dạng, Telegram từ chối…
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"ok": True, **extra, "keys": teamkeys.keys_state(), "settings": _settings_status()})
             return self._send(404, {"error": "Không có"})
         if self.path == "/api/import-config":
             try:
@@ -1469,6 +1478,12 @@ class Handler(BaseHTTPRequestHandler):
                 assert info.get("client_email") and info.get("private_key")
             except (json.JSONDecodeError, AssertionError, AttributeError):
                 return self._send(400, {"error": "File service account không hợp lệ (cần file JSON tải từ Google Cloud)"})
+            from . import teamkeys
+            old, se, em = teamkeys.main_email(), teamkeys.staff_email(), str(info["client_email"]).lower()
+            if se and em == se:
+                return self._send(400, {"error": "Đây là khoá Google cho nhân viên – ô này cần khoá Google chính của máy quản lý"})
+            if se and old and not old.startswith("(") and em != old:
+                return self._send(400, {"error": f"Tab tài khoản đang khoá theo {old} – hãy tạo khoá mới cho chính service account đó"})
             d = data_dir() / "secrets"
             d.mkdir(exist_ok=True)
             (d / "service_account.json").write_text(sa, encoding="utf-8")
@@ -1480,24 +1495,10 @@ class Handler(BaseHTTPRequestHandler):
 SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "CAPTION_AI", "META_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_IMG_MODEL", "VERCEL_CHECK_MODEL", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
 
 
-def export_config() -> dict:
-    """Gói cấu hình chung (không gồm tên người dùng) để gửi cho nhân viên.
-
-    Chỉ kèm khoá Google cho nhân viên (service account thứ 2, tab tài khoản bị khoá với khoá này) – KHÔNG BAO GIỜ kèm
-    khoá Google chính của máy quản lý."""
+def export_config(include: list[str] | None = None) -> dict:
+    """File cấu hình rút gọn để gửi cho nhân viên: chỉ các nhóm khoá được chọn; không bao giờ kèm khoá Google chính."""
     from . import teamkeys
-    warnings = []
-    staff_sa = teamkeys.read_sa_text(teamkeys.staff_sa_path())
-    if not staff_sa and os.environ.get("GOOGLE_SHEET_ID"):
-        warnings.append("File chưa có khoá Google cho nhân viên → máy nhân viên sẽ không đọc/ghi được Google Sheet. "
-                        "Thêm khoá ở mục \"Khoá Google cho nhân viên\" rồi xuất lại.")
-    cfg = {
-        "format": "productscout-config", "version": 2, "created_by": os.environ.get("SCOUT_USER", ""),
-        "values": {k: os.environ.get(k, "") for k in SHARED_KEYS if os.environ.get(k)},
-        "service_account_json": staff_sa,
-        "telegram_bot_token": _tg_token_for_export(),
-    }
-    return {"config": cfg, "warnings": warnings}
+    return teamkeys.build_export(include)
 
 
 def _tg_token_for_export() -> str:
@@ -2430,10 +2431,17 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <div class="row"><button class="ghost" id="tk_chk" style="width:auto;padding:8px 14px">Kiểm tra</button>
    <button class="ghost" id="tk_prot" style="width:auto;padding:8px 14px">Khoá tab tài khoản</button></div>
   </div>
+  <div id="exopts" class="muted hide" style="margin-top:12px"></div>
   <div class="row"><button class="ghost" id="expc" style="width:auto;padding:8px 14px">Xuất cấu hình</button>
   <label class="ghost" style="margin:16px 0 0;padding:8px 14px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-weight:500">Nhập cấu hình<input type="file" id="impc" accept=".json" style="display:none"></label>
-  <button class="ghost" id="chname" style="width:auto;padding:8px 14px">Đổi tên người dùng</button></div>
+  <button class="ghost" id="chname" style="width:auto;padding:8px 14px">Đổi tên người dùng</button>
+  <button class="ghost" id="rotbtn" style="width:auto;padding:8px 14px">🔄 Đổi khoá</button></div>
   <div class="muted" id="impmsg"></div>
+  <div id="rotbox" class="hide" style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px">
+   <b>🔄 Đổi khoá (khi nhân viên nghỉ hoặc lộ file cấu hình)</b>
+   <div class="muted" style="margin:4px 0 8px">Nhân viên đã nghỉ vẫn giữ các khoá trong file cấu hình họ nhận. Với mỗi khoá đã giao: huỷ khoá cũ ở trang của nhà cung cấp, tạo khoá mới rồi dán vào đây. Xong thì <b>xuất file cấu hình mới</b> gửi lại cho nhân viên còn làm.</div>
+   <div id="rotlist"></div>
+  </div>
   <h2 style="margin-top:18px">Lịch sử sản phẩm đã tìm</h2>
   <div class="muted" id="hist"></div>
   <div class="row"><button class="ghost" id="openf" style="width:auto;padding:8px 14px">Mở thư mục dữ liệu</button>
@@ -2508,6 +2516,7 @@ function showSettings(s){S=s;
   $("ready").innerHTML='<div style="margin-top:10px">'+pill(!!s.apify,"Apify "+(s.apify?"✓":"chưa có"))+pill(!!s.ai_active,"AI nhận diện "+(s.ai_active?`✓ (${s.ai_active==="gemini"?"Gemini miễn phí":"Claude"})`:"chưa có"))+
     pill(!!(s.sa_email&&s.sheet_id),"Google Sheets "+(s.sa_email&&s.sheet_id?"✓":"chưa đủ"))+'</div>';
   if($("tk_st"))tkShow();
+  if($("exopts")&&!$("exopts").dataset.l){$("exopts").dataset.l=1;tkKeys()}
 }
 fetch("/api/config").then(r=>r.json()).then(c=>{
   $("kw").value=(c.run.keywords||[]).join("\n");setRange(c.run.days_back||30);$("mode").value=c.run.mode||"sample";
@@ -2528,7 +2537,23 @@ $("save").onclick=async()=>{
 $("openf").onclick=()=>post("/api/open-folder");
 $("usave").onclick=async()=>{const r=await post("/api/user",{name:$("uname").value});const j=await r.json();if(!r.ok){alert(j.error);return}showSettings(j.settings)};
 $("chname").onclick=()=>{$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
-$("expc").onclick=async()=>{const r=await post("/api/export-config");const j=await r.json();
+async function tkKeys(){const r=await post("/api/team/keys");if(!r.ok){$("exopts").classList.add("hide");$("rotbtn").classList.add("hide");return null}
+  const j=await r.json();$("rotbtn").classList.remove("hide");
+  $("exopts").innerHTML="Kèm trong file cấu hình (chỉ chọn khoá nhân viên cần):<br>"+j.groups.map(g=>`<label class="chk" style="display:inline-flex;margin-right:12px"><input type="checkbox" class="exg" value="${g.id}" ${g.default&&g.has?"checked":""} ${g.has?"":"disabled"}> ${esc(g.label)}${g.has?"":" (chưa có)"}</label>`).join("");
+  $("exopts").classList.remove("hide");rotRender(j.keys);return j}
+const ROTC={given:"#f5c26b",old:"#f5c26b",ok:"#5bd08a",none:"var(--muted)"};
+function rotRender(keys){$("rotlist").innerHTML=keys.filter(k=>k.level!=="none").map(k=>`<div style="padding:8px 0;border-top:1px solid var(--line)"><b>${esc(k.label)}</b> – <span style="color:${ROTC[k.level]}">${esc(k.status)}</span>
+  <div class="muted">${esc(k.howto)} <a href="${esc(k.link)}" target="_blank">Mở trang</a></div>
+  <div class="row" style="align-items:center">${k.kind==="file"?`<input type="file" accept=".json,application/json" id="rv_${k.id}" style="width:auto">`:`<input type="password" autocomplete="off" placeholder="Khoá mới" id="rv_${k.id}" style="max-width:320px">`}
+  <button class="ghost" style="width:auto;padding:6px 12px" onclick="rotSave('${k.id}','${k.kind}')">Lưu khoá mới</button><span class="muted" id="rm_${k.id}"></span></div></div>`).join("")}
+window.rotSave=async(id,kind)=>{const el=$("rv_"+id);let v="";if(kind==="file"){const f=el.files[0];if(!f)return;v=await f.text()}else v=el.value;if(!v.trim())return;
+  $("rm_"+id).textContent="Đang lưu…";const r=await post("/api/team/rotate",{key:id,value:v});const j=await r.json();
+  if(!r.ok){$("rm_"+id).innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
+  rotRender(j.keys);if(j.settings)showSettings(j.settings);$("rm_"+id).textContent="✓ Đã đổi"+(j.protect&&!j.protect.ok?" – "+j.protect.error:"");tkKeys()};
+$("rotbtn").onclick=()=>{$("rotbox").classList.toggle("hide");tkKeys()};
+$("expc").onclick=async()=>{const inc=[...document.querySelectorAll(".exg:checked")].map(x=>x.value);
+  if($("exopts").classList.contains("hide")){await tkKeys();if(!$("exopts").classList.contains("hide")){$("impmsg").textContent="Chọn khoá cần kèm rồi bấm Xuất cấu hình lần nữa.";return}}
+  const r=await post("/api/export-config",{include:inc});const j=await r.json();
   if(!r.ok){$("impmsg").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(j.config,null,1)],{type:"application/json"}));
   a.download="cau_hinh_MKT-TALLC.json";a.click();$("impmsg").innerHTML="Đã xuất file cau_hinh_MKT-TALLC.json (trong thư mục Tải về)."+(j.warnings||[]).map(w=>`<div class="LỖI">⚠ ${esc(w)}</div>`).join("");};

@@ -547,3 +547,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - "Xuất cấu hình" từ nay **không kèm khoá Google chính** của máy quản lý, chỉ kèm khoá cho nhân viên. Chỉ tài khoản chủ mới xuất cấu hình được.
 - Máy nhân viên chỉ đọc danh sách tài khoản: muốn đổi mật khẩu nhân viên thì chủ đổi ở mục Tài khoản nhân viên.
 - Sau khi gửi file cấu hình mới cho nhân viên: vào Google Cloud xoá khoá cũ (Keys) của service account chính, tạo khoá mới và chọn lại ở Cài đặt → File service account (file cấu hình cũ có khoá chính).
+
+## v1.3.101 – File cấu hình rút gọn + nút "Đổi khoá"
+- "Xuất cấu hình": chọn khoá nào kèm theo (mặc định chỉ Google Sheet + khoá Google cho nhân viên). Cài đặt chung (chọn AI, mẫu AI) luôn đi kèm. Chỉ tick khoá nhân viên thật sự cần.
+- App ghi nhớ đã giao khoá nào trong file cấu hình (chỉ lưu dấu vân tay, không lưu khoá).
+- Nút **🔄 Đổi khoá** (Cài đặt → Dùng chung cho nhân viên): danh sách khoá kèm trạng thái "Đã giao trong N file" / "Chưa đổi lần nào" / "Đã đổi", cách huỷ khoá cũ + link trang nhà cung cấp, ô dán khoá mới. Bot Telegram đổi mã (/revoke ở @BotFather) vẫn giữ liên kết của máy quản lý. Khi nhân viên nghỉ: đổi các khoá đã giao → xuất file cấu hình mới gửi nhân viên còn làm.

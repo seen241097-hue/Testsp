@@ -71,7 +71,8 @@ class TeamKeysTest(EnvCase):
         self.assertTrue(out["warnings"])
         self.assertNotIn("main", json.dumps(out))
         teamkeys.save_staff_sa(sa("nv@proj.iam.gserviceaccount.com", kid="staff"))
-        out = web.export_config()
+        out = web.export_config(["sheet", "apify"])
+        self.assertEqual(out["config"]["values"]["APIFY_TOKEN"], "apify_tok_123456")
         self.assertIn("nv@proj", out["config"]["service_account_json"])
         self.assertNotIn("chinh@", json.dumps(out))
         self.assertFalse(out["warnings"])
@@ -97,6 +98,48 @@ class TeamKeysTest(EnvCase):
             b.change_password("123456", "abcdef")
         self.assertIn("nhờ chủ", str(cm.exception))
         b.login("nv@shop.vn", "123456")                          # mật khẩu cũ vẫn đúng
+
+
+class SlimExportRotateTest(EnvCase):
+    def setUp(self):
+        super().setUp()
+        self._tg = teamkeys.tg_token
+        teamkeys.tg_token = lambda: "123456:" + "A" * 35
+
+    def tearDown(self):
+        teamkeys.tg_token = self._tg
+        super().tearDown()
+
+    def test_slim_export_and_rotation_status(self):
+        self.main_key()
+        teamkeys.save_staff_sa(sa("nv@proj.iam.gserviceaccount.com", kid="staff"))
+        os.environ.update(GOOGLE_SHEET_ID="abc", APIFY_TOKEN="apify_tok_123456", GEMINI_API_KEY="gem_key_123456")
+        cfg = teamkeys.build_export()["config"]                 # mặc định: chỉ Google Sheet
+        self.assertEqual(cfg["values"].get("GOOGLE_SHEET_ID"), "abc")
+        self.assertNotIn("APIFY_TOKEN", cfg["values"])
+        self.assertNotIn("GEMINI_API_KEY", cfg["values"])
+        self.assertEqual(cfg["telegram_bot_token"], "")
+        cfg = teamkeys.build_export(["sheet", "gemini", "telegram"])["config"]
+        self.assertEqual(cfg["values"]["GEMINI_API_KEY"], "gem_key_123456")
+        self.assertTrue(cfg["telegram_bot_token"])
+        self.assertNotIn("APIFY_TOKEN", cfg["values"])
+        log = (self.tmp / teamkeys.LOG_FILE).read_text()
+        self.assertNotIn("gem_key_123456", log)                  # nhật ký chỉ lưu dấu vân tay
+        st = {k["id"]: k for k in teamkeys.keys_state()}
+        self.assertEqual(st["GEMINI_API_KEY"]["level"], "given")
+        self.assertEqual(st["staff_sa"]["level"], "given")
+        self.assertEqual(st["APIFY_TOKEN"]["level"], "old")
+        self.assertEqual(st["main_sa"]["level"], "old")
+        with self.assertRaises(ValueError):
+            teamkeys.rotate("GEMINI_API_KEY", "gem_key_123456")   # giống khoá cũ
+        teamkeys.rotate("GEMINI_API_KEY", "gem_key_new_999")
+        self.assertEqual(os.environ["GEMINI_API_KEY"], "gem_key_new_999")
+        with self.assertRaises(ValueError):                       # khoá chính phải cùng service account
+            teamkeys.rotate("main_sa", sa("khac@proj.iam.gserviceaccount.com", kid="m2"))
+        teamkeys.rotate("main_sa", sa("chinh@proj.iam.gserviceaccount.com", kid="m2"))
+        st = {k["id"]: k for k in teamkeys.keys_state()}
+        self.assertEqual(st["GEMINI_API_KEY"]["level"], "ok")
+        self.assertEqual(st["main_sa"]["level"], "ok")
 
 
 class GoogleProtectTest(unittest.TestCase):
@@ -169,7 +212,7 @@ class OwnerOnlyTest(EnvCase):
         self.assertEqual(code, 200, j)                           # chủ xuất được
         self.assertIn("config", j)
         a.login("nv@shop.vn", "123456")
-        for path in ("/api/export-config", "/api/team/check", "/api/team/staff-key"):
+        for path in ("/api/export-config", "/api/team/check", "/api/team/staff-key", "/api/team/keys", "/api/team/rotate"):
             code, j = self.post(path)
             self.assertEqual(code, 403, (path, j))
 
