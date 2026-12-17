@@ -218,6 +218,8 @@ class TestSharedBot(TestTelegram):
             push({"message": {"chat": {"id": ME}, "from": {"first_name": "Chủ"}, "text": f"/start {sa['code']}"}})
             self.assertTrue(wait(lambda: a.linked() and b.linked()))
             self.assertEqual((a.S["tg_chat"], b.S["tg_chat"]), (str(ME), str(OTHER)))
-            self.assertEqual(sorted(m["chat"] for m in FakeTg.sent if "Đã liên kết" in m["text"]), sorted([str(ME), str(OTHER)]))
+            linked_msgs = lambda: sorted(m["chat"] for m in FakeTg.sent if "Đã liên kết" in m["text"])  # noqa: E731
+            wait(lambda: linked_msgs() == sorted([str(ME), str(OTHER)]))      # tin xác nhận gửi sau khi lưu liên kết
+            self.assertEqual(linked_msgs(), sorted([str(ME), str(OTHER)]))
         finally:
             b._poll_gen += 1
