@@ -10,3 +10,8 @@ dist/
 *.spec
 ProductScout.exe
 lich_su_san_pham*.json
+
+# dữ liệu sinh ra khi chạy kiểm thử
+/ads.json
+/image_jobs.json
+/ads_session.json

@@ -1,0 +1,44 @@
+# MKT-TALLC – notes for Claude Code
+
+The owner (Vietnamese, non-developer, marketing team lead) talks in Vietnamese. **Always answer in Vietnamese**, plain words,
+no code in replies unless asked. They test by installing the released `.exe`, not by running code.
+
+## What this is
+Desktop app for a marketing team selling bags (brands ZOBAGO, BNstore, Túi Xinh…). Python **stdlib** web UI
+(`scout/web.py`, `ThreadingHTTPServer` on `127.0.0.1:8765`, whole front-end is one raw string `PAGE`) opened in a Chrome
+app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDATA%\ProductScout` (`data_dir()`), never in the repo.
+
+## Release flow (important)
+- Every push to `main` → GitHub Actions (`.github/workflows/*.yml`, windows-latest) runs the tests, builds the exe and publishes
+  release **`v1.3.<run_number>`**. If tests fail, no release. Check with `gh run list -L 1` / `gh api repos/seen241097-hue/Testsp/releases/latest -q .tag_name`.
+- After each change: run `python -m pytest tests -q` (≈2.5 min, 175 tests), validate the JS
+  (`python -c "import re,scout.web as w;open('p.js','w').write('\n'.join(re.findall(r'<script>(.*?)</script>',w.PAGE,re.S)))" && node --check p.js`),
+  append a `## v1.3.N – …` section to `README_VI.md`, commit, push, wait for the release, then give the user the download link
+  `https://github.com/seen241097-hue/Testsp/releases/download/v1.3.N/MKT-TALLC.exe`.
+- Timing-sensitive tests must use `wait(lambda: …)`, not immediate asserts (Windows CI is slower).
+
+## Map
+- `scout/web.py` – all HTTP routes + UI. POSTs need header `X-Scout: 1`. FB actions: `_fb_post(action, body)` (`fbpost("x")` in JS);
+  ads: `_ads_post`; auth gate `_gate()`. `tests/test_routes.py` checks every `fbpost("…")` has a handler.
+- `scout/facebook/` – `store.py` (queue/items, statuses ST_*), `poster.py` (posting, FB scheduling, Story, rate-limit backoff,
+  pause switch, stuck-item recovery, per-page caption rewrite), `browser.py` (Playwright single-thread worker, Graph via
+  browser session, multi-token retry), `plan.py` (daily plan), `gpt_video.py`/`content.py` (AI captions, ChatGPT→Gemini fallback).
+- `scout/ads/` – Ads Manager: `api.py` (Graph insights, `parse_insights`), `service.py` (token cache persisted with DPAPI,
+  read cache + rate-limit cooldown, alerts incl. per-group rules, scheduled on/off, daily breakdown).
+- `scout/telegram.py` – bot shared by all machines (token travels in exported config); short polling, each machine handles
+  only its own link code / chat / items; delayed confirm (CONFIRM_S).
+- `scout/auth.py` – staff accounts in Google Sheet (PBKDF2), `FEATURES`/`perm_for`.
+- Others: `videosearch.py` + `imagesearch.py` (TikTok/Douyin search, by image via Gemini), `downloader.py` (snaptik/fdown),
+  `sourcing1688.py`, `imageedit.py` (Vercel/Muse/Gemini), `assistant.py`, `inbox.py`, `secretstore.py` (DPAPI).
+
+## Rules
+- Repo is **public**: never commit secrets, `.env`, tokens, real data. Keys are entered by the user in the app's Settings.
+- Never ask the user for passwords/API keys in chat.
+- Facebook: don't bypass checkpoints/CAPTCHAs; respect rate limits (the main account got "using too fast" blocks – keep pacing).
+- Confirm before anything that posts, deletes, cancels FB schedules, pauses ads or messages customers.
+
+## Open items (as of 2026-12-17)
+- A security review was done in the claude.ai chat; the owner hasn't decided on the fixes yet. Ask the owner for the list –
+  do not write vulnerability details into this public repo.
+- Unverified on real Facebook: inbox send, cancel/move schedule on FB, Story API (gets "(#10) Permission Denied").
+- Main FB account is restricted; user may use the "⏸ Tạm dừng đăng" switch (v1.3.96+).
