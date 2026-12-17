@@ -541,3 +541,9 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.96 – Nút "Tạm dừng đăng"
 - Nút "⏸ Tạm dừng đăng" trên thanh trên cùng: dừng MỌI việc đăng bài, hẹn lịch lên Facebook, đăng Story, lịch theo ngày (vd khi tài khoản Facebook bị hạn chế). Bài đang chờ giữ nguyên; thanh đỏ báo đang tạm dừng + nút "▶ Tiếp tục đăng". Khi bấm dừng, app hỏi có huỷ luôn lịch các bài ĐÃ HẸN trên Facebook không (Facebook vẫn tự đăng các bài đó nếu không huỷ).
+
+## v1.3.99 – Khoá Google riêng cho nhân viên
+- Cài đặt → Dùng chung cho nhân viên → **🔐 Khoá Google cho nhân viên**: thêm một service account thứ 2 (làm theo 4 bước trong app). App tự khoá tab tài khoản trên Google Sheet để chỉ máy quản lý sửa được; nút **Kiểm tra** báo khoá nhân viên đã đọc được Sheet và tab đã khoá chưa.
+- "Xuất cấu hình" từ nay **không kèm khoá Google chính** của máy quản lý, chỉ kèm khoá cho nhân viên. Chỉ tài khoản chủ mới xuất cấu hình được.
+- Máy nhân viên chỉ đọc danh sách tài khoản: muốn đổi mật khẩu nhân viên thì chủ đổi ở mục Tài khoản nhân viên.
+- Sau khi gửi file cấu hình mới cho nhân viên: vào Google Cloud xoá khoá cũ (Keys) của service account chính, tạo khoá mới và chọn lại ở Cài đặt → File service account (file cấu hình cũ có khoá chính).

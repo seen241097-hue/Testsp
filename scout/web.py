@@ -324,6 +324,11 @@ def _sa_file() -> Path | None:
     return p if p.is_absolute() else data_dir() / p
 
 
+def _staff_email() -> str:
+    from . import teamkeys
+    return teamkeys.staff_email()
+
+
 def _settings_status():
     sa = _sa_file()
     email = ""
@@ -346,7 +351,7 @@ def _settings_status():
         "vercel_img": os.environ.get("VERCEL_IMG_MODEL", ""), "vercel_check": os.environ.get("VERCEL_CHECK_MODEL", ""),
         "openai_model": os.environ.get("OPENAI_MODEL", ""),
         "ai_provider": os.environ.get("SCOUT_AI_PROVIDER", "auto"), "ai_active": ai.provider(load_config(CFG_PATH)) or "",
-        "sheet_id": os.environ.get("GOOGLE_SHEET_ID", ""), "sa_email": email,
+        "sheet_id": os.environ.get("GOOGLE_SHEET_ID", ""), "sa_email": email, "staff_sa_email": _staff_email(),
         "sink": os.environ.get("SCOUT_SINK", ""), "data_dir": str(data_dir()), "history_count": n_hist,
         "version": __version__, "user": os.environ.get("SCOUT_USER", ""),
     }
@@ -440,6 +445,18 @@ class Handler(BaseHTTPRequestHandler):
         perm = _auth.perm_for(self.path)
         if perm and not a.can(perm):
             self._send(403, {"error": "Tài khoản của bạn chưa được cấp quyền dùng mục này – liên hệ chủ cửa hàng"})
+            return True
+        return False
+
+    def _not_owner(self) -> bool:
+        """Việc chỉ chủ làm được (xuất cấu hình, khoá dùng chung). Chưa bật tài khoản nội bộ → ai cũng làm được."""
+        a = _auth.auth()
+        try:
+            en = a.enabled()
+        except Exception:  # noqa: BLE001
+            en = False
+        if en and (a.user or {}).get("role") != "owner":
+            self._send(403, {"error": "Chỉ tài khoản chủ mới làm được việc này"})
             return True
         return False
 
@@ -791,7 +808,26 @@ class Handler(BaseHTTPRequestHandler):
             save_env({"SCOUT_USER": name})
             return self._send(200, {"ok": True, "settings": _settings_status()})
         if self.path == "/api/export-config":
+            if self._not_owner():
+                return
             return self._send(200, export_config())
+        if self.path.startswith("/api/team/"):
+            if self._not_owner():
+                return
+            from . import teamkeys
+            act = self.path[len("/api/team/"):]
+            if act == "staff-key":
+                try:
+                    teamkeys.save_staff_sa(str(body.get("sa_json") or ""))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                pr = teamkeys.protect_accounts()
+                return self._send(200, {"ok": True, "protect": pr, "check": teamkeys.check(), "settings": _settings_status()})
+            if act == "protect":
+                return self._send(200, {"protect": teamkeys.protect_accounts(), "check": teamkeys.check()})
+            if act == "check":
+                return self._send(200, {"check": teamkeys.check()})
+            return self._send(404, {"error": "Không có"})
         if self.path == "/api/import-config":
             try:
                 import_config(body.get("content", ""))
@@ -1445,14 +1481,23 @@ SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "CAPTION_AI", "META_API_KEY", "A
 
 
 def export_config() -> dict:
-    """Gói cấu hình chung (không gồm tên người dùng) để gửi cho nhân viên."""
-    sa = _sa_file()
-    return {
-        "format": "productscout-config", "version": 1, "created_by": os.environ.get("SCOUT_USER", ""),
+    """Gói cấu hình chung (không gồm tên người dùng) để gửi cho nhân viên.
+
+    Chỉ kèm khoá Google cho nhân viên (service account thứ 2, tab tài khoản bị khoá với khoá này) – KHÔNG BAO GIỜ kèm
+    khoá Google chính của máy quản lý."""
+    from . import teamkeys
+    warnings = []
+    staff_sa = teamkeys.read_sa_text(teamkeys.staff_sa_path())
+    if not staff_sa and os.environ.get("GOOGLE_SHEET_ID"):
+        warnings.append("File chưa có khoá Google cho nhân viên → máy nhân viên sẽ không đọc/ghi được Google Sheet. "
+                        "Thêm khoá ở mục \"Khoá Google cho nhân viên\" rồi xuất lại.")
+    cfg = {
+        "format": "productscout-config", "version": 2, "created_by": os.environ.get("SCOUT_USER", ""),
         "values": {k: os.environ.get(k, "") for k in SHARED_KEYS if os.environ.get(k)},
-        "service_account_json": sa.read_text(encoding="utf-8") if sa and sa.exists() else "",
+        "service_account_json": staff_sa,
         "telegram_bot_token": _tg_token_for_export(),
     }
+    return {"config": cfg, "warnings": warnings}
 
 
 def _tg_token_for_export() -> str:
@@ -2370,7 +2415,21 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="note">Khóa được lưu trên máy này tại <span id="ddir"></span> (file .env), không gửi đi đâu ngoài nhà cung cấp tương ứng.</div>
   <h2 style="margin-top:18px">Dùng chung cho nhân viên</h2>
   <p class="muted">Người quản lý bấm <b>Xuất cấu hình</b> → gửi file cho nhân viên qua kênh riêng tư. Nhân viên mở MKT-TALLC → Cài đặt → <b>Nhập cấu hình</b> → nhập tên của mình là dùng được, kết quả đổ chung về một Google Sheets.</p>
-  <div class="note" style="background:#fef0c7">File cấu hình chứa toàn bộ khóa (Apify, AI, Google, mã bot Telegram). Chỉ gửi cho người tin cậy, không đăng lên nhóm chat công khai. Nhân viên nhập xong dùng chung bot Telegram của anh – mỗi người chỉ cần bấm link liên kết Telegram của mình.</div>
+  <div class="note" style="background:#fef0c7">File cấu hình chứa các khóa dùng chung (Apify, AI, mã bot Telegram, khoá Google cho nhân viên). Chỉ gửi cho người tin cậy, không đăng lên nhóm chat công khai. Nhân viên nhập xong dùng chung bot Telegram của anh – mỗi người chỉ cần bấm link liên kết Telegram của mình.</div>
+  <div id="teamkey" style="margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px">
+   <b>🔐 Khoá Google cho nhân viên</b>
+   <div class="muted" style="margin:4px 0 8px">File cấu hình <b>không</b> kèm khoá Google chính của máy này. Nhân viên dùng một khoá riêng (service account thứ 2): ghi được kết quả vào Sheet nhưng <b>chỉ đọc</b> danh sách tài khoản – app tự khoá tab tài khoản để chỉ máy quản lý sửa được.</div>
+   <ol class="steps" style="margin:0 0 8px">
+    <li>Google Cloud → IAM &amp; Admin → <b>Service Accounts</b> → <b>Create service account</b> (đặt tên vd "nhan-vien") → Done.</li>
+    <li>Bấm vào service account mới → <b>Keys</b> → Add key → Create new key → <b>JSON</b> → tải file về.</li>
+    <li>Mở file Google Sheets → <b>Chia sẻ</b> cho email của service account mới, quyền <b>Người chỉnh sửa</b>.</li>
+    <li>Chọn file JSON đó ở ô dưới → app tự khoá tab tài khoản và kiểm tra.</li>
+   </ol>
+   <input id="tk_file" type="file" accept=".json,application/json">
+   <div class="muted" id="tk_st" style="margin-top:6px"></div>
+   <div class="row"><button class="ghost" id="tk_chk" style="width:auto;padding:8px 14px">Kiểm tra</button>
+   <button class="ghost" id="tk_prot" style="width:auto;padding:8px 14px">Khoá tab tài khoản</button></div>
+  </div>
   <div class="row"><button class="ghost" id="expc" style="width:auto;padding:8px 14px">Xuất cấu hình</button>
   <label class="ghost" style="margin:16px 0 0;padding:8px 14px;border:1px solid var(--line);border-radius:8px;cursor:pointer;font-weight:500">Nhập cấu hình<input type="file" id="impc" accept=".json" style="display:none"></label>
   <button class="ghost" id="chname" style="width:auto;padding:8px 14px">Đổi tên người dùng</button></div>
@@ -2448,6 +2507,7 @@ function showSettings(s){S=s;
   const pill=(ok,t)=>`<span class="pill ${ok?'y':'n'}">${t}</span>`;
   $("ready").innerHTML='<div style="margin-top:10px">'+pill(!!s.apify,"Apify "+(s.apify?"✓":"chưa có"))+pill(!!s.ai_active,"AI nhận diện "+(s.ai_active?`✓ (${s.ai_active==="gemini"?"Gemini miễn phí":"Claude"})`:"chưa có"))+
     pill(!!(s.sa_email&&s.sheet_id),"Google Sheets "+(s.sa_email&&s.sheet_id?"✓":"chưa đủ"))+'</div>';
+  if($("tk_st"))tkShow();
 }
 fetch("/api/config").then(r=>r.json()).then(c=>{
   $("kw").value=(c.run.keywords||[]).join("\n");setRange(c.run.days_back||30);$("mode").value=c.run.mode||"sample";
@@ -2468,9 +2528,20 @@ $("save").onclick=async()=>{
 $("openf").onclick=()=>post("/api/open-folder");
 $("usave").onclick=async()=>{const r=await post("/api/user",{name:$("uname").value});const j=await r.json();if(!r.ok){alert(j.error);return}showSettings(j.settings)};
 $("chname").onclick=()=>{$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
-$("expc").onclick=async()=>{const j=await (await post("/api/export-config")).json();
-  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:"application/json"}));
-  a.download="cau_hinh_MKT-TALLC.json";a.click();$("impmsg").textContent="Đã xuất file cau_hinh_MKT-TALLC.json (trong thư mục Tải về).";};
+$("expc").onclick=async()=>{const r=await post("/api/export-config");const j=await r.json();
+  if(!r.ok){$("impmsg").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(j.config,null,1)],{type:"application/json"}));
+  a.download="cau_hinh_MKT-TALLC.json";a.click();$("impmsg").innerHTML="Đã xuất file cau_hinh_MKT-TALLC.json (trong thư mục Tải về)."+(j.warnings||[]).map(w=>`<div class="LỖI">⚠ ${esc(w)}</div>`).join("");};
+function tkShow(c,p){const s=[];if(S.staff_sa_email)s.push(`Khoá nhân viên: <b>${esc(S.staff_sa_email)}</b>`);else s.push("Chưa có khoá Google cho nhân viên.");
+  if(p&&!p.ok)s.push(`<span class="LỖI">${esc(p.error)}</span>`);
+  if(c){if(c.protected)s.push("✓ Tab tài khoản đã khoá – chỉ máy quản lý sửa được");if(c.staff_read)s.push("✓ Khoá nhân viên đọc được Google Sheet");
+    (c.problems||[]).forEach(x=>s.push(`<span class="LỖI">⚠ ${esc(x)}</span>`))}
+  $("tk_st").innerHTML=s.join("<br>")}
+$("tk_file").onchange=async()=>{const f=$("tk_file").files[0];if(!f)return;$("tk_st").textContent="Đang lưu và khoá tab tài khoản…";
+  const r=await post("/api/team/staff-key",{sa_json:await f.text()});const j=await r.json();$("tk_file").value="";
+  if(!r.ok){$("tk_st").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}showSettings(j.settings);tkShow(j.check,j.protect)};
+$("tk_chk").onclick=async()=>{$("tk_st").textContent="Đang kiểm tra…";const r=await post("/api/team/check");const j=await r.json();if(!r.ok){$("tk_st").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}tkShow(j.check)};
+$("tk_prot").onclick=async()=>{$("tk_st").textContent="Đang khoá…";const r=await post("/api/team/protect");const j=await r.json();if(!r.ok){$("tk_st").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}tkShow(j.check,j.protect)};
 $("impc").onchange=async()=>{const f=$("impc").files[0];if(!f)return;const r=await post("/api/import-config",{content:await f.text()});const j=await r.json();
   $("impc").value="";if(!r.ok){$("impmsg").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
   showSettings(j.settings);$("mode").value="auto";$("impmsg").textContent="Đã nhập cấu hình.";

@@ -359,10 +359,18 @@ class Auth:
             if not hmac.compare_digest(hash_pw(old or "", u["salt"]), u["hash"]):
                 raise AuthError("Mật khẩu hiện tại không đúng")
             _check_pw(new)
+            old_vals = {k: u.get(k) for k in ("salt", "hash", "updated")}
             u["salt"] = secrets.token_hex(16)
             u["hash"] = hash_pw(new, u["salt"])
             u["updated"] = fmt_vn(now_vn())
-            self._save()
+            try:
+                self._save()
+            except Exception as e:  # noqa: BLE001
+                u.update(old_vals)
+                if u.get("role") != "owner":      # tab tài khoản bị khoá → máy nhân viên chỉ đọc
+                    raise AuthError("Máy nhân viên không sửa được danh sách tài khoản – nhờ chủ đổi mật khẩu cho bạn "
+                                    "ở mục Tài khoản nhân viên") from e
+                raise
             self._forget()
 
 
@@ -387,7 +395,7 @@ def perm_for(path: str) -> str | None:
         return "post"
     table = [("/api/fb", "post"), ("/api/ads", "ads"), ("/api/videos", "vid"), ("/api/run", "run"),
              ("/api/history", "run"), ("/api/1688", "s1688"), ("/api/img", "imged"), ("/api/dl", "dl"),
-             ("/api/settings", "set"), ("/api/export-config", "set"), ("/api/import-config", "set"),
+             ("/api/settings", "set"), ("/api/export-config", "set"), ("/api/import-config", "set"), ("/api/team", "set"),
              ("/api/agents", "set"), ("/api/assistant", "ai"), ("/api/inbox", "inbox")]
     for pre, perm in table:
         if p == pre or p.startswith(pre + "/") or p.startswith(pre + "?"):

@@ -44,6 +44,13 @@ class MemoryBackend:
     def location(self):
         return "bộ nhớ"
 
+    def tab_editors(self, name):
+        return (getattr(self, "protected", {}) or {}).get(name)
+
+    def protect_tab(self, name, editors):
+        self.protected = getattr(self, "protected", {}) or {}
+        self.protected[name] = sorted(e.lower() for e in editors)
+
 
 class XlsxBackend:
     shared = False          # file Excel trên từng máy – lịch sử chỉ lưu trên máy
@@ -235,6 +242,40 @@ class GoogleSheetsBackend:
         ws.update(values=data, range_name="A1", value_input_option="USER_ENTERED")
         self._written[tab.name] = (tab, n_rows, n_cols)
 
+    # ------------------------------------------------------------ khoá tab (chỉ tài khoản được chỉ định mới sửa)
+    PROTECT_DESC = "MKT-TALLC: chỉ máy quản lý được sửa"
+
+    def _sheet_meta(self, sheet_id):
+        for s in self.ss.fetch_sheet_metadata().get("sheets", []):
+            if s.get("properties", {}).get("sheetId") == sheet_id:
+                return s
+        return {}
+
+    def tab_editors(self, name) -> list[str] | None:
+        """Email được sửa tab (khoá cả tab do app đặt); None = tab chưa khoá."""
+        ws = self._ws(name)
+        if ws is None:
+            return None
+        for pr in self._sheet_meta(ws.id).get("protectedRanges", []):
+            rng = pr.get("range", {})
+            if pr.get("warningOnly") or set(rng) - {"sheetId"}:
+                continue                    # chỉ tính khoá thật trên cả tab
+            return sorted(e.lower() for e in pr.get("editors", {}).get("users", []))
+        return None
+
+    def protect_tab(self, name, editors: list[str]):
+        """Khoá cả tab: chỉ các email trong editors (và chủ file Google Sheet) được sửa; ẩn tab cho gọn."""
+        ws = self._ws(name, create=True, rows=50, cols=len(editors) + 10)
+        meta = self._sheet_meta(ws.id)
+        reqs = [{"deleteProtectedRange": {"protectedRangeId": pr["protectedRangeId"]}}
+                for pr in meta.get("protectedRanges", []) if pr.get("description") == self.PROTECT_DESC]
+        reqs.append({"addProtectedRange": {"protectedRange": {
+            "range": {"sheetId": ws.id}, "description": self.PROTECT_DESC, "warningOnly": False,
+            "editors": {"users": list(editors)}}}})
+        if not meta.get("properties", {}).get("hidden"):
+            reqs.append({"updateSheetProperties": {"properties": {"sheetId": ws.id, "hidden": True}, "fields": "hidden"}})
+        self.ss.batch_update({"requests": reqs})
+
     def finalize(self):
         requests = [{"updateSpreadsheetProperties": {
             "properties": {"timeZone": "Asia/Ho_Chi_Minh"}, "fields": "timeZone"}}]
@@ -245,11 +286,13 @@ class GoogleSheetsBackend:
                 requests.append({"updateSheetProperties": {
                     "properties": {"sheetId": sheets[name].id, "index": index}, "fields": "index"}})
                 index += 1
+        meta = {s["properties"]["sheetId"]: s for s in self.ss.fetch_sheet_metadata()["sheets"]}
         for name, ws in sheets.items():
-            if name.startswith("_"):       # tab hệ thống (lịch sử chung, khóa ghi) – ẩn đi cho gọn
+            # tab hệ thống (lịch sử chung, khóa ghi) – ẩn đi cho gọn; tab đã ẩn thì bỏ qua
+            # (tab tài khoản bị khoá: máy nhân viên không có quyền đổi thuộc tính tab đó)
+            if name.startswith("_") and not meta.get(ws.id, {}).get("properties", {}).get("hidden"):
                 requests.append({"updateSheetProperties": {
                     "properties": {"sheetId": ws.id, "hidden": True}, "fields": "hidden"}})
-        meta = {s["properties"]["sheetId"]: s for s in self.ss.fetch_sheet_metadata()["sheets"]}
         for name, (tab, n_rows, n_cols) in self._written.items():
             sid = sheets[name].id
             requests += self._format_requests(sid, tab, n_rows, n_cols, meta.get(sid, {}))
