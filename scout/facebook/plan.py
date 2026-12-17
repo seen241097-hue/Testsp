@@ -3,12 +3,15 @@ TỪNG video (1 lần/video), rồi đăng mỗi video lên TẤT CẢ Page đã
 
 Video i được gán khung giờ thứ (i mod số khung giờ): 5 video + 5 khung giờ → mỗi khung giờ 1 video lên mọi Page.
 
-Chế độ "xoay vòng" (mode="rotate"): 1 thư mục cố định (vd 17 video cho 17 Page). Mỗi ngày mỗi Page đăng đúng 1 video,
-chọn ngẫu nhiên sao cho: trong 1 ngày không có 2 Page nào đăng cùng 1 video, và mỗi Page không đăng lại video đã đăng
-cho tới khi đăng hết cả thư mục (hết vòng thì bắt đầu vòng mới). Các Page được rải đều vào các khung giờ.
+Chế độ "xoay vòng" (mode="rotate"): 1 thư mục cố định (vd 34 video cho 17 Page × 2 bài). Mỗi ngày mỗi Page đăng
+rot_per_page video, chọn ngẫu nhiên sao cho: trong 1 ngày không có 2 bài nào cùng video (nếu đủ video; thiếu thì chỉ
+lặp ở lượt khác, cách nhau nhiều giờ), và mỗi Page không đăng lại video đã đăng cho tới khi đăng hết cả thư mục (hết
+vòng thì bắt đầu vòng mới). Giờ đăng ngẫu nhiên trong khoảng rot_from–rot_to: chia khoảng thành rot_per_page phần
+(lượt 1 ở phần đầu, lượt 2 ở phần sau…), trong mỗi phần các Page được rải đều nhưng giờ cụ thể ngẫu nhiên mỗi ngày.
 """
 from __future__ import annotations
 
+import copy
 import random
 import threading
 from pathlib import Path
@@ -18,21 +21,95 @@ from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_REVIEW, VIDEO_EXT, fingerp
 
 DEFAULT_PLAN = {"enabled": False, "times": ["08:00", "11:00", "14:00", "17:00", "20:00"],
                 "targets": {"all": True, "groups": [], "page_ids": []}, "post_type": "", "date": "", "videos": [],
-                "runs": {}, "mode": "daily", "rot_folder": "",
+                "runs": {}, "mode": "daily", "rot_folder": "", "rot_from": "08:00", "rot_to": "21:00", "rot_per_page": 1,
                 "rot": {"cycle": {}, "day": "", "assign": {}, "queued": {}}}
+ROT_MAX_PER_PAGE = 5
 
 
-def match_rotation(page_ids: list[str], videos: list[str], done: dict, rng=random) -> dict:
+def _hm(v: str, default: str) -> str:
+    import re
+    m = re.fullmatch(r"\s*(\d{1,2})[:hH.](\d{2})\s*", str(v or ""))
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        return default
+    return f"{int(m.group(1)):02d}:{m.group(2)}"
+
+
+def _mins(hm: str) -> int:
+    h, m = hm.split(":")
+    return int(h) * 60 + int(m)
+
+
+def match_capacity(need: dict, videos: list[str], done: dict, rng=random, forbid: dict | None = None) -> dict:
+    """Ghép cả ngày 1 lần: Page p cần need[p] video, mọi video khác nhau (mỗi video tối đa 1 bài/ngày).
+    Ưu tiên video Page chưa đăng trong vòng này; không đủ thì cho phép video Page đã đăng ở vòng (vẫn không trùng
+    trong ngày). Trả về {page: [video…]} (có thể ít hơn need nếu thiếu video)."""
+    vids = list(videos)
+    copies = [(p, i) for p, c in need.items() for i in range(c)]
+    rng.shuffle(copies)
+    base = {p: [v for v in vids if v not in set((forbid or {}).get(p) or [])] for p in need}
+    allowed = {}
+    for c in copies:
+        pref = [v for v in base[c[0]] if v not in set(done.get(c[0]) or [])]
+        rng.shuffle(pref)
+        allowed[c] = pref
+    owner: dict[str, tuple] = {}
+
+    def try_copy(c, seen):
+        for v in allowed[c]:
+            if v in seen:
+                continue
+            seen.add(v)
+            if v not in owner or try_copy(owner[v], seen):
+                owner[v] = c
+                return True
+        return False
+
+    for c in copies:
+        try_copy(c, set())
+    matched = set(owner.values())
+    for c in copies:                               # bậc 2: Page đã đăng hết vòng → cho chọn lại video cũ
+        if c not in matched:
+            extra = [v for v in base[c[0]] if v not in allowed[c]]
+            rng.shuffle(extra)
+            allowed[c] = allowed[c] + extra
+            if try_copy(c, set()):
+                matched = set(owner.values())
+    out: dict[str, list] = {}
+    for v, (p, _) in owner.items():
+        out.setdefault(p, []).append(v)
+    return out
+
+
+def rot_times(n_pages: int, j: int, k: int, start: str, end: str, rng=random) -> list[str]:
+    """Giờ ngẫu nhiên cho n_pages bài của lượt j (trong k lượt): lượt j nằm ở phần thứ j của khoảng giờ;
+    trong phần đó mỗi bài 1 ô nhỏ riêng (rải đều) và giờ cụ thể ngẫu nhiên trong ô."""
+    a, b = _mins(start), _mins(end)
+    if b <= a:
+        b = a + 1
+    lo, hi = a + (b - a) * j / k, a + (b - a) * (j + 1) / k
+    out = []
+    for i in range(n_pages):
+        c0 = lo + (hi - lo) * i / max(1, n_pages)
+        c1 = lo + (hi - lo) * (i + 1) / max(1, n_pages)
+        t = int(rng.uniform(c0, max(c0, c1 - 1e-6)))
+        t = min(max(t, a), 23 * 60 + 59)
+        out.append(f"{t // 60:02d}:{t % 60:02d}")
+    return out
+
+
+def match_rotation(page_ids: list[str], videos: list[str], done: dict, rng=random, forbid: dict | None = None) -> dict:
     """Ghép mỗi Page với 1 video khác nhau (không 2 Page cùng video), ưu tiên video Page đó chưa đăng trong vòng này.
 
     done[page] = các video Page đã đăng trong vòng hiện tại. Page đã đăng hết thư mục → coi như vòng mới.
     Dùng ghép cặp tăng dần (Kuhn) với thứ tự ngẫu nhiên → kết quả ngẫu nhiên nhưng luôn ghép được nhiều Page nhất.
+    forbid[page] = video tuyệt đối không được chọn cho Page đó (vd video Page đã nhận hôm nay).
     Trả về {page: video}; Page không ghép được (ít video hơn Page) thì không có trong kết quả."""
     vids = list(videos)
     allowed = {}
     for p in page_ids:
-        left = [v for v in vids if v not in set(done.get(p) or [])]
-        allowed[p] = left or list(vids)                 # hết vòng → được chọn lại mọi video
+        ok = [v for v in vids if v not in set((forbid or {}).get(p) or [])]
+        left = [v for v in ok if v not in set(done.get(p) or [])]
+        allowed[p] = left or ok                         # hết vòng → được chọn lại mọi video
         rng.shuffle(allowed[p])
     owner: dict[str, str] = {}
 
@@ -69,7 +146,8 @@ class DailyPlan:
     def data(self) -> dict:
         d = self.st.data.setdefault("plan", {})
         for k, v in DEFAULT_PLAN.items():
-            d.setdefault(k, v if not isinstance(v, (dict, list)) else type(v)(v))
+            if k not in d:
+                d[k] = copy.deepcopy(v)                  # không dùng chung dict/list mặc định giữa các kho
         return d
 
     def update(self, **kw):
@@ -87,6 +165,16 @@ class DailyPlan:
             if "rot_folder" in kw and str(kw["rot_folder"] or "").strip() != d.get("rot_folder", ""):
                 d["rot_folder"], changed = str(kw["rot_folder"] or "").strip(), True
                 d["videos"] = []
+            for k, dflt in (("rot_from", "08:00"), ("rot_to", "21:00")):
+                if k in kw:
+                    v = _hm(kw[k], d.get(k) or dflt)
+                    changed, d[k] = changed or v != d.get(k), v
+            if "rot_per_page" in kw:
+                try:
+                    v = min(ROT_MAX_PER_PAGE, max(1, int(kw["rot_per_page"])))
+                except (TypeError, ValueError):
+                    v = d.get("rot_per_page", 1)
+                changed, d["rot_per_page"] = changed or v != d.get("rot_per_page"), v
             if isinstance(kw.get("targets"), dict):
                 t = kw["targets"]
                 new_t = {"all": bool(t.get("all")), "groups": [str(x) for x in t.get("groups") or []],
@@ -114,7 +202,8 @@ class DailyPlan:
     def _rot(self) -> dict:
         r = self.data.setdefault("rot", {})
         for k, v in DEFAULT_PLAN["rot"].items():
-            r.setdefault(k, type(v)(v) if isinstance(v, dict) else v)
+            if k not in r:
+                r[k] = copy.deepcopy(v)
         return r
 
     def _folder(self, day) -> Path | None:
@@ -160,58 +249,95 @@ class DailyPlan:
             v["slot"] = "" if self.rotating() else times[i % len(times)]
 
     # ---------------------------------------------------------------- xoay vòng
+    @staticmethod
+    def _qkey(pid: str, j: int) -> str:
+        return pid if j == 0 else f"{pid}#{j}"
+
     def rotation(self, day=None) -> dict:
-        """Phân công hôm nay {page_id: {"fp", "slot"}} – tính 1 lần/ngày (tính lại phần chưa đăng khi đổi cài đặt)."""
+        """Phân công hôm nay {page_id: [{"j", "fp", "time"}, …]} – tính 1 lần/ngày; khi đổi cài đặt giữa ngày thì
+        giữ các bài đã vào hàng đăng, xếp lại phần còn lại."""
         day = day or now_vn()
         key = f"{day:%d-%m-%Y}"
+        d = self.data
         with self.st.lock:
             r = self._rot()
-            if r.get("day") == key:
+            if r.get("day") == key and r.get("v") == 2:
                 return r["assign"]
             queued = r["queued"] if r["queued"].get("_day") == key else {"_day": key}
             r["queued"] = queued
-            keep = {pid: a for pid, a in (r["assign"] if r.get("assign_day") == key else {}).items() if pid in queued}
-            fps = [v["fp"] for v in self.data["videos"]]
-            pages = sorted(p["id"] for p in self.target_pages() if p["id"] not in keep)
-            free = [f for f in fps if f not in {a["fp"] for a in keep.values()}]
-            m = match_rotation(pages, free, r["cycle"])
-            times = self.data["times"] or ["08:00"]
-            order = list(m)
-            random.shuffle(order)                        # rải đều các Page vào các khung giờ
-            assign = dict(keep)
-            for i, pid in enumerate(order):
-                assign[pid] = {"fp": m[pid], "slot": times[i % len(times)]}
-            r.update(day=key, assign_day=key, assign=assign)
+            old = r["assign"] if r.get("assign_day") == key else {}
+            keep: dict[str, list] = {}
+            for pid, a in old.items():
+                for e in (a if isinstance(a, list) else [{"j": 0, "fp": a.get("fp"), "time": a.get("slot", "")}]):
+                    if self._qkey(pid, e["j"]) in queued:
+                        keep.setdefault(pid, []).append(e)
+            fps = [v["fp"] for v in d["videos"]]
+            k = int(d.get("rot_per_page") or 1)
+            start, end = d.get("rot_from") or "08:00", d.get("rot_to") or "21:00"
+            targets = sorted(p["id"] for p in self.target_pages())
+            assign = {pid: list(es) for pid, es in keep.items()}
+            missing = {pid: [j for j in range(k) if not any(e["j"] == j for e in assign.get(pid, []))] for pid in targets}
+            mine = {pid: [e["fp"] for e in assign.get(pid, [])] for pid in targets}
+            fixed = {f for es in assign.values() for e in es for f in [e["fp"]]}
+            # 1) cả ngày không trùng video nào (đủ video)
+            got = match_capacity({pid: len(js) for pid, js in missing.items() if js},
+                                 [f for f in fps if f not in fixed], r["cycle"], forbid=mine)
+            new: list[tuple] = []                        # (pid, j, fp)
+            for pid, vs in got.items():
+                js = list(missing[pid])
+                random.shuffle(js)
+                for j, fp in zip(js, vs):
+                    new.append((pid, j, fp))
+                    mine[pid].append(fp)
+            # 2) thiếu video: lượt còn trống chỉ cần không trùng trong cùng lượt (lặp ở lượt khác, cách nhau nhiều giờ)
+            for j in range(k):
+                in_round = {e["fp"] for es in assign.values() for e in es if e["j"] == j} | {f for _, jj, f in new if jj == j}
+                rest = [pid for pid in targets if j in missing[pid] and not any(pp == pid and jj == j for pp, jj, _ in new)]
+                if rest:
+                    m = match_rotation(rest, [f for f in fps if f not in in_round], r["cycle"], forbid=mine)
+                    for pid, fp in m.items():
+                        new.append((pid, j, fp))
+                        mine[pid].append(fp)
+            for j in range(k):                           # giờ ngẫu nhiên: lượt j ở phần thứ j của khoảng giờ
+                es = [(pid, fp) for pid, jj, fp in new if jj == j]
+                random.shuffle(es)                       # mỗi ngày thứ tự Page khác nhau
+                for (pid, fp), t in zip(es, rot_times(len(es), j, k, start, end)):
+                    assign.setdefault(pid, []).append({"j": j, "fp": fp, "time": t})
+            for es in assign.values():
+                es.sort(key=lambda e: e["j"])
+            r.update(day=key, assign_day=key, assign=assign, v=2)
             self.st.save()
             return assign
 
-    def _queue_rotation(self, slot: str, now) -> int:
+    def _queue_rotation(self, cutoff: str, now) -> int:
+        """Đưa vào hàng đăng các bài xoay vòng có giờ <= cutoff (HH:MM) chưa đưa."""
         self.refresh(now)
         assign = self.rotation(now)
         r = self._rot()
         vids = {v["fp"]: v for v in self.data["videos"]}
         pages = {p["id"]: p for p in self.target_pages()}
         n = 0
-        for pid, a in sorted(assign.items()):
-            # khung giờ <= khung đang chạy: Page bị xếp lại vào khung đã qua (đổi cài đặt giữa ngày) vẫn được đăng
-            if (a.get("slot") or "") > slot or pid in r["queued"] or pid not in pages or a["fp"] not in vids:
-                continue
-            v = vids[a["fp"]]
-            if not v.get("caption") and self.p.writer:
-                try:
-                    self.write_one(v)
-                except Exception as e:  # noqa: BLE001
-                    self.p._event(f"ChatGPT chưa viết được {v['file']}: {e} – dùng mô tả gốc", "LỖI")
-            n += self._queue([v], [pages[pid]], repeat_ok=True)
-            with self.st.lock:
-                r["queued"][pid] = a["fp"]
-                cyc = r["cycle"].setdefault(pid, [])
-                if a["fp"] in cyc or not set(vids) - set(cyc):
-                    cyc.clear()                                     # đã đăng hết thư mục → vòng mới
-                cyc.append(a["fp"])
-                self.st.save()
+        for pid, es in sorted(assign.items()):
+            for e in es:
+                qk = self._qkey(pid, e["j"])
+                if (e.get("time") or "") > cutoff or qk in r["queued"] or pid not in pages or e["fp"] not in vids:
+                    continue
+                v = vids[e["fp"]]
+                if not v.get("caption") and self.p.writer:
+                    try:
+                        self.write_one(v)
+                    except Exception as ex:  # noqa: BLE001
+                        self.p._event(f"ChatGPT chưa viết được {v['file']}: {ex} – dùng mô tả gốc", "LỖI")
+                n += self._queue([v], [pages[pid]], repeat_ok=True)
+                with self.st.lock:
+                    r["queued"][qk] = e["fp"]
+                    cyc = r["cycle"].setdefault(pid, [])
+                    if e["fp"] in cyc or not set(vids) - set(cyc):
+                        cyc.clear()                                     # đã đăng hết thư mục → vòng mới
+                    cyc.append(e["fp"])
+                    self.st.save()
         if n:
-            self.p._event(f"Xoay vòng {slot}: {n} Page × 1 video (không trùng nhau)")
+            self.p._event(f"Xoay vòng: {n} bài vào hàng đăng (giờ ngẫu nhiên, không trùng video)")
         return n
 
     def write_all(self, force: bool = False) -> int:
@@ -372,6 +498,13 @@ class DailyPlan:
 
     def tick(self, now=None) -> int:
         total = 0
+        if self.rotating():
+            now = now or now_vn()
+            if self.data.get("enabled"):
+                total = self._queue_rotation(now.strftime("%H:%M"), now)
+            if total:
+                threading.Thread(target=self.p.publish_approved, daemon=True, name="plan-publish").start()
+            return total
         for slot in self.due(now):
             total += self.queue_slot(slot, now)
         if total:
@@ -398,11 +531,15 @@ class DailyPlan:
             rows = []
             import re as _re
             nat = lambda p: [int(t) if t.isdigit() else t.lower() for t in _re.split(r"(\d+)", p.get("name", ""))]  # noqa: E731
+            k = int(d.get("rot_per_page") or 1)
             for p in sorted(pages, key=nat):
-                a = assign.get(p["id"])
                 cyc = [f for f in r["cycle"].get(p["id"], []) if f in names]
-                rows.append({"page_id": p["id"], "page": p.get("name", p["id"]), "file": names.get(a["fp"], "") if a else "",
-                             "slot": a["slot"] if a else "", "queued": p["id"] in r["queued"],
+                items = [{"file": names.get(e["fp"], ""), "time": e.get("time", ""),
+                          "queued": self._qkey(p["id"], e["j"]) in r["queued"]} for e in assign.get(p["id"], [])]
+                rows.append({"page_id": p["id"], "page": p.get("name", p["id"]), "items": items, "need": k,
                              "round": f"{len(cyc)}/{n}"})
-            out.update(rotation=rows, posts_per_day=min(len(pages), n))
+            uses = [e["fp"] for es in assign.values() for e in es]
+            out.update(rotation=rows, posts_per_day=sum(len(r_["items"]) for r_ in rows),
+                       rot_from=d.get("rot_from", "08:00"), rot_to=d.get("rot_to", "21:00"), rot_per_page=k,
+                       rot_need=len(pages) * k, rot_dup=len(uses) - len(set(uses)))
         return out

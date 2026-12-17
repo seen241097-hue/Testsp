@@ -566,3 +566,10 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Các Page được rải đều vào các khung giờ (vd 08:00, 12:00, 19:00) để không đăng dồn một lúc. Bảng "Hôm nay mỗi Page đăng video nào" cho xem trước Page nào đăng video nào, giờ nào, vòng này đã đăng bao nhiêu video.
 - Ít video hơn số Page: mỗi ngày vài Page nghỉ để không đăng trùng. Thêm video vào thư mục lúc nào cũng được.
 - Kiểu lịch cũ (thư mục theo ngày, mỗi video lên tất cả Page) vẫn giữ nguyên.
+
+## v1.3.105 – Xoay vòng: giờ đăng ngẫu nhiên + nhiều video mỗi Page
+- Lịch theo ngày → Xoay vòng: đặt **khoảng giờ** (vd 08:00 đến 22:00) và **số video mỗi Page mỗi ngày** (1–5).
+- Mỗi ngày mỗi Page nhận giờ đăng ngẫu nhiên khác nhau trong khoảng giờ, các Page rải đều. Với 2 video/Page: bài 1 ở nửa đầu khoảng giờ, bài 2 ở nửa sau (cách nhau nhiều giờ).
+- Đủ video (số Page × số video mỗi Page, vd 17 × 2 = 34): trong ngày không bài nào trùng video; mỗi Page đăng hết cả thư mục rồi mới quay vòng (34 video ÷ 2 = 17 ngày). Thiếu video thì video chỉ lặp ở lượt khác, khác Page.
+- Bảng "Hôm nay mỗi Page đăng video nào" hiện giờ đăng của từng bài.
+- Sửa lỗi hiếm: dữ liệu mặc định của lịch xoay vòng có thể dùng chung giữa các lần khởi tạo.

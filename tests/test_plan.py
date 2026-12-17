@@ -122,61 +122,106 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(m["A"], "v3")                                  # A chỉ còn v3 chưa đăng
         self.assertIn(m["B"], ("v1", "v2"))
 
-    def test_rotation_17_pages_17_videos(self):
-        from datetime import timedelta
+    def _rot_setup(self, n_videos, n_pages=17):
         rot = self.tmp / "Xoay"
         rot.mkdir()
-        for i in range(17):
+        for i in range(n_videos):
             make_video(rot, f"r_{i:02d}.mp4", f"r{i}".encode() * 900)
-        self.st.set_browser_pages("U1", [{"id": f"Q{i:02d}", "name": f"Trang {i}", "source": "me"} for i in range(17)])
-        self.st.bulk_update([f"Q{i:02d}" for i in range(17)], group="xoay")
+        self.st.set_browser_pages("U1", [{"id": f"Q{i:02d}", "name": f"Trang {i}", "source": "me"} for i in range(n_pages)])
+        self.st.bulk_update([f"Q{i:02d}" for i in range(n_pages)], group="xoay")
         self.st.data["settings"]["max_per_page_day"] = 0
-        pl = self.poster.plan
-        pl.update(mode="rotate", rot_folder=str(rot), times="08:00, 12:00, 19:00", targets={"all": False, "groups": ["xoay"]},
-                  enabled=True)
-        page_ids = {p["id"] for p in pl.target_pages()}
-        self.assertEqual(len(page_ids), 17)
-        seen = {pid: [] for pid in page_ids}
-        for day_i in range(18):
+        return rot
+
+    def _run_days(self, pl, days):
+        from datetime import timedelta
+        out = []
+        for day_i in range(days):
             day = self.day + timedelta(days=day_i)
             pl.refresh(day)
-            self.assertEqual(len(pl.data["videos"]), 17)
-            n = pl.tick(day.replace(hour=23, minute=0))                 # mọi khung giờ đã tới
-            self.assertEqual(n, 17)
-            today = {}
+            n = pl.tick(day.replace(hour=23, minute=59))                # mọi giờ đã tới
+            times = {(pid, e["j"]): e["time"] for pid, es in pl.rotation(day).items() for e in es}
+            today = []
             for q in self.st.data["queue"]:
                 if q["status"] != ST_DONE:
-                    today[q["page_id"]] = q["fingerprint"]
+                    today.append((q["page_id"], q["fingerprint"]))
                     q["status"] = ST_DONE                               # coi như đã đăng
-            self.assertEqual(set(today), page_ids)                      # mỗi Page đúng 1 bài
-            self.assertEqual(len(set(today.values())), 17)              # không 2 Page cùng video trong ngày
-            for pid, fp in today.items():
-                seen[pid].append(fp)
-            self.assertEqual(pl.tick(day.replace(hour=23, minute=30)), 0)   # chạy lại không đăng thêm
-            if day_i == 0:
-                s = pl.summary()
-                self.assertEqual((s["mode"], s["posts_per_day"], len(s["rotation"])), ("rotate", 17, 17))
-                self.assertEqual(sorted({r["slot"] for r in s["rotation"]}), ["08:00", "12:00", "19:00"])
-        for pid, fps in seen.items():
-            self.assertEqual(len(set(fps[:17])), 17, pid)              # 17 ngày đầu: mỗi Page đăng đủ 17 video khác nhau
-        self.assertEqual(len(self.writer.calls), 17)                    # ChatGPT 1 lần/video
+            self.assertEqual(n, len(today))
+            self.assertEqual(pl.tick(day.replace(hour=23, minute=59)), 0)   # chạy lại không đăng thêm
+            out.append((today, times))
+        return out
 
+    def test_rotation_17_pages_34_videos_2_per_day_random_times(self):
+        rot = self._rot_setup(34)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), rot_from="08:00", rot_to="22:00", rot_per_page=2,
+                  targets={"all": False, "groups": ["xoay"]}, enabled=True)
+        self.assertEqual(pl.tick(self.day.replace(hour=7, minute=59)), 0)    # chưa tới khoảng giờ
+        page_ids = {p["id"] for p in pl.target_pages()}
+        seen = {pid: [] for pid in page_ids}
+        all_times = set()
+        for today, times in self._run_days(pl, 18):
+            self.assertEqual(len(today), 34)                            # 17 Page × 2
+            per_page = {}
+            for pid, fp in today:
+                per_page.setdefault(pid, []).append(fp)
+                seen[pid].append(fp)
+            self.assertEqual(set(per_page), page_ids)
+            self.assertTrue(all(len(v) == 2 for v in per_page.values()))
+            self.assertEqual(len({fp for _, fp in today}), 34)          # đủ 34 video → không bài nào trùng trong ngày
+            for pid in page_ids:
+                t0, t1 = times[(pid, 0)], times[(pid, 1)]
+                self.assertTrue("08:00" <= t0 < "15:00" <= t1 < "22:00", (t0, t1))   # lượt 1 nửa đầu, lượt 2 nửa sau
+                all_times.add(t0)
+        self.assertGreater(len(all_times), 60)                          # giờ đăng thay đổi ngẫu nhiên mỗi ngày
+        for pid, fps in seen.items():
+            self.assertEqual(len(set(fps[:34])), 34, pid)               # 17 ngày đầu: mỗi Page đăng đủ 34 video khác nhau
+        s = pl.summary()
+        self.assertEqual((s["mode"], s["rot_per_page"], s["rot_need"], s["rot_dup"]), ("rotate", 2, 34, 0))
+        self.assertEqual(len(self.writer.calls), 34)                    # ChatGPT 1 lần/video
+
+    def test_rotation_fewer_videos_no_dup_within_round(self):
+        rot = self._rot_setup(17)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), rot_per_page=2, targets={"all": False, "groups": ["xoay"]},
+                  enabled=True)
+        for today, times in self._run_days(pl, 3):
+            self.assertEqual(len(today), 34)
+            per_page = {}
+            for pid, fp in today:
+                per_page.setdefault(pid, []).append(fp)
+            self.assertTrue(all(len(set(v)) == 2 for v in per_page.values()))   # 2 video khác nhau mỗi Page
+            assign = pl.rotation()
+            for j in (0, 1):
+                fps = [e["fp"] for es in assign.values() for e in es if e["j"] == j]
+                self.assertEqual(len(fps), len(set(fps)))              # trong cùng lượt không trùng
+
+    def test_rotation_17_pages_17_videos(self):
+        rot = self._rot_setup(17)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), targets={"all": False, "groups": ["xoay"]}, enabled=True)
+        seen = {}
+        for today, _ in self._run_days(pl, 18):
+            self.assertEqual(len(today), 17)
+            self.assertEqual(len({fp for _, fp in today}), 17)          # không 2 Page cùng video trong ngày
+            for pid, fp in today:
+                seen.setdefault(pid, []).append(fp)
+        self.assertTrue(all(len(set(v[:17])) == 17 for v in seen.values()))
 
     def test_rotation_settings_change_midday_no_double_post(self):
         rot = self.tmp / "Xoay"
         rot.mkdir()
-        for i in range(4):
+        for i in range(8):
             make_video(rot, f"r_{i}.mp4", f"r{i}".encode() * 900)
         pl = self.poster.plan
-        pl.update(mode="rotate", rot_folder=str(rot), times="08:00, 20:00", targets={"all": False, "groups": ["chạy ads"]},
-                  enabled=True)
-        first = pl.tick(self.day.replace(hour=9))                       # chỉ khung 08:00 đã tới
-        pl.update(times="08:00, 15:00, 20:00", targets={"all": True})  # đổi cài đặt giữa ngày (thêm P3)
+        pl.update(mode="rotate", rot_folder=str(rot), rot_from="08:00", rot_to="20:00", rot_per_page=2,
+                  targets={"all": False, "groups": ["chạy ads"]}, enabled=True)
+        first = pl.tick(self.day.replace(hour=13))                      # khoảng nửa số bài đã tới giờ
+        pl.update(rot_from="09:00", rot_to="21:00", targets={"all": True})   # đổi cài đặt giữa ngày (thêm P3)
         rest = pl.tick(self.day.replace(hour=23))
-        self.assertEqual(first + rest, 4)                               # 4 Page, mỗi Page đúng 1 bài
+        self.assertEqual(first + rest, 8)                               # 4 Page × 2, không Page nào bị đăng thừa
         q = self.st.data["queue"]
-        self.assertEqual(sorted(x["page_id"] for x in q), ["P0", "P1", "P2", "P3"])
-        self.assertEqual(len({x["fingerprint"] for x in q}), 4)
+        self.assertEqual(sorted(x["page_id"] for x in q), ["P0", "P0", "P1", "P1", "P2", "P2", "P3", "P3"])
+        self.assertEqual(len({x["fingerprint"] for x in q}), 8)
 
 
 if __name__ == "__main__":
