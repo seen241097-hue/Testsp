@@ -15,8 +15,15 @@ def env_path() -> Path:
     return data_dir() / ".env"
 
 
-def read_env_file(path: Path | None = None) -> dict:
-    path = path or env_path()
+SECRET_SUFFIXES = ("_TOKEN", "_API_KEY", "_SECRET")
+
+
+def is_secret(key: str) -> bool:
+    """Khoá bí mật trong .env (API key, token) – lưu mã hoá DPAPI, không lưu dạng chữ."""
+    return key.upper().endswith(SECRET_SUFFIXES)
+
+
+def _read_raw(path: Path) -> dict:
     out = {}
     if path.exists():
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -26,6 +33,41 @@ def read_env_file(path: Path | None = None) -> dict:
             k, v = line.split("=", 1)
             out[k.strip()] = v.strip().strip('"').strip("'")
     return out
+
+
+def read_env_file(path: Path | None = None) -> dict:
+    """Đọc .env, tự giải mã khoá đã mã hoá. Khoá không giải mã được (vd copy từ máy khác) thì bỏ qua."""
+    from .secretstore import unprotect
+    out = {}
+    for k, v in _read_raw(path or env_path()).items():
+        try:
+            out[k] = unprotect(v)
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def _write_env(path: Path, values: dict) -> None:
+    from .secretstore import PREFIX_DPAPI, PREFIX_PLAIN, protect
+    lines = []
+    for k, v in values.items():
+        if is_secret(k) and v and not v.startswith((PREFIX_DPAPI, PREFIX_PLAIN)):
+            v = protect(v)
+        lines.append(f"{k}={v}\n")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text("".join(lines), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def secure_env_file(path: Path | None = None) -> bool:
+    """Mã hoá các khoá còn lưu dạng chữ trong .env (bản cũ). True = đã ghi lại file."""
+    from .secretstore import PREFIX_DPAPI, PREFIX_PLAIN
+    path = path or env_path()
+    raw = _read_raw(path)
+    if not any(is_secret(k) and v and not v.startswith((PREFIX_DPAPI, PREFIX_PLAIN)) for k, v in raw.items()):
+        return False
+    _write_env(path, read_env_file(path))
+    return True
 
 
 def load_dotenv(path: Path | None = None, override: bool = False) -> None:
@@ -38,13 +80,13 @@ def load_dotenv(path: Path | None = None, override: bool = False) -> None:
 
 
 def save_env(values: dict, path: Path | None = None) -> None:
-    """Ghi/cập nhật các khóa vào .env (giữ nguyên khóa khác). Giá trị rỗng = không đổi."""
+    """Ghi/cập nhật các khóa vào .env (giữ nguyên khóa khác). Giá trị rỗng = không đổi. Khoá bí mật được mã hoá."""
     path = path or env_path()
     cur = read_env_file(path)
     for k, v in values.items():
         if v is not None and str(v).strip() != "":
             cur[k] = str(v).strip()
-    path.write_text("".join(f"{k}={v}\n" for k, v in cur.items()), encoding="utf-8")
+    _write_env(path, cur)
     load_dotenv(path, override=True)
 
 

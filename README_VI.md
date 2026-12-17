@@ -552,3 +552,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - "Xuất cấu hình": chọn khoá nào kèm theo (mặc định chỉ Google Sheet + khoá Google cho nhân viên). Cài đặt chung (chọn AI, mẫu AI) luôn đi kèm. Chỉ tick khoá nhân viên thật sự cần.
 - App ghi nhớ đã giao khoá nào trong file cấu hình (chỉ lưu dấu vân tay, không lưu khoá).
 - Nút **🔄 Đổi khoá** (Cài đặt → Dùng chung cho nhân viên): danh sách khoá kèm trạng thái "Đã giao trong N file" / "Chưa đổi lần nào" / "Đã đổi", cách huỷ khoá cũ + link trang nhà cung cấp, ô dán khoá mới. Bot Telegram đổi mã (/revoke ở @BotFather) vẫn giữ liên kết của máy quản lý. Khi nhân viên nghỉ: đổi các khoá đã giao → xuất file cấu hình mới gửi nhân viên còn làm.
+
+## v1.3.102 – Mã hoá khoá lưu trên máy
+- Các khoá API trong file .env (Apify, Gemini, OpenAI, Claude, Vercel, AI Muse), mã bot Telegram và file khoá Google (service account) nay được mã hoá bằng tài khoản Windows (DPAPI) như token Facebook – copy thư mục dữ liệu sang máy khác cũng không đọc được.
+- Mở app bản này lần đầu: app tự mã hoá các khoá cũ, không cần nhập lại. Lưu ý: chuyển sang máy mới thì dùng "Nhập cấu hình" hoặc nhập lại khoá (không copy file .env được nữa).

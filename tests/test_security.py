@@ -142,6 +142,63 @@ class SlimExportRotateTest(EnvCase):
         self.assertEqual(st["main_sa"]["level"], "ok")
 
 
+class EncryptAtRestTest(EnvCase):
+    def test_env_secrets_encrypted_and_migrated(self):
+        from scout import config
+        env = self.tmp / ".env"
+        env.write_text("APIFY_TOKEN=apify_plain_123456\nGOOGLE_SHEET_ID=sheet123\nSCOUT_USER=Lan\n", encoding="utf-8")
+        self.assertEqual(config.read_env_file(env)["APIFY_TOKEN"], "apify_plain_123456")   # file bản cũ vẫn đọc được
+        self.assertTrue(config.secure_env_file(env))
+        raw = env.read_text(encoding="utf-8")
+        self.assertNotIn("apify_plain_123456", raw)
+        self.assertIn("GOOGLE_SHEET_ID=sheet123", raw)                 # giá trị không bí mật giữ nguyên
+        self.assertFalse(config.secure_env_file(env))                  # lần 2 không cần ghi lại
+        config.save_env({"GEMINI_API_KEY": "gem_secret_999"}, env)
+        raw = env.read_text(encoding="utf-8")
+        self.assertNotIn("gem_secret_999", raw)
+        self.assertNotIn("apify_plain_123456", raw)
+        d = config.read_env_file(env)
+        self.assertEqual((d["APIFY_TOKEN"], d["GEMINI_API_KEY"], d["SCOUT_USER"]), ("apify_plain_123456", "gem_secret_999", "Lan"))
+        self.assertEqual(os.environ["GEMINI_API_KEY"], "gem_secret_999")
+
+    def test_service_account_file_encrypted(self):
+        p = self.tmp / teamkeys.MAIN_REL
+        p.parent.mkdir(parents=True)
+        p.write_text(sa("chinh@x.iam.gserviceaccount.com"), encoding="utf-8")       # file bản cũ dạng chữ
+        os.environ["GOOGLE_SERVICE_ACCOUNT_FILE"] = teamkeys.MAIN_REL
+        self.assertEqual(teamkeys.main_email(), "chinh@x.iam.gserviceaccount.com")
+        self.assertEqual(teamkeys.secure_sa_files(), 1)
+        raw = p.read_text(encoding="utf-8")
+        self.assertNotIn("PRIVATE KEY", raw)
+        self.assertNotIn("chinh@", raw)
+        self.assertEqual(teamkeys.main_email(), "chinh@x.iam.gserviceaccount.com")
+        self.assertEqual(teamkeys.secure_sa_files(), 0)
+
+    def test_telegram_token_encrypted(self):
+        from scout import telegram as tgm
+
+        class St:
+            def __init__(self):
+                import threading as _t
+                self.lock, self.data, self.saved = _t.RLock(), {"settings": {}}, 0
+
+            def save(self):
+                self.saved += 1
+
+        st = St()
+        tok = "123456789:" + "B" * 35
+        st.data["settings"]["tg_token"] = tok                            # bản cũ lưu dạng chữ
+        t = tgm.Telegram(st, lambda: None)
+        self.assertEqual(t.token(), tok)
+        self.assertNotIn(tok, json.dumps(st.data))                       # tự mã hoá lại
+        self.assertEqual(t.token(), tok)
+        t.api = lambda method, token="", **k: {"username": "shop_bot"}
+        t.start = lambda: None
+        t.set_token("987654321:" + "C" * 35)
+        self.assertNotIn("C" * 35, json.dumps(st.data))
+        self.assertEqual(t.token(), "987654321:" + "C" * 35)
+
+
 class GoogleProtectTest(unittest.TestCase):
     def test_protect_requests(self):
         from scout.sheets.backends import GoogleSheetsBackend

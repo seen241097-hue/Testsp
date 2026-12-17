@@ -6,7 +6,7 @@ Cách liên kết (làm trong app, không cần gửi mã cho ai):
   3. App nhận /start <mã> → ghi nhớ đúng tài khoản Telegram đó. Chỉ tài khoản đã liên kết mới bấm được nút Đăng lại.
 
 Dùng getUpdates hỏi ngắn (không cần máy chủ / tên miền). Dữ liệu lưu trong settings của kho Facebook trên máy
-(tg_token, tg_chat, tg_name, tg_code, tg_offset, tg_on). Mã bot đi theo file "Xuất cấu hình" để nhân viên dùng chung bot:
+(tg_token – mã hoá DPAPI, tg_chat, tg_name, tg_code, tg_offset, tg_on). Mã bot đi theo file "Xuất cấu hình" để nhân viên dùng chung bot:
 mỗi máy liên kết Telegram riêng bằng mã 6 số của máy đó.
 """
 from __future__ import annotations
@@ -28,6 +28,11 @@ TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,}$")
 
 class TgError(RuntimeError):
     pass
+
+
+def _protect(token: str) -> str:
+    from .secretstore import protect
+    return protect(token)
 
 
 def _esc(s) -> str:
@@ -52,7 +57,21 @@ class Telegram:
         return self.st.data["settings"]
 
     def token(self) -> str:
-        return (self.S.get("tg_token") or "").strip()
+        """Mã bot lưu mã hoá DPAPI (secretstore). Mã bản cũ còn dạng chữ → tự mã hoá lại."""
+        from .secretstore import PREFIX_DPAPI, PREFIX_PLAIN, protect, unprotect
+        raw = (self.S.get("tg_token") or "").strip()
+        if not raw:
+            return ""
+        if not raw.startswith((PREFIX_DPAPI, PREFIX_PLAIN)):
+            try:
+                self._save(tg_token=protect(raw))
+            except Exception:  # noqa: BLE001
+                pass
+            return raw
+        try:
+            return unprotect(raw).strip()
+        except Exception:  # noqa: BLE001 – dữ liệu copy từ máy khác: không giải mã được
+            return ""
 
     def linked(self) -> bool:
         return bool(self.token() and self.S.get("tg_chat"))
@@ -82,7 +101,7 @@ class Telegram:
             raise TgError("Mã bot không đúng dạng (ví dụ 123456789:AAH…). Lấy ở @BotFather → /newbot hoặc /token")
         me = self.api("getMe", token=token)
         code = f"{random.randint(0, 999999):06d}"
-        self._save(tg_token=token, tg_bot=me.get("username", ""), tg_chat="", tg_name="", tg_code=code, tg_offset=0)
+        self._save(tg_token=_protect(token), tg_bot=me.get("username", ""), tg_chat="", tg_name="", tg_code=code, tg_offset=0)
         self.last_error = ""
         self._poll_gen += 1                       # khởi động lại vòng nhận tin với mã bot mới
         self._avatar_tried = False
@@ -97,7 +116,7 @@ class Telegram:
         me = self.api("getMe", token=token)
         if not self.S.get("tg_bot") or me.get("username", "") != self.S.get("tg_bot"):
             return self.set_token(token)
-        self._save(tg_token=token, tg_offset=0)
+        self._save(tg_token=_protect(token), tg_offset=0)
         self.last_error = ""
         self._poll_gen += 1
         self.start()

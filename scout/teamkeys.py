@@ -46,17 +46,38 @@ def parse_sa(text: str) -> dict:
 
 
 def read_sa_text(path: Path | None) -> str:
+    """Đọc file khoá Google (tự giải mã DPAPI; file bản cũ dạng chữ vẫn đọc được)."""
+    from .secretstore import unprotect
     if not path or not path.exists():
         return ""
     try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
+        return unprotect(path.read_text(encoding="utf-8").strip())
+    except Exception:  # noqa: BLE001 – không đọc/giải mã được (vd file copy từ máy khác)
         return ""
 
 
 def write_sa_text(path: Path, text: str) -> None:
+    """Lưu file khoá Google đã mã hoá DPAPI (chỉ tài khoản Windows này trên máy này đọc được)."""
+    from .secretstore import protect
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(protect(text), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def secure_sa_files() -> int:
+    """Mã hoá các file khoá Google còn lưu dạng chữ (bản cũ). Trả về số file đã mã hoá."""
+    from .secretstore import PREFIX_DPAPI, PREFIX_PLAIN
+    n = 0
+    for p in {main_sa_path(), staff_sa_path()} - {None}:
+        try:
+            raw = p.read_text(encoding="utf-8").strip() if p.exists() else ""
+        except OSError:
+            continue
+        if raw and not raw.startswith((PREFIX_DPAPI, PREFIX_PLAIN)):
+            write_sa_text(p, raw)
+            n += 1
+    return n
 
 
 def sa_email(path: Path | None) -> str:

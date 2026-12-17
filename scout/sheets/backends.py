@@ -167,7 +167,13 @@ class GoogleSheetsBackend:
                 creds_file = str(data_dir() / creds_file)
             if not creds_file or not Path(creds_file).exists():
                 raise RuntimeError("Chưa có file service account Google")
-            client = gspread.service_account(filename=creds_file)
+            import json as _json
+
+            from ..teamkeys import read_sa_text
+            text = read_sa_text(Path(creds_file))                  # file khoá lưu mã hoá DPAPI
+            if not text:
+                raise RuntimeError("Không đọc được file service account Google trên máy này – chọn lại file ở Cài đặt")
+            client = gspread.service_account_from_dict(_json.loads(text))
         self.client = client
         sheet_id = sheet_id or os.environ.get("GOOGLE_SHEET_ID")
         if not sheet_id and not os.environ.get("GOOGLE_SHEET_TITLE"):

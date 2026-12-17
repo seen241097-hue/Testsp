@@ -330,13 +330,8 @@ def _staff_email() -> str:
 
 
 def _settings_status():
-    sa = _sa_file()
-    email = ""
-    if sa and sa.exists():
-        try:
-            email = json.loads(sa.read_text(encoding="utf-8")).get("client_email", "")
-        except (OSError, json.JSONDecodeError):
-            email = "(file không hợp lệ)"
+    from . import teamkeys
+    email = teamkeys.sa_email(_sa_file())
     hist = data_dir() / HISTORY_FILE
     n_hist = 0
     if hist.exists():
@@ -1484,10 +1479,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "Đây là khoá Google cho nhân viên – ô này cần khoá Google chính của máy quản lý"})
             if se and old and not old.startswith("(") and em != old:
                 return self._send(400, {"error": f"Tab tài khoản đang khoá theo {old} – hãy tạo khoá mới cho chính service account đó"})
-            d = data_dir() / "secrets"
-            d.mkdir(exist_ok=True)
-            (d / "service_account.json").write_text(sa, encoding="utf-8")
-            values["GOOGLE_SERVICE_ACCOUNT_FILE"] = "secrets/service_account.json"
+            teamkeys.write_sa_text(data_dir() / teamkeys.MAIN_REL, sa)
+            values["GOOGLE_SERVICE_ACCOUNT_FILE"] = teamkeys.MAIN_REL
         save_env(values)
         return self._send(200, {"ok": True, "settings": _settings_status()})
 
@@ -1501,12 +1494,13 @@ def export_config(include: list[str] | None = None) -> dict:
     return teamkeys.build_export(include)
 
 
-def _tg_token_for_export() -> str:
-    try:
-        from .facebook import service as fbs
-        return (fbs.store().data["settings"].get("tg_token") or "").strip()
-    except Exception:  # noqa: BLE001
-        return ""
+def _secure_secrets():
+    from . import teamkeys
+    from .config import secure_env_file
+    secure_env_file()
+    teamkeys.secure_sa_files()
+    from .facebook import service as fbs
+    fbs.telegram().token()                      # tự mã hoá mã bot cũ
 
 
 def import_config(content: str) -> None:
@@ -1518,10 +1512,9 @@ def import_config(content: str) -> None:
     values = {k: v for k, v in (data.get("values") or {}).items() if k in SHARED_KEYS}
     sa = data.get("service_account_json") or ""
     if sa:
-        d = data_dir() / "secrets"
-        d.mkdir(exist_ok=True)
-        (d / "service_account.json").write_text(sa, encoding="utf-8")
-        values["GOOGLE_SERVICE_ACCOUNT_FILE"] = "secrets/service_account.json"
+        from . import teamkeys
+        teamkeys.write_sa_text(data_dir() / teamkeys.MAIN_REL, sa)
+        values["GOOGLE_SERVICE_ACCOUNT_FILE"] = teamkeys.MAIN_REL
     save_env(values)
     tok = str(data.get("telegram_bot_token") or "").strip()
     if tok:                                         # dùng chung bot của quản lý – máy này liên kết Telegram riêng
@@ -1555,6 +1548,7 @@ def start_services(cfg_path=None):
     global CFG_PATH
     CFG_PATH = cfg_path
     ensure_user_files()
+    _safe(_secure_secrets)                      # bản cũ lưu khoá dạng chữ → mã hoá DPAPI
     import threading as _th
     _th.Thread(target=lambda: _safe(_auth.auth().restore), daemon=True).start()   # nhớ đăng nhập lần trước
     try:
@@ -2413,7 +2407,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
     <li><b>Claude (tùy chọn, trả phí)</b>: console.anthropic.com → Billing nạp credit → API Keys → Create key.</li>
     <li><b>Google Sheets</b>: Google Cloud → bật Google Sheets API → tạo Service account → Keys → JSON. Chọn file JSON ở đây, rồi chia sẻ file Sheets cho email service account (quyền Người chỉnh sửa).</li>
   </ol>
-  <div class="note">Khóa được lưu trên máy này tại <span id="ddir"></span> (file .env), không gửi đi đâu ngoài nhà cung cấp tương ứng.</div>
+  <div class="note">Khóa được lưu trên máy này tại <span id="ddir"></span> (file .env, mã hoá bằng tài khoản Windows – copy sang máy khác cũng không đọc được), không gửi đi đâu ngoài nhà cung cấp tương ứng.</div>
   <h2 style="margin-top:18px">Dùng chung cho nhân viên</h2>
   <p class="muted">Người quản lý bấm <b>Xuất cấu hình</b> → gửi file cho nhân viên qua kênh riêng tư. Nhân viên mở MKT-TALLC → Cài đặt → <b>Nhập cấu hình</b> → nhập tên của mình là dùng được, kết quả đổ chung về một Google Sheets.</p>
   <div class="note" style="background:#fef0c7">File cấu hình chứa các khóa dùng chung (Apify, AI, mã bot Telegram, khoá Google cho nhân viên). Chỉ gửi cho người tin cậy, không đăng lên nhóm chat công khai. Nhân viên nhập xong dùng chung bot Telegram của anh – mỗi người chỉ cần bấm link liên kết Telegram của mình.</div>
