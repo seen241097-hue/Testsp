@@ -111,5 +111,73 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(self.writer.calls, ["video_1.mp4"])            # ChatGPT 1 lần
 
 
+    def test_rotation_match_basic(self):
+        import random
+        from scout.facebook.plan import match_rotation
+        rng = random.Random(1)
+        m = match_rotation(["A", "B", "C"], ["v1", "v2"], {}, rng)
+        self.assertEqual(len(m), 2)                                     # ít video hơn Page → 1 Page nghỉ
+        self.assertEqual(len(set(m.values())), 2)                       # không trùng video
+        m = match_rotation(["A", "B"], ["v1", "v2", "v3"], {"A": ["v1", "v2"], "B": ["v3"]}, rng)
+        self.assertEqual(m["A"], "v3")                                  # A chỉ còn v3 chưa đăng
+        self.assertIn(m["B"], ("v1", "v2"))
+
+    def test_rotation_17_pages_17_videos(self):
+        from datetime import timedelta
+        rot = self.tmp / "Xoay"
+        rot.mkdir()
+        for i in range(17):
+            make_video(rot, f"r_{i:02d}.mp4", f"r{i}".encode() * 900)
+        self.st.set_browser_pages("U1", [{"id": f"Q{i:02d}", "name": f"Trang {i}", "source": "me"} for i in range(17)])
+        self.st.bulk_update([f"Q{i:02d}" for i in range(17)], group="xoay")
+        self.st.data["settings"]["max_per_page_day"] = 0
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), times="08:00, 12:00, 19:00", targets={"all": False, "groups": ["xoay"]},
+                  enabled=True)
+        page_ids = {p["id"] for p in pl.target_pages()}
+        self.assertEqual(len(page_ids), 17)
+        seen = {pid: [] for pid in page_ids}
+        for day_i in range(18):
+            day = self.day + timedelta(days=day_i)
+            pl.refresh(day)
+            self.assertEqual(len(pl.data["videos"]), 17)
+            n = pl.tick(day.replace(hour=23, minute=0))                 # mọi khung giờ đã tới
+            self.assertEqual(n, 17)
+            today = {}
+            for q in self.st.data["queue"]:
+                if q["status"] != ST_DONE:
+                    today[q["page_id"]] = q["fingerprint"]
+                    q["status"] = ST_DONE                               # coi như đã đăng
+            self.assertEqual(set(today), page_ids)                      # mỗi Page đúng 1 bài
+            self.assertEqual(len(set(today.values())), 17)              # không 2 Page cùng video trong ngày
+            for pid, fp in today.items():
+                seen[pid].append(fp)
+            self.assertEqual(pl.tick(day.replace(hour=23, minute=30)), 0)   # chạy lại không đăng thêm
+            if day_i == 0:
+                s = pl.summary()
+                self.assertEqual((s["mode"], s["posts_per_day"], len(s["rotation"])), ("rotate", 17, 17))
+                self.assertEqual(sorted({r["slot"] for r in s["rotation"]}), ["08:00", "12:00", "19:00"])
+        for pid, fps in seen.items():
+            self.assertEqual(len(set(fps[:17])), 17, pid)              # 17 ngày đầu: mỗi Page đăng đủ 17 video khác nhau
+        self.assertEqual(len(self.writer.calls), 17)                    # ChatGPT 1 lần/video
+
+
+    def test_rotation_settings_change_midday_no_double_post(self):
+        rot = self.tmp / "Xoay"
+        rot.mkdir()
+        for i in range(4):
+            make_video(rot, f"r_{i}.mp4", f"r{i}".encode() * 900)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), times="08:00, 20:00", targets={"all": False, "groups": ["chạy ads"]},
+                  enabled=True)
+        first = pl.tick(self.day.replace(hour=9))                       # chỉ khung 08:00 đã tới
+        pl.update(times="08:00, 15:00, 20:00", targets={"all": True})  # đổi cài đặt giữa ngày (thêm P3)
+        rest = pl.tick(self.day.replace(hour=23))
+        self.assertEqual(first + rest, 4)                               # 4 Page, mỗi Page đúng 1 bài
+        q = self.st.data["queue"]
+        self.assertEqual(sorted(x["page_id"] for x in q), ["P0", "P1", "P2", "P3"])
+        self.assertEqual(len({x["fingerprint"] for x in q}), 4)
+
+
 if __name__ == "__main__":
     unittest.main()

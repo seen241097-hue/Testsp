@@ -559,3 +559,10 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.103 – Chặn truy cập lạ vào app
 - App chỉ nhận yêu cầu gửi đúng tới 127.0.0.1 / localhost của chính máy này; trang web lạ không gọi được vào app qua tên miền khác.
+
+## v1.3.104 – Lịch "Xoay vòng": mỗi Page 1 video/ngày, không trùng nhau
+- Post bài → Lịch theo ngày → **Kiểu lịch: Xoay vòng**. Chọn 1 thư mục video cố định (vd 17 video cho 17 Page).
+- Mỗi ngày mỗi Page đăng đúng 1 video chọn ngẫu nhiên: trong cùng một ngày không có 2 Page nào đăng cùng video; mỗi Page không đăng lại video cũ cho tới khi đã đăng hết thư mục (17 video → 17 ngày), sau đó tự bắt đầu vòng mới.
+- Các Page được rải đều vào các khung giờ (vd 08:00, 12:00, 19:00) để không đăng dồn một lúc. Bảng "Hôm nay mỗi Page đăng video nào" cho xem trước Page nào đăng video nào, giờ nào, vòng này đã đăng bao nhiêu video.
+- Ít video hơn số Page: mỗi ngày vài Page nghỉ để không đăng trùng. Thêm video vào thư mục lúc nào cũng được.
+- Kiểu lịch cũ (thư mục theo ngày, mỗi video lên tất cả Page) vẫn giữ nguyên.
