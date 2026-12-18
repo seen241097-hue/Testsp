@@ -573,3 +573,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Đủ video (số Page × số video mỗi Page, vd 17 × 2 = 34): trong ngày không bài nào trùng video; mỗi Page đăng hết cả thư mục rồi mới quay vòng (34 video ÷ 2 = 17 ngày). Thiếu video thì video chỉ lặp ở lượt khác, khác Page.
 - Bảng "Hôm nay mỗi Page đăng video nào" hiện giờ đăng của từng bài.
 - Sửa lỗi hiếm: dữ liệu mặc định của lịch xoay vòng có thể dùng chung giữa các lần khởi tạo.
+
+## v1.3.106 – Sửa lỗi "Error validating access token" ở Tin nhắn khách
+- Khi mã quyền Page đã lưu bị Facebook huỷ (đổi mật khẩu, Facebook đăng xuất vì bảo mật), app tự lấy mã mới từ phiên đăng nhập Facebook trong app thay vì báo lỗi ngay. Áp dụng cho đọc/gửi tin nhắn, đăng bài và các thao tác Page khác.
+- Nếu chính phiên đăng nhập trong app cũng đã hết hiệu lực: app báo rõ cần vào Acc FB → bấm "Đăng nhập lại" cho tài khoản đó.

@@ -34,8 +34,15 @@ TOKEN_URLS = [PAGES_URL, "https://business.facebook.com/latest/home", "https://b
               "https://adsmanager.facebook.com/adsmanager/manage/campaigns", "https://business.facebook.com/latest/content_calendar",
               "https://www.facebook.com/creatorstudio/home"]
 # lỗi do ỨNG DỤNG của mã quyền (không phải do video/bài) → thử mã của ứng dụng khác
+# Mã quyền hết hiệu lực (đổi mật khẩu, Facebook đăng xuất vì bảo mật, hết hạn) – lỗi 190
+SESSION_ERR_RE = re.compile(r"Error validating access token|session has been invalidated|Session has expired|"
+                            r"has not authorized application|user logged out|changed (?:their|the) password|\(#190\)|"
+                            r"\bcode\W{0,3}190\b", re.I)
 APP_ERR_RE = re.compile(r"Error loading application|\(#10\)|\(#200\)|\(#3\)|permission|not authorized|OAuthException|"
-                        r"Invalid OAuth|Session has expired|application does not have|App not installed|Unsupported post request", re.I)
+                        r"Invalid OAuth|Session has expired|application does not have|App not installed|Unsupported post request|"
+                        + SESSION_ERR_RE.pattern, re.I)
+RELOGIN_MSG = ("Phiên đăng nhập Facebook của tài khoản quản lý Page này đã hết hiệu lực (do đổi mật khẩu hoặc Facebook "
+               "đăng xuất vì lý do bảo mật). Vào Acc FB → bấm 'Đăng nhập lại' cho tài khoản đó, xong quay lại bấm Làm mới.")
 HOME_URL = os.environ.get("SCOUT_FB_HOME", "https://www.facebook.com/")
 GRAPH = "https://graph.facebook.com/v21.0"
 PROFILE_URL = "https://www.facebook.com/profile.php?id={uid}"
@@ -476,6 +483,8 @@ class BrowserWorker:
                 errs.append(str(e))
                 if not APP_ERR_RE.search(str(e)):
                     raise
+        if errs and all(SESSION_ERR_RE.search(e) for e in errs):
+            raise BrowserError(RELOGIN_MSG)                 # mã cũ hết hiệu lực, phiên trình duyệt cũng không cho mã mới
         if errs:
             raise BrowserError(f"{errs[-1]} (đã thử {len(errs)} mã quyền khác nhau)")
         raise BrowserError(f"Không lấy được quyền {what} của Page (đăng nhập lại Facebook trong app)")

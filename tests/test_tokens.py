@@ -55,3 +55,26 @@ def test_working_token_remembered_per_page():
     bw._page_tokens = fake_tokens
     bw._with_tokens(None, "P", "", lambda t: 1, "x")
     assert bw._tok_cache["P"][0] == "good"
+
+
+INVALID = ("Facebook từ chối đọc tin nhắn: Error validating access token: The session has been invalidated because the "
+           "user changed their password or Facebook has changed the session for security reasons.")
+
+
+def test_invalidated_saved_token_tries_fresh_token():
+    tried = []
+
+    def start(tok):
+        tried.append(tok)
+        if tok == "saved":
+            raise BrowserError(INVALID)
+        return {"data": []}
+    tok, _ = _bw(["saved", "fresh"])._with_tokens(None, "p", "saved", start, "đọc tin nhắn")
+    assert tok == "fresh" and tried == ["saved", "fresh"]
+
+
+def test_invalidated_everywhere_asks_relogin():
+    def start(tok):
+        raise BrowserError(INVALID)
+    with pytest.raises(BrowserError, match="Đăng nhập lại"):
+        _bw(["saved"])._with_tokens(None, "p", "saved", start, "đọc tin nhắn")
