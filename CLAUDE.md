@@ -23,6 +23,15 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - `scout/facebook/` – `store.py` (queue/items, statuses ST_*), `poster.py` (posting, FB scheduling, Story, rate-limit backoff,
   pause switch, stuck-item recovery, per-page caption rewrite), `browser.py` (Playwright single-thread worker, Graph via
   browser session, multi-token retry), `plan.py` (daily plan), `gpt_video.py`/`content.py` (AI captions, ChatGPT→Gemini fallback).
+- `plan.py` has two modes: `daily` (folder dd-mm-yyyy, every video to every page at fixed `times`) and `rotate` (v1.3.104+):
+  one fixed folder `rot_folder`; each page gets `rot_per_page` videos/day at random times inside `rot_from`–`rot_to`
+  (round j in the j-th sub-window, pages spread evenly). `match_capacity` = whole-day matching so no video repeats in a day
+  when videos ≥ pages × per_page; fallback `match_rotation` keeps rounds distinct. `rot.cycle[page]` = videos posted this
+  cycle (page never repeats until it has posted the whole folder). Daily assignment cached in `rot.assign` (`v: 2`),
+  queued keys `page` / `page#j`; settings changed mid-day keep already-queued posts. Owner uses 17 pages × 34 videos × 2/day.
+- Token retry: `browser._with_tokens` tries saved token → cached → fresh tokens from the logged-in browser session.
+  `APP_ERR_RE` (retryable) includes `SESSION_ERR_RE` (error 190, "session has been invalidated"); if every token is
+  invalidated it raises `RELOGIN_MSG` (user must click "Đăng nhập lại" in Acc FB) – v1.3.106.
 - `scout/ads/` – Ads Manager: `api.py` (Graph insights, `parse_insights`), `service.py` (token cache persisted with DPAPI,
   read cache + rate-limit cooldown, alerts incl. per-group rules, scheduled on/off, daily breakdown).
 - `scout/telegram.py` – bot shared by all machines (token travels in exported config); short polling, each machine handles
@@ -40,9 +49,16 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - Facebook: don't bypass checkpoints/CAPTCHAs; respect rate limits (the main account got "using too fast" blocks – keep pacing).
 - Confirm before anything that posts, deletes, cancels FB schedules, pauses ads or messages customers.
 
-## Open items (as of 2026-12-17)
+## Working with the owner
+- Every request so far ended with "release it and send me the link": one feature/fix per release.
+- Owner can't run code; verify UI with Playwright screenshots (Chromium at `/opt/pw-browsers/chromium` in cloud sessions).
+- Owner asked how to dodge Facebook spam flags: help only with legitimate pacing/variety (rotation, random times,
+  limits), never with evading detection.
+
+## Open items (as of 2026-12-18)
 - Security fixes from the claude.ai review shipped in v1.3.100–v1.3.103 (staff Google key + locked accounts tab,
   slim export + key rotation, DPAPI for .env/Telegram/Google key files, Host-header check). Do not write vulnerability
   details into this public repo.
-- Unverified on real Facebook: inbox send, cancel/move schedule on FB, Story API (gets "(#10) Permission Denied").
+- Unverified on real Facebook: inbox send, cancel/move schedule on FB, Story API (gets "(#10) Permission Denied"),
+  rotation mode (v1.3.104–105) and the inbox token fix (v1.3.106) – owner was asked to test and report back.
 - Main FB account is restricted; user may use the "⏸ Tạm dừng đăng" switch (v1.3.96+).

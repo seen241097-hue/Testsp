@@ -577,3 +577,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.106 – Sửa lỗi "Error validating access token" ở Tin nhắn khách
 - Khi mã quyền Page đã lưu bị Facebook huỷ (đổi mật khẩu, Facebook đăng xuất vì bảo mật), app tự lấy mã mới từ phiên đăng nhập Facebook trong app thay vì báo lỗi ngay. Áp dụng cho đọc/gửi tin nhắn, đăng bài và các thao tác Page khác.
 - Nếu chính phiên đăng nhập trong app cũng đã hết hiệu lực: app báo rõ cần vào Acc FB → bấm "Đăng nhập lại" cho tài khoản đó.
+
+## v1.3.107 – Cập nhật ghi chú dự án
+- Không đổi tính năng. Cập nhật file ghi chú CLAUDE.md để làm tiếp dự án từ tài khoản Claude khác.
