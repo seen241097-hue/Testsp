@@ -622,3 +622,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.115 – Mọi bài đăng đều có nút Gửi tin nhắn, bỏ link trong bài
 - Bật **"Mọi bài đăng đều có nút Gửi tin nhắn"** (Post bài → Giới hạn đăng bài, mặc định bật): bài chọn Reels cũng được đăng/hẹn dạng **video bài viết** có nút, vì Facebook không cho app gắn nút vào Reels. Muốn đăng Reels thì tắt ô này.
 - Không chèn dòng "📩 Nhắn tin cho shop: m.me/…" nữa. Bài đã soạn từ trước còn link m.me thì app tự bỏ lúc đăng. Ai cần thì bật lại ở cùng chỗ.
+
+## v1.3.116 – Có bản cài riêng cho khách
+- Đã gắn khoá kiểm tra → mỗi bản phát hành có thêm `MKT-TALLC-Khach.exe` (phải có mã kích hoạt mới dùng được).

@@ -24,7 +24,7 @@ from .paths import data_dir
 from .util import now_vn
 
 # Khoá kiểm tra của người bán (hex 64 ký tự, lấy ở mục "Bán app cho khách"). Trống = chưa đóng gói bản khách được.
-PUBLIC_KEYS: tuple[str, ...] = ()
+PUBLIC_KEYS: tuple[str, ...] = ("64fe71cb3ccdddd6f7b9fb38baa1c39ca8eb60f8527c092495e61e945d11d8a5",)
 
 PREFIX = "MKT"
 VERSION = 1

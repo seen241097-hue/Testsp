@@ -55,7 +55,7 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   activation codes bound to a machine code, `PUBLIC_KEYS`), `issuer.py` (seller side, owner-only `/api/issuer*`, private key
   DPAPI-encrypted on the owner's PC). Customer edition: every `/api/*` answers 402 without a valid code and background
   loops stop (`license.active()`). CI builds `MKT-TALLC-Khach.exe` only when `PUBLIC_KEYS` is filled. The owner creates the
-  signing key in the app and gives us only the public hex; **never** ask for, read or commit `khoa_ky.json` or its backup.
+  signing key in the app and gives us only the public hex (embedded since v1.3.116, do not change it: old customers would lock); **never** ask for, read or commit `khoa_ky.json` or its backup.
   Before selling: move the source to a private repo (the internal exe has no licence check and is on the public releases page).
 
 ## Rules
