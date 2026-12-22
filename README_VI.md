@@ -598,3 +598,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.110 – Báo rõ khi Apify hết hạn mức
 - Khi tài khoản Apify dùng hết hạn mức tháng, app báo bằng tiếng Việt kèm số tiền đã dùng và ngày làm mới (áp dụng cho Tìm quảng cáo, Tìm video, 1688, Shopee).
 - Tìm quảng cáo: có link xem miễn phí trên Thư viện quảng cáo của Facebook trong lúc chờ.
+
+## v1.3.111 – Quét quảng cáo Facebook miễn phí
+- Tìm quảng cáo → **Cách quét: Miễn phí – mở Chrome riêng** (mặc định): app mở một cửa sổ Chrome riêng, không đăng nhập Facebook, tự cuộn đọc Thư viện quảng cáo rồi chấm điểm như trước. Không tốn tín dụng Apify. Tối đa 100 quảng cáo mỗi từ khóa.
+- Facebook chặn, đòi đăng nhập hoặc hiện CAPTCHA thì app dừng và nghỉ 12 giờ, không tìm cách vượt.
+- Cách quét bằng Apify vẫn giữ, chọn lại bất cứ lúc nào.

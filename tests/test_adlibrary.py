@@ -163,7 +163,7 @@ class TestApi(Base):
 
     def test_search_flow(self):
         self.assertEqual(self.call("/api/adlib/search", {"keyword": " , "})[0], 400)
-        self.assertEqual(self.call("/api/adlib/search", {"keyword": "túi tote", "limit": 3, "country": "??"})[0], 202)
+        self.assertEqual(self.call("/api/adlib/search", {"keyword": "túi tote", "limit": 3, "country": "??", "source": "apify"})[0], 202)
         self.assertTrue(wait(lambda: not self.call("/api/adlib")[1]["running"]))
         r = self.call("/api/adlib")[1]
         self.assertEqual((len(r["ads"]), r["error"], r["country"]), (3, None, "VN"))
@@ -176,8 +176,8 @@ class TestApi(Base):
             web.LCANCEL.wait(10)
             raise apify.Cancelled("dừng")
         apify.run_actor = slow
-        self.assertEqual(self.call("/api/adlib/search", {"keyword": "mới"})[0], 202)
-        self.assertEqual(self.call("/api/adlib/search", {"keyword": "mới"})[0], 409)
+        self.assertEqual(self.call("/api/adlib/search", {"keyword": "mới", "source": "apify"})[0], 202)
+        self.assertEqual(self.call("/api/adlib/search", {"keyword": "mới", "source": "apify"})[0], 409)
         self.call("/api/adlib/cancel", {})
         self.assertTrue(wait(lambda: not self.call("/api/adlib")[1]["running"]))
         r = self.call("/api/adlib")[1]
@@ -185,7 +185,7 @@ class TestApi(Base):
 
     def test_missing_token(self):
         os.environ.pop("APIFY_TOKEN")
-        code, r = self.call("/api/adlib/search", {"keyword": "túi"})
+        code, r = self.call("/api/adlib/search", {"keyword": "túi", "source": "apify"})
         self.assertEqual(code, 400)
         self.assertIn("Apify", r["error"])
 

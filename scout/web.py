@@ -679,13 +679,14 @@ class Handler(BaseHTTPRequestHandler):
             kws = adlibrary.split_keywords(body.get("keyword"))
             if not kws:
                 return self._send(400, {"error": "Nhập từ khóa trước đã"})
-            if not os.environ.get("APIFY_TOKEN"):
+            source = "apify" if body.get("source") == "apify" else "free"
+            if source == "apify" and not os.environ.get("APIFY_TOKEN"):
                 return self._send(400, {"error": "Chưa có Apify token – vào Cài đặt để nhập"})
             try:
                 limit = max(adlibrary.MIN_LIMIT, min(int(body.get("limit") or 50), adlibrary.MAX_LIMIT))
             except (TypeError, ValueError):
                 limit = 50
-            params = {"keywords": kws, "limit": limit,
+            params = {"keywords": kws, "limit": limit, "source": source,
                       "country": body.get("country") if body.get("country") in adlibrary.COUNTRIES else "VN",
                       "active": "all" if body.get("active") == "all" else "active",
                       "media": body.get("media") if body.get("media") in ("video", "image") else "all"}
@@ -1972,6 +1973,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <button id="lbgo" style="width:auto;margin:0;padding:9px 22px">Quét quảng cáo</button>
    <button id="lbstop" class="ghost hide" style="width:auto;margin:0;padding:9px 16px">Dừng</button></div>
   <div class="frow">
+   <span class="flab">Cách quét</span><select id="lbsrc" class="sm"><option value="free">Miễn phí – mở Chrome riêng</option><option value="apify">Apify – tốn tín dụng</option></select>
    <span class="flab">Chạy tại</span><select id="lbct" class="sm"><option value="VN">Việt Nam</option><option value="TH">Thái Lan</option><option value="PH">Philippines</option><option value="MY">Malaysia</option><option value="ID">Indonesia</option><option value="US">Mỹ</option><option value="ALL">Mọi nước</option></select>
    <span class="flab">Loại</span><select id="lbmd" class="sm"><option value="all">Video + ảnh</option><option value="video">Chỉ video</option><option value="image">Chỉ ảnh</option></select>
    <span class="flab">Trạng thái</span><select id="lbac" class="sm"><option value="active">Đang chạy</option><option value="all">Cả quảng cáo đã tắt</option></select>
@@ -2831,15 +2833,17 @@ async function lbLoad(){let r;try{const x=await fetch("/api/adlib");if(!x.ok)ret
   if(r.keywords&&!$("lbkw").value&&!r.running)$("lbkw").value=r.keywords.join(", ");
   $("lbwhen").textContent=r.searched_at?`Quét "${r.keywords.join(", ")}" lúc ${r.searched_at}`:"";
   $("lbgo").disabled=!!r.running;$("lbgo").textContent=r.running?"Đang quét…":"Quét quảng cáo";$("lbstop").classList.toggle("hide",!r.running);
-  $("lbmsg").innerHTML=r.running?`<b>Thư viện quảng cáo: ${esc(r.msg)}</b> – thường 1–5 phút, có thể chuyển sang tab khác trong lúc chờ`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>${/hết hạn mức/.test(r.error)?` <a style="color:var(--acc);cursor:pointer" onclick="$('lbopen').click()">Trong lúc chờ: xem miễn phí trên Thư viện quảng cáo ↗</a>`:""}`:
-    (r.msg?esc(r.msg)+". ":"")+"Mỗi lần quét dùng tín dụng Apify, tính theo số quảng cáo lấy về. App đọc trang công khai của Facebook, không dùng tài khoản Facebook của bạn.";
+  $("lbmsg").innerHTML=r.running?`<b>Thư viện quảng cáo: ${esc(r.msg)}</b> – thường 1–5 phút, có thể chuyển sang tab khác trong lúc chờ`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>${/hết hạn mức/.test(r.error)?` <a style="color:var(--acc);cursor:pointer" onclick="$('lbopen').click()">Hoặc đổi Cách quét sang Miễn phí, hay xem trực tiếp trên Thư viện quảng cáo ↗</a>`:""}`:
+    (r.msg?esc(r.msg)+". ":"")+($("lbsrc").value==="apify"?"Mỗi lần quét dùng tín dụng Apify, tính theo số quảng cáo lấy về. App đọc trang công khai của Facebook, không dùng tài khoản Facebook của bạn.":"Miễn phí: app mở một cửa sổ Chrome riêng, không đăng nhập Facebook, tự cuộn đọc rồi tự đóng – đừng đóng cửa sổ đó khi đang quét. Facebook có thể chặn việc quét tự động; khi bị chặn app sẽ dừng và nghỉ 12 giờ. Nên quét vừa phải.");
   if(seq!==LB.seq||!$("lbgrid").innerHTML){LB.seq=seq;lbRender()}
   if(r.running&&!LB.timer)LB.timer=setInterval(lbLoad,2500);if(!r.running){clearInterval(LB.timer);LB.timer=null}}
 for(const [g,k] of [["lbsort","sort"],["lbmin","min"]]){const box=document.querySelector(`.chips[data-g="${g}"]`);
   box.addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;box.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));LB[k]=k==="min"?+b.dataset.v:b.dataset.v;lbRender()})}
 $("lbgo").onclick=async()=>{const kw=$("lbkw").value.trim();if(!kw){alert("Nhập từ khóa trước đã");return}
-  $("lbgo").disabled=true;const r=await post("/api/adlib/search",{keyword:kw,country:$("lbct").value,media:$("lbmd").value,active:$("lbac").value,limit:+$("lblm").value});
+  $("lbgo").disabled=true;const r=await post("/api/adlib/search",{keyword:kw,source:$("lbsrc").value,country:$("lbct").value,media:$("lbmd").value,active:$("lbac").value,limit:+$("lblm").value});
   if(!r.ok){$("lbgo").disabled=false;alert((await r.json()).error);return}lbLoad()};
+try{$("lbsrc").value=localStorage.getItem("lb_src")||"free"}catch(e){}
+$("lbsrc").onchange=()=>{try{localStorage.setItem("lb_src",$("lbsrc").value)}catch(e){}LB.r.error=null;lbLoad()};
 $("lbstop").onclick=async()=>{await post("/api/adlib/cancel");$("lbmsg").textContent="Đang dừng…"};
 $("lbkw").addEventListener("keydown",e=>{if(e.key==="Enter"&&!$("lbgo").disabled)$("lbgo").click()});
 $("lbopen").onclick=()=>{const q=$("lbkw").value.split(/[,;]/)[0].trim();if(!q){alert("Nhập từ khóa trước đã");return}

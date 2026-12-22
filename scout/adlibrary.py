@@ -1,6 +1,7 @@
 """Tab "Tìm quảng cáo": quét Thư viện quảng cáo công khai của Facebook theo từ khóa rồi đề xuất mẫu đáng xem.
 
-Dùng actor Apify đọc trang công khai facebook.com/ads/library – KHÔNG dùng tài khoản Facebook nào của người dùng.
+Hai cách đọc trang công khai facebook.com/ads/library, đều KHÔNG dùng tài khoản Facebook nào của người dùng:
+"free" = cửa sổ Chrome riêng trên máy (adlib_browser.py); "apify" = actor Apify (tốn tín dụng).
 Thư viện quảng cáo không công bố lượt thích / đơn hàng / chi tiêu của quảng cáo thương mại, nên điểm đề xuất chỉ dựa
 trên: khớp từ khóa, số ngày đã chạy và số bản cùng mẫu đang chạy (chạy lâu, nhân nhiều bản → nhiều khả năng hiệu quả).
 
@@ -187,17 +188,25 @@ def score(ad: dict, keywords: list[str]) -> tuple[int, list[str]]:
     return round(pts), why
 
 
-def search(cfg: dict, keywords: list[str], country: str = "VN", limit: int = 50, active: str = "active",
-           media: str = "all", hook=None, cancel=None) -> dict:
+def _rows_apify(cfg: dict, keywords: list[str], country: str, limit: int, active: str, media: str, hook, cancel) -> list:
     conf = (cfg.get("auto") or {}).get("facebook_ads") or {}
     urls = [{"url": library_url(k, country, active, media)} for k in keywords]
     apify.set_progress(hook, cancel, "Thư viện quảng cáo")
     try:
-        items = apify.run_actor(conf.get("actor") or DEFAULT_ACTOR,
-                                apify.fill(conf.get("input") or DEFAULT_INPUT, urls=urls, limit=limit,
-                                           query=keywords[0], country=country))
+        return apify.run_actor(conf.get("actor") or DEFAULT_ACTOR,
+                               apify.fill(conf.get("input") or DEFAULT_INPUT, urls=urls, limit=limit,
+                                          query=keywords[0], country=country))
     finally:
         apify.set_progress()
+
+
+def search(cfg: dict, keywords: list[str], country: str = "VN", limit: int = 50, active: str = "active",
+           media: str = "all", hook=None, cancel=None, source: str = "apify") -> dict:
+    if source == "free":
+        from . import adlib_browser
+        items = adlib_browser.fetch([(k, library_url(k, country, active, media)) for k in keywords], limit, hook, cancel)
+    else:
+        items = _rows_apify(cfg, keywords, country, limit, active, media, hook, cancel)
     rows = [i for i in items if isinstance(i, dict)]
     ads = [a for a in (map_ad(i) for i in rows) if a]
     if rows and not ads:
