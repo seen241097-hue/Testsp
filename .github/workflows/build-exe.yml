@@ -24,6 +24,11 @@ jobs:
           python -m playwright install chromium
       - name: Kiểm thử
         run: python -m pytest -q
+      - name: Ghi số bản vào app
+        shell: bash
+        run: |
+          sed -i 's/^__version__ = .*/__version__ = "1.3.${{ github.run_number }}"/' scout/__init__.py
+          grep "1.3.${{ github.run_number }}" scout/__init__.py
       - name: Đóng gói
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name MKT-TALLC --icon assets/icon.ico

@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MKT-TALLC – Tải bản mới nhất</title><meta name="description" content="Tải MKT-TALLC bản mới nhất cho Windows">
+<link rel="icon" href="favicon.ico"><style>
+:root{--bg:#141517;--card:#1b1c20;--line:#2e3136;--tx:#ececec;--mu:#a4abb3;--acc:#3ecf8e;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.6 system-ui,"Segoe UI",sans-serif}
+main{max-width:720px;margin:0 auto;padding:40px 20px 64px}header{display:flex;align-items:center;gap:12px;font-size:22px;font-weight:700}
+header img{width:44px;height:44px;border-radius:10px}header span{color:var(--acc)}h1{font-size:clamp(28px,6vw,40px);line-height:1.2;margin:36px 0 8px}
+.mu{color:var(--mu)}.btn{display:inline-block;margin:22px 0 8px;background:var(--acc);color:#08130d;font-weight:700;font-size:18px;padding:14px 28px;border-radius:12px;text-decoration:none}
+.btn:hover{filter:brightness(1.08)}.btn:focus-visible{outline:3px solid #fff;outline-offset:3px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px 24px;margin-top:24px}h2{font-size:19px;margin:0 0 8px}ol,ul{margin:0;padding-left:22px}li{margin:6px 0}
+code{font-size:13px;word-break:break-all;color:var(--mu)}
+</style></head><body><main>
+<header><img src="logo.png" alt="">MKT-<span style="margin-left:-12px">TALLC</span></header>
+<h1>Tải bản mới nhất</h1><div class="mu" id="ver">Dành cho Windows 10 và 11</div>
+<a class="btn" id="dl" href="https://github.com/seen241097-hue/mkt-tallc/releases/latest/download/MKT-TALLC-Khach.exe">Tải MKT-TALLC cho Windows</a>
+<div class="mu">Cần mã kích hoạt để sử dụng. Liên hệ người bán để nhận mã.</div>
+<section id="newbox" hidden><h2>Có gì mới</h2><ul id="notes"></ul></section>
+<section><h2>Đang dùng bản cũ</h2><ol><li>Tải bản mới ở trên.</li><li>Trong app cũ bấm <b>Đóng app cũ</b>, hoặc bấm chuột phải vào biểu tượng MKT-TALLC ở góc phải dưới màn hình rồi chọn <b>Thoát hẳn</b>.</li><li>Mở file vừa tải. Dữ liệu và mã kích hoạt vẫn còn nguyên.</li></ol></section>
+<section><h2>Cài lần đầu</h2><ol><li>Cài <a href="https://www.google.com/chrome/" style="color:var(--acc)">Google Chrome</a> nếu máy chưa có.</li><li>Mở file vừa tải. Nếu Windows cảnh báo vì file chưa có chữ ký số, kiểm tra đúng là tải từ trang này rồi bấm <b>More info → Run anyway</b>.</li><li>Bấm <b>Chép</b> mã máy, gửi cho người bán.</li><li>Dán mã kích hoạt nhận được rồi bấm <b>Kích hoạt</b>.</li></ol></section>
+<p class="mu" id="shabox" hidden>Mã kiểm tra file (SHA-256): <code id="sha"></code></p>
+</main><script>
+fetch("khach.json?t="+Date.now()).then(r=>r.json()).then(j=>{
+  document.getElementById("ver").textContent=`Bản ${j.latest}${j.date?" · "+j.date:""} · Windows 10 và 11`;
+  const u=document.getElementById("notes");(j.notes||[]).forEach(n=>{const l=document.createElement("li");l.textContent=n;u.append(l)});
+  document.getElementById("newbox").hidden=!(j.notes||[]).length;
+  if(j.sha256){document.getElementById("sha").textContent=j.sha256;document.getElementById("shabox").hidden=false}
+}).catch(()=>{});
+</script></body></html>

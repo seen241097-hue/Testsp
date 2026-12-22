@@ -1,0 +1,56 @@
+"""Đưa một bản đã phát hành ở Testsp lên trang tải app (kho mkt-tallc) và bật cảnh báo cập nhật.
+
+  python scripts/up_trang_tai.py 1.3.120 --ghi-chu "Sửa lỗi A" --ghi-chu "Thêm B"      # bắt buộc cập nhật
+  python scripts/up_trang_tai.py 1.3.120 --khong-bat-buoc --ghi-chu "…"                  # chỉ nhắc
+Cần gh đã đăng nhập và có quyền ghi kho mkt-tallc. Chỉ đưa file bản KHÁCH lên kho công khai này.
+"""
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+SRC, WEB = "seen241097-hue/Testsp", "seen241097-hue/mkt-tallc"
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def sh(*a, cwd=None):
+    return subprocess.run(a, cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("ban")
+    ap.add_argument("--ghi-chu", action="append", default=[])
+    ap.add_argument("--khong-bat-buoc", action="store_true")
+    a = ap.parse_args()
+    tag, exe = f"v{a.ban}", "MKT-TALLC-Khach.exe"
+    with tempfile.TemporaryDirectory() as t:
+        sh("gh", "release", "download", tag, "-R", SRC, "-p", exe, "-D", t)
+        sha = hashlib.sha256((Path(t) / exe).read_bytes()).hexdigest()
+        w = Path(t) / "web"
+        sh("git", "clone", "-q", "--depth", "1", f"https://github.com/{WEB}.git", str(w))
+        for f in ("index.html", "logo.png", "favicon.ico", ".nojekyll"):
+            shutil.copy(ROOT / "site" / f, w / f)
+        for name in ("khach.json", "noi-bo.json"):
+            old = json.loads((w / name).read_text(encoding="utf-8")) if (w / name).exists() else {}
+            base = json.loads((ROOT / "site" / name).read_text(encoding="utf-8"))
+            d = {"latest": a.ban, "min": old.get("min", "") if a.khong_bat_buoc else a.ban, "date": datetime.now().strftime("%d/%m/%Y"),
+                 "notes": a.ghi_chu, "url": old.get("url") or base["url"]}
+            if name == "khach.json":
+                d["sha256"] = sha
+            (w / name).write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        # file phải có trên trang trước, rồi mới bật cảnh báo
+        sh("gh", "release", "create", tag, str(Path(t) / exe), "-R", WEB, "--title", f"MKT-TALLC {a.ban}",
+           "--notes", "\n".join(f"- {n}" for n in a.ghi_chu) or "Bản mới", "--latest")
+        sh("git", "add", "-A", cwd=w)
+        sh("git", "commit", "-qm", f"Bản {a.ban}", cwd=w)
+        sh("git", "push", "-q", "origin", "HEAD:main", cwd=w)
+        print("Xong:", a.ban, sha)
+
+
+if __name__ == "__main__":
+    main()

@@ -216,6 +216,48 @@ def no_chrome():
         pass
 
 
+def quit_for_update():
+    """Đóng cửa sổ Chrome của app rồi thoát, nhường chỗ cho bản mới."""
+    STATE["quitting"] = True
+    proc = STATE.get("proc")
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(5)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    quit_app()
+
+
+def _replace_older(url: str) -> bool:
+    """Bản đang chạy cũ hơn bản này → bảo nó đóng để bản này chạy thay. False = giữ bản đang chạy."""
+    import urllib.error
+    import urllib.request
+
+    from . import __version__, updates
+    try:
+        with urllib.request.urlopen(url + "/api/ping", timeout=3) as r:
+            old = str(json.loads(r.read().decode()).get("version") or "")
+        if updates.is_dev() or not updates.parse(old) or updates.parse(old) >= updates.parse(__version__):
+            return False
+        req = urllib.request.Request(url + "/api/update/quit", data=b"{}", method="POST",
+                                     headers={"X-Scout": "1", "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+    except urllib.error.HTTPError as e:
+        message("App cũ đang đăng dở một bài. Đợi bài đó đăng xong rồi mở lại file này." if e.code == 409 else
+                "Bản MKT-TALLC cũ đang chạy. Bấm chuột phải vào biểu tượng MKT-TALLC ở góc phải dưới màn hình, chọn "
+                "\"Thoát hẳn\", rồi mở lại file này.")
+        return False
+    except (OSError, ValueError):
+        return False
+    from . import web
+    for _ in range(40):
+        time.sleep(0.5)
+        if not web.find_running(int(url.rsplit(":", 1)[1])):
+            return True
+    return False
+
+
 def quit_app():
     STATE["quitting"] = True
     tray = STATE.get("tray")
@@ -261,6 +303,8 @@ def run(hidden: bool = False, port: int = 8765) -> int:
     from . import web
     _log_to_file()
     running = web.find_running(port)
+    if running and _replace_older(running):
+        running = ""
     if running:                                  # đã có 1 bản đang chạy → bảo nó mở cửa sổ rồi thoát
         try:
             import urllib.request

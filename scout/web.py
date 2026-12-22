@@ -22,6 +22,7 @@ from .history import History
 from .pipeline import RunLog, safe_run, with_retry
 from . import adlibrary, edition, videosearch
 from . import license as lic
+from . import updates
 from .providers.apify import Cancelled
 
 COND_KEYS = ["width_min_cm", "width_max_cm", "price_unit", "price_min", "price_max", "compartments_min", "compartments_max",
@@ -494,9 +495,12 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _locked(self) -> bool:
-        """Bản khách chưa có mã kích hoạt còn hạn → 402 cho mọi API. True = đã trả lời."""
-        if not self.path.startswith("/api/") or self.path.split("?", 1)[0] in ("/api/license", "/api/license/activate", "/api/ping", "/api/show"):
+        """Bản quá cũ → 426; bản khách chưa có mã kích hoạt còn hạn → 402, cho mọi API. True = đã trả lời."""
+        if not self.path.startswith("/api/") or self.path.split("?", 1)[0] in ("/api/license", "/api/license/activate", "/api/ping", "/api/show", "/api/update", "/api/update/check", "/api/update/quit"):
             return False
+        if updates.required():
+            self._send(426, {"error": "Đã có bản mới – tải bản mới nhất để dùng tiếp", "update": True})
+            return True
         if lic.active():
             return False
         self._send(402, {"error": "Cần mã kích hoạt còn hạn để dùng app", "license": True})
@@ -589,6 +593,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self._locked():
             return None
+        if self.path == "/api/update":
+            return self._send(200, updates.state())
         if self.path == "/api/license":
             return self._send(200, lic.state(True))
         if self.path.startswith("/api/auth/"):
@@ -704,6 +710,16 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError) as e:
             return self._send(400, {"error": f"Dữ liệu không hợp lệ: {e}"})
         if self._locked():
+            return None
+        if self.path == "/api/update/check":
+            return self._send(200, updates.check())
+        if self.path == "/api/update/quit":            # bản mới vừa mở lên, hoặc người dùng bấm "Đóng app cũ"
+            from . import desktop
+            from .facebook import service as fbs
+            if fbs.poster().active:
+                return self._send(409, {"error": "App đang đăng dở một bài – đợi bài đó xong rồi thử lại"})
+            self._send(200, {"ok": True})
+            threading.Timer(0.5, desktop.quit_for_update).start()
             return None
         if self.path == "/api/license/activate":
             if not edition.CUSTOMER:
@@ -1694,6 +1710,7 @@ def start_services(cfg_path=None):
     global CFG_PATH
     CFG_PATH = cfg_path
     ensure_user_files()
+    updates.start()
     _safe(_secure_secrets)                      # bản cũ lưu khoá dạng chữ → mã hoá DPAPI
     import threading as _th
     _th.Thread(target=lambda: _safe(_auth.auth().restore), daemon=True).start()   # nhớ đăng nhập lần trước
@@ -1970,6 +1987,8 @@ input.bud{width:110px;text-align:right}.tag.t-mon{background:#4a3a14;color:#f6d1
 table.cal{width:100%;border-collapse:collapse;font-size:13.5px}table.cal th{color:#9aa0a6;text-align:left;font-weight:500;padding:6px 8px;border-bottom:1px solid #2e3136}
 table.cal td{padding:7px 8px;border-bottom:1px solid #24262b;vertical-align:middle}.tch{display:inline-block;font-size:12px;padding:2px 7px;border-radius:6px;margin:2px 3px 2px 0;cursor:pointer;border:1px solid transparent}
 .tch.hen{background:#173528;color:#6fd8a0}.tch.dang{background:#16304d;color:#8ab4ff}.tch.loi{background:#3a1d1d;color:#ff8a80}.tch.lo{background:#3a2c14;color:#f0b35b}.tch.run{background:#2a2a3a;color:#c9c3ff}.tch.cho{background:#26282d;color:#c4c7cc}
+#upov{position:fixed;inset:0;z-index:2200;background:radial-gradient(circle at 30% 20%,#1f2a24,#111214 60%);display:flex;align-items:center;justify-content:center}
+#upov .authbox{width:460px;background:#1b1c20;border:1px solid #2e3136;border-radius:16px;padding:28px 30px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
 #licov{position:fixed;inset:0;z-index:2100;background:radial-gradient(circle at 30% 20%,#1f2a24,#111214 60%);display:flex;align-items:center;justify-content:center}
 #licov .authbox{width:440px;background:#1b1c20;border:1px solid #2e3136;border-radius:16px;padding:28px 30px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
 .mcode{font:700 20px/1.2 ui-monospace,Consolas,monospace;letter-spacing:1px;background:#111214;border:1px solid #2e3136;border-radius:10px;padding:12px 14px;flex:1;text-align:center}
@@ -2000,7 +2019,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <div class="muted hide" style="font-size:11px" id="meauth"><span id="merole"></span> · <span id="mepw" style="color:var(--acc);cursor:pointer">đổi mật khẩu</span> · <span id="meout" style="color:#ff8a80;cursor:pointer">đăng xuất</span></div>
    <div class="hide" style="font-size:11px;margin-top:2px" id="melic"></div></div></div></div>
 </aside>
-<div class="topbar"><span class="pillg" id="topstat">Acc FB: đang tải…</span><span class="muted" id="topbusy"></span>
+<div class="topbar"><a class="pillg hide" id="uptip" style="cursor:pointer;color:#ffb74d"></a><span class="pillg" id="topstat">Acc FB: đang tải…</span><span class="muted" id="topbusy"></span>
  <button class="ghost sm" id="pausebtn" style="width:auto;margin:0 0 0 auto;padding:6px 14px" title="Tạm dừng mọi việc đăng bài, hẹn lịch, Story (vd khi tài khoản Facebook bị hạn chế)">⏸ Tạm dừng đăng</button>
  <span style="display:none"><button id="t_vid"></button><button id="t_run"></button><button id="t_fb"></button><button id="t_ag"></button><button id="t_set"></button></span></div>
 <div class="phead"><h1 id="ptitle">Tìm video</h1><div class="subs" id="psubs"></div></div>
@@ -2489,6 +2508,14 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <button class="ghost sm" id="ie_delsel" style="width:auto;margin:0;padding:6px 12px">🗑 Xoá ảnh đã chọn</button></div>
   <div id="ie_jobs"><div class="muted">Chưa có.</div></div></div>
 </div>
+<div id="upov" class="hide"><div class="authbox">
+  <div style="font-size:26px;font-weight:700;margin-bottom:6px">Đã có bản mới</div>
+  <div class="muted" id="up_sub"></div><div id="up_notes" style="margin:12px 0"></div>
+  <button id="up_go" style="padding:11px">1. Tải bản mới</button>
+  <button id="up_quit" class="ghost" style="padding:11px;margin-top:8px">2. Tải xong thì đóng app cũ</button>
+  <div class="muted" style="font-size:12.5px;margin-top:12px">3. Mở file vừa tải về. Dữ liệu, đăng nhập và lịch đăng vẫn còn nguyên. Trong lúc chưa cập nhật, bài đã hẹn vẫn được đăng khi app còn mở.</div>
+  <div id="up_err" class="LỖI" style="margin-top:8px"></div>
+</div></div>
 <div id="licov" class="hide"><div class="authbox">
   <div style="font-size:26px;font-weight:700;margin-bottom:2px">MKT-<span style="color:var(--acc)">TALLC</span></div>
   <div class="muted" id="lic_sub" style="margin-bottom:16px"></div>
@@ -3475,6 +3502,18 @@ $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_m
 // Tiến trình
 
 
+// ---------------- Bắt buộc cập nhật
+const UP={};
+async function upInit(){let j;try{j=await (await fetch("/api/update")).json()}catch(e){return}
+  if(UP.version&&UP.version!==j.version){location.reload();return}
+  const was=UP.required;Object.assign(UP,j);$("upov").classList.toggle("hide",!j.required);if(was&&!j.required)location.reload();
+  $("up_sub").textContent=`Bản đang dùng ${j.version}. Bản mới nhất ${j.latest}${j.date?" ("+j.date+")":""}. Cần cập nhật để dùng tiếp.`;
+  $("up_notes").innerHTML=j.notes.length?`<ul style="margin:0;padding-left:18px">${j.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:"";
+  $("uptip").classList.toggle("hide",!j.available||j.required);$("uptip").textContent=`⬆ Có bản mới ${j.latest}`}
+$("up_go").onclick=$("uptip").onclick=()=>window.open(UP.url||UP.site,"_blank","noopener");
+$("up_quit").onclick=async()=>{$("up_err").textContent="";if(!confirm("Đã tải xong bản mới chưa? App cũ sẽ đóng lại."))return;
+  try{const r=await post("/api/update/quit",{});if(!r.ok)$("up_err").textContent=(await r.json()).error}catch(e){}};
+setInterval(upInit,120000);
 // ---------------- Mã kích hoạt (bản khách)
 const LIC={};
 const copyT=async(t,el)=>{const o=el.textContent;try{await navigator.clipboard.writeText(t);el.textContent="Đã chép ✓"}catch(e){el.textContent="Không chép được"}setTimeout(()=>el.textContent=o,1500)};
@@ -3555,7 +3594,7 @@ window.usToggle=async i=>{const u=US.users[i];if(!confirm(`${u.active?"Khoá":"M
 window.usDel=async i=>{const u=US.users[i];if(!confirm(`Xoá hẳn tài khoản ${u.email}?`))return;await post("/api/auth/user/delete",{email:u.email});usersLoad()};
 $("us_ogo").onclick=async()=>{const r=await post("/api/auth/setup",{email:$("us_oe").value,name:$("us_on").value,password:$("us_op").value,password2:$("us_op2").value});
   const j=await r.json().catch(()=>({}));if(!r.ok){alert(j.error||"Lỗi");return}alert("Đã bật đăng nhập. Anh đang đăng nhập bằng tài khoản chủ – giờ thêm tài khoản cho nhân viên.");await authInit();usersLoad()};
-licInit().then(authInit);
+upInit().then(licInit).then(authInit);
 // ---------- Nhật ký bước chi tiết (kiểu ReelHub)
 const hms=t=>{const d=new Date(t*1000);return d.toTimeString().slice(0,8)};
 const durS=s=>s<60?`${Math.round(s)}s`:`${Math.floor(s/60)}m${String(Math.round(s%60)).padStart(2,"0")}s`;
