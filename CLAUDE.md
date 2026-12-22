@@ -61,7 +61,7 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - Updates (v1.3.117): `updates.py` reads `khach.json` / `noi-bo.json` from the public repo `seen241097-hue/mkt-tallc` (GitHub Pages);
   running version < `min` → every `/api/*` answers 426 and overlay `#upov`, background posting goes on. CI writes the real version into
   `scout/__init__.py`. After a release, when the owner wants it on the site: `python scripts/up_trang_tai.py <version> --ghi-chu "…"`
-  (`--khong-bat-buoc` = reminder only). Page source is `site/`. Only the customer exe goes to that repo, never the internal one.
+  (`--khong-bat-buoc` = reminder only; it commits the exe into that repo, cloud sessions may not create releases there). Page source is `site/`. Only the customer exe goes to that repo, never the internal one.
 
 ## Rules
 - Repo is **public**: never commit secrets, `.env`, tokens, real data. Keys are entered by the user in the app's Settings.

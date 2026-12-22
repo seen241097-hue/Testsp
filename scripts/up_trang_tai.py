@@ -18,7 +18,10 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def sh(*a, cwd=None):
-    return subprocess.run(a, cwd=cwd, check=True, text=True, capture_output=True).stdout.strip()
+    r = subprocess.run(a, cwd=cwd, text=True, capture_output=True)
+    if r.returncode:
+        raise SystemExit(f"Lỗi: {' '.join(a[:4])}\n{r.stderr[-600:]}")
+    return r.stdout.strip()
 
 
 def main():
@@ -29,7 +32,13 @@ def main():
     a = ap.parse_args()
     tag, exe = f"v{a.ban}", "MKT-TALLC-Khach.exe"
     with tempfile.TemporaryDirectory() as t:
-        sh("gh", "release", "download", tag, "-R", SRC, "-p", exe, "-D", t)
+        rel = json.loads(sh("gh", "api", f"repos/{SRC}/releases/tags/{tag}"))
+        aid = next(x["id"] for x in rel["assets"] if x["name"] == exe)
+        with open(Path(t) / exe, "wb") as f:           # dùng REST để chạy được cả khi kho mã nguồn đã riêng tư
+            subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream", f"repos/{SRC}/releases/assets/{aid}"], stdout=f, check=True)
+        want = next(x["size"] for x in rel["assets"] if x["name"] == exe)
+        if (Path(t) / exe).stat().st_size != want:
+            raise SystemExit("File tải về không đủ dung lượng – chạy lại")
         sha = hashlib.sha256((Path(t) / exe).read_bytes()).hexdigest()
         w = Path(t) / "web"
         sh("git", "clone", "-q", "--depth", "1", f"https://github.com/{WEB}.git", str(w))
@@ -43,9 +52,9 @@ def main():
             if name == "khach.json":
                 d["sha256"] = sha
             (w / name).write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
-        # file phải có trên trang trước, rồi mới bật cảnh báo
-        sh("gh", "release", "create", tag, str(Path(t) / exe), "-R", WEB, "--title", f"MKT-TALLC {a.ban}",
-           "--notes", "\n".join(f"- {n}" for n in a.ghi_chu) or "Bản mới", "--latest")
+        if (Path(t) / exe).stat().st_size > 99_000_000:
+            raise SystemExit("File quá 100 MB, GitHub không nhận – cần chỗ chứa khác")
+        shutil.copy(Path(t) / exe, w / exe)            # file và thông tin bản mới lên trang cùng một lúc
         sh("git", "add", "-A", cwd=w)
         sh("git", "commit", "-qm", f"Bản {a.ban}", cwd=w)
         sh("git", "push", "-q", "origin", "HEAD:main", cwd=w)
