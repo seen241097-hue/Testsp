@@ -2194,7 +2194,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
        Giờ hẹn ≥ 12 phút nữa được đặt trong mục hẹn lịch của Facebook – tới giờ Facebook tự đăng, <b>không cần mở app</b>.</div></div>
      <div id="rp_nowbox" class="muted hide" style="font-size:13px;margin-top:10px">App đăng lần lượt từng bài ngay bây giờ, giãn cách theo cài đặt ở <b>Giới hạn đăng bài</b>. Cần để app mở tới khi đăng xong.</div>
      <h2 style="margin-top:16px">Nội dung <span class="badge" id="rp_writer" style="font-weight:500"></span></h2>
-     <div class="frow" style="margin-top:0;display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center"><span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select>
+     <div class="frow" style="margin-top:0;display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center"><span class="flab">Loại bài</span><select id="rp_type" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select><span></span><span class="muted ctanote" style="font-size:12px"></span>
      <span class="flab">Mô tả</span><select id="rp_cap" class="sm" style="width:auto"><option value="">Theo cài đặt từng Page</option><option value="original">Giữ tiêu đề + hashtag gốc</option><option value="ai">AI xem video và viết mô tả (ChatGPT, hết tiền tự chuyển Gemini)</option></select></div></div>
     <div class="card"><h2 style="margin-top:0">Thứ tự app đăng</h2>
      <div class="ordopt on" data-v="round"><b>So le giữa các Page</b><div class="muted">Mỗi Page 1 bài rồi quay vòng. Page nào cũng sớm có bài, không dồn một Page.</div>
@@ -2228,7 +2228,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
     <div class="pl_rot hide"><label>Trong khoảng giờ</label><div class="frow" style="margin-top:0"><input id="pl_rfrom" type="time" style="width:auto"> <span>đến</span> <input id="pl_rto" type="time" style="width:auto"></div></div>
     <div class="pl_rot hide"><label>Số video mỗi Page mỗi ngày</label><input id="pl_rper" type="number" min="1" max="5" style="width:90px"></div>
     <div class="pl_daily"><label id="pl_tlab">Khung giờ đăng (video 1 → giờ 1, video 2 → giờ 2…)</label><input id="pl_times" placeholder="08:00, 11:00, 14:00, 17:00, 20:00"></div>
-    <div><label>Loại bài</label><select id="pl_type"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select></div></div>
+    <div><label>Loại bài</label><select id="pl_type"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select><div class="muted ctanote" style="font-size:12px"></div></div></div>
    <label style="margin-top:8px">Đăng lên</label>
    <div class="frow" style="margin-top:4px"><label class="chk" style="margin:0"><input type="checkbox" id="pl_all"> Tất cả Page</label><span class="flab">hoặc các nhóm:</span><span id="pl_groups"></span></div>
    <div id="pl_est" class="note" style="margin-top:10px"></div>
@@ -2269,10 +2269,10 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <label class="chk"><input type="checkbox" id="lm_shuf"><span> Đảo ngẫu nhiên thứ tự Page mỗi đợt / mỗi khung giờ</span></label>
   <label class="chk"><input type="checkbox" id="lm_trash"><span> Video đã đăng thành công thì chuyển vào Thùng rác</span></label>
   <label class="chk"><input type="checkbox" id="lm_vis"><span> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</span></label>
-  <label class="chk"><input type="checkbox" id="lm_msg"><span> Thêm dòng "📩 Nhắn tin cho shop: m.me/…" cuối mô tả</span></label>
+  <label class="chk"><input type="checkbox" id="lm_msg"><span> Chèn link nhắn tin (m.me/…) vào nội dung bài – <b>nên tắt</b> khi đã có nút Gửi tin nhắn, vì link lặp lại ở nhiều Page dễ bị coi là spam</span></label>
   <label class="chk"><input type="checkbox" id="lm_story"><span> <b>Bắt buộc đăng kèm Story</b>: mỗi video đăng lên Page cũng được đăng lên <b>Story</b> của Page (cùng lúc với bài). Facebook không cho hẹn giờ Story, nên với bài đã hẹn trên Facebook, app tự đăng Story đúng giờ hẹn – <b>cần mở app lúc đó</b> (app tắt thì Story được đăng bù khi mở lại, quá 12 giờ thì bỏ). Story cần video 3–90 giây, dọc 9:16.</span></label>
   <label class="chk"><input type="checkbox" id="lm_fbs"><span> <b>Hẹn giờ thẳng trên Facebook</b>: bài hẹn giờ (Reels và Video dạng bài viết, hẹn ≥ 12 phút nữa) được tải lên ngay và đặt lịch trên Meta – <b>Facebook tự đăng, tắt máy được</b>.</span></label>
-  <label class="chk"><input type="checkbox" id="lm_btn"><span> Gắn nút <b>Gửi tin nhắn</b> (Messenger) dưới video – áp dụng cho <b>Video dạng bài viết</b> (Reels không có nút này)</span></label>
+  <label class="chk"><input type="checkbox" id="lm_btn"><span> <b>Mọi bài đăng đều có nút Gửi tin nhắn</b> dưới video. Facebook không cho app gắn nút vào Reels, nên khi bật ô này các bài chọn "Reels" cũng được đăng dạng <b>video bài viết</b>. Muốn đăng Reels đúng kiểu thì tắt ô này.</span></label>
   <label class="chk"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label>
   <label class="chk"><input type="checkbox" id="lm_money"><span> Bỏ Page đang bật kiếm tiền khỏi đăng bài (không hiện ở Tạo bài đăng, lịch và Agent bỏ qua)</span></label>
   <button id="lm_save" style="width:auto;padding:9px 20px">Lưu</button>
@@ -2979,6 +2979,7 @@ function renderFb(){const d=F.data;if(!d)return;
   $("topbusy").textContent=d.busy.length?"⟳ "+d.busy.join(" · "):(d.browser.current?"⟳ "+d.browser.current:"");
   $("topstat").textContent=`Acc FB: ${d.accounts.length} tài khoản · quản lý ${d.pages.length} Page`;
   $("fb_nodup").checked=d.settings.no_cross_page_dupes!==false;
+  document.querySelectorAll(".ctanote").forEach(e=>e.textContent=d.settings.msg_button!==false?"💬 Mọi bài đều có nút Gửi tin nhắn, đăng dạng video bài viết (đổi ở Giới hạn đăng bài)":"Nút Gửi tin nhắn đang tắt: bài Reels sẽ không có nút (bật ở Giới hạn đăng bài)");
   const waiting=d.queue.filter(q=>q.status==="Chờ duyệt").length;$("qcount").textContent=waiting||"";
   const posting=d.queue.filter(q=>q.status==="Đang đăng"||q.status.startsWith("Đã duyệt")).length;$("nprog").textContent=posting||"";
   renderAcc(d);
@@ -3468,7 +3469,7 @@ $("sc_csv").onclick=()=>{const rows=schedRows(F.data);const head=["Giờ đăng"
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="lich_dang.csv";a.click()};
 // Giới hạn
 function renderLimits(d){F.limLoaded=true;tgLoad();const s=d.settings;$("lm_max").value=s.max_per_page_day;$("lm_gap").value=s.gap_sec;
-  $("lm_trash").checked=!!s.trash_posted;$("lm_var").value=s.caption_variants||4;$("lm_spin").value=s.caption_spin||"rewrite";$("lm_sgap").value=s.sched_gap_s||45;$("lm_jit").checked=s.gap_jitter!==false;$("lm_shuf").checked=s.shuffle_pages!==false;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=s.msg_link!==false;$("lm_btn").checked=s.msg_button!==false;$("lm_fbs").checked=s.fb_schedule!==false;$("lm_story").checked=s.story!==false}
+  $("lm_trash").checked=!!s.trash_posted;$("lm_var").value=s.caption_variants||4;$("lm_spin").value=s.caption_spin||"rewrite";$("lm_sgap").value=s.sched_gap_s||45;$("lm_jit").checked=s.gap_jitter!==false;$("lm_shuf").checked=s.shuffle_pages!==false;$("lm_money").checked=s.hide_monetized!==false;$("lm_vis").checked=!!s.browser_visible;$("lm_msg").checked=!!s.msg_link;$("lm_btn").checked=s.msg_button!==false;$("lm_fbs").checked=s.fb_schedule!==false;$("lm_story").checked=s.story!==false}
 $("lm_save").onclick=async()=>{await fbpost("settings",{max_per_page_day:$("lm_max").value,gap_sec:$("lm_gap").value,trash_posted:$("lm_trash").checked,
   browser_visible:$("lm_vis").checked,msg_link:$("lm_msg").checked,msg_button:$("lm_btn").checked,fb_schedule:$("lm_fbs").checked,story:$("lm_story").checked,caption_variants:Math.min(6,Math.max(1,+$("lm_var").value||1)),caption_spin:$("lm_spin").value,sched_gap_s:Math.min(600,Math.max(10,+$("lm_sgap").value||45)),gap_jitter:$("lm_jit").checked,shuffle_pages:$("lm_shuf").checked,hide_monetized:$("lm_money").checked,no_cross_page_dupes:$("fb_nodup").checked});alert("Đã lưu");F.limLoaded=false;loadFb()};
 // Tiến trình

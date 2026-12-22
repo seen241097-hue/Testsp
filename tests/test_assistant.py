@@ -55,7 +55,7 @@ class AssistantTest(Base):
             for i in range(2):
                 make_video(d, f"v{pid}_{i}.mp4", f"{pid}{i}".encode() * 800)
             self.st.bulk_update([pid], rights_ok=True, folder=str(d), post_type="reel", group="chạy ads")
-        self.st.data["settings"].update(gap_sec=0, msg_link=False, story=False, max_per_page_day=0)
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, msg_button=False, story=False, max_per_page_day=0)
         y = (now_vn() - timedelta(days=1)).strftime("%Y-%m-%d")
         it = self.st.add_queue("502", self.tmp / "V" / "502" / "old.mp4", "fpo", "Lan")
         self.st.update_item(it["id"], status=ST_ERROR, error="Facebook từ chối: (#10) Permission Denied", scheduled_at=f"{y} 19:00")

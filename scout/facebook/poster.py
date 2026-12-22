@@ -244,7 +244,7 @@ class Poster:
                     note = gen["writer"]           # viết được nhưng thiếu khung hình/lời thoại → ghi chú cho người duyệt
             except Exception as e:  # noqa: BLE001
                 gen, note = content_mod.fallback(path, page), f"AI chưa viết được ({type(e).__name__}: {e}) – dùng nội dung mẫu"
-        link = messenger_link(page) if self.store.data["settings"].get("msg_link", True) else ""
+        link = messenger_link(page) if self.store.data["settings"].get("msg_link", False) else ""
         title, caption = content_mod.compose(gen, page, link)
         if approve is None:
             approve = bool(page.get("auto_publish")) and not gen.get("fallback")
@@ -305,6 +305,7 @@ class Poster:
         if not Path(item["path"]).exists():
             return self.store.update_item(item_id, status=ST_ERROR, error="Không tìm thấy file video (đã bị xóa/di chuyển?)")
         self.store.update_item(item_id, status=ST_POSTING, error="")
+        item = self._clean_caption(item)
         if not (item.get("steps") or {}).get("lich"):
             self.store.set_step(item_id, "lich", "done", "Đăng ngay")
         when = item.get("scheduled_at") or ""
@@ -327,6 +328,8 @@ class Poster:
                 url = self.graph.permalink(vid, self.store.page_token(page["id"])) or f"https://www.facebook.com/{vid}"
             self.store.mark_posted(item, vid, url, self.user)
             self.store.set_step(item_id, "xacnhan", "done", "Đăng xong" + (f" · {url}" if url else ""))
+            if (self.store.get_item(item_id) or {}).get("sched_as") == "video":
+                kind = "video"
             self._event(f"{page['name']}: đã đăng {item['file']} ({'Reels' if kind == 'reel' else 'video bài viết'}"
                         f"{', trình duyệt' if page.get('method') == 'browser' else ', API'})")
             if self.story_on():
@@ -362,6 +365,14 @@ class Poster:
         self._log_sheet(item, page)
         return item
 
+    def _clean_caption(self, item: dict) -> dict:
+        """Tắt "Thêm dòng link" → bỏ link m.me còn sót trong bài đã soạn từ trước."""
+        if self.store.data["settings"].get("msg_link", False):
+            return item
+        cap = item.get("caption") or ""
+        new = content_mod.strip_msg_link(cap)
+        return self.store.update_item(item["id"], caption=new) if new != cap else item
+
     def _publish_browser(self, item: dict, page: dict, kind: str = "reel") -> tuple[str, str]:
         from .browser import worker
         acc = self.store.data["accounts"][page["browser_account"]]
@@ -375,11 +386,8 @@ class Poster:
                 reached["dang"] = True
             self.store.set_step(item["id"], k, st, note, sub)
         S = self.store.data["settings"]
-        denied = float((S.get("reel_sched_denied") or {}).get(page.get("browser_account") or "", 0) or 0)
-        if kind == "reel" and S.get("msg_button", True) and S.get("reel_sched_fallback", True) \
-                and time.time() - denied < 7 * 86400 and hasattr(br, "post_video_cta"):
-            # tài khoản này Facebook không cho hẹn Reels → bài hẹn đã thành video bài viết có nút Gửi tin nhắn;
-            # bài app tự đăng cũng đăng cùng kiểu để mọi bài đều có nút (Reels đăng tay không gắn được nút)
+        if kind == "reel" and S.get("msg_button", True) and hasattr(br, "post_video_cta"):
+            # Reels không gắn được nút Gửi tin nhắn → bật nút thì mọi bài đăng dạng video bài viết
             kind = "video"
             self.store.update_item(item["id"], sched_as="video")
         if kind != "reel" and self.store.data["settings"].get("msg_button", True) and hasattr(br, "post_video_cta"):
@@ -553,11 +561,14 @@ class Poster:
 
     def _fb_schedule_one_inner(self, item, page, br, t, key, sent, progress) -> int:
         self.store.update_item(item["id"], status=ST_POSTING, error="")
+        item = self._clean_caption(item)
         self.store.set_step(item["id"], "hen", "doing", f"Tải lên trước rồi hẹn {t:%H:%M} trên Facebook")
         kind = item.get("post_type") or page.get("post_type") or "reel"
         S = self.store.data["settings"]
         denied = (S.get("reel_sched_denied") or {}).get(page["browser_account"], 0)
-        as_video = kind == "reel" and S.get("reel_sched_fallback", True) and time.time() - float(denied or 0) < 7 * 86400
+        button = kind == "reel" and bool(S.get("msg_button", True))      # muốn có nút → không hẹn Reels
+        as_video = button or (kind == "reel" and S.get("reel_sched_fallback", True) and time.time() - float(denied or 0) < 7 * 86400)
+        why = "để có nút Gửi tin nhắn" if button else "Facebook không cho hẹn Reels"
         try:
             if kind == "reel" and not as_video:
                 try:
@@ -574,7 +585,7 @@ class Poster:
                     self._event(f"{page['name']}: Facebook không cho hẹn Reels ({str(e)[:80]}) → chuyển sang hẹn dạng video bài viết")
                     as_video = True
             if as_video:
-                self.store.set_step(item["id"], "hen", "doing", f"Facebook không cho hẹn Reels → hẹn dạng video bài viết lúc {t:%H:%M}")
+                self.store.set_step(item["id"], "hen", "doing", f"Hẹn dạng video bài viết lúc {t:%H:%M} ({why})")
             if kind != "reel" or as_video:
                 res = br.post_video_cta(key, page["id"], item["path"], item.get("caption") or "", item.get("title") or "",
                                         page_token=self.store.page_token(page["id"]) or "", progress=progress,
@@ -584,7 +595,7 @@ class Poster:
             if as_video:
                 self.store.update_item(item["id"], sched_as="video")
                 self.store.set_step(item["id"], "hen", "done", f"Đã hẹn {t:%H:%M} trên Facebook dạng video bài viết "
-                                    "(Facebook không cho hẹn Reels) – máy tắt vẫn đăng")
+                                    f"({why}) – máy tắt vẫn đăng")
             self._event(f"{page['name']}: đã hẹn {item['file']} lúc {t:%H:%M %d/%m} trên Facebook (Facebook tự đăng)"
                         + (" – dạng video bài viết" if as_video else ""))
             if self.story_on():

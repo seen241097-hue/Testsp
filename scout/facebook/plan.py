@@ -545,7 +545,7 @@ class DailyPlan:
                     gen = pick_variant(g0, page["id"])          # đã tự viết các phiên bản → dùng đúng bản đã viết
                 else:
                     gen = self.p.page_caption(g0, v["fp"], page)
-                link = messenger_link(page) if self.st.data["settings"].get("msg_link", True) else ""
+                link = messenger_link(page) if self.st.data["settings"].get("msg_link", False) else ""
                 title, caption = content_mod.compose(gen, page, link)
                 item = self.st.add_queue(page["id"], Path(v["path"]), v["fp"], self.p.user or "Lịch theo ngày",
                                          d.get("post_type") or "")

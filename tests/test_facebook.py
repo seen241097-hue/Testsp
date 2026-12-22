@@ -52,7 +52,7 @@ class FakeGraph:
             return {"h": "HANDLE"}
         if url.endswith("/111/videos"):
             assert data["access_token"] == "PAGE_TOKEN_1" and data["fbuploader_video_file_chunk"] == "HANDLE"
-            assert "m.me/tuixinhshop" in data["description"]
+            assert "m.me/" not in data["description"]
             return {"id": "VID1"}
         if "/VID1" in url:
             return {"permalink_url": "/tuixinhshop/videos/VID1/"}
@@ -136,7 +136,7 @@ class TestFacebook(unittest.TestCase):
         self.assertEqual([i["file"] for i in items], ["video_0.mp4", "video_1.mp4"])     # video cũ nhất trước
         it = items[0]
         self.assertEqual(it["status"], ST_REVIEW)
-        self.assertIn("📩 Nhắn tin cho shop: https://m.me/tuixinhshop", it["caption"])
+        self.assertNotIn("m.me", it["caption"])
         self.assertIn("🚚 Freeship", it["caption"])
         self.assertIn("#tuikepnach #tuixachnu #shopxinh", it["caption"])
         done = poster.publish(it["id"])

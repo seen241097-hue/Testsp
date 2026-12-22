@@ -6,6 +6,7 @@ Không có khóa Gemini: dùng mẫu nội dung theo tên file để người d�
 from __future__ import annotations
 
 import json
+import re
 import os
 import time
 import urllib.error
@@ -114,7 +115,7 @@ Yêu cầu:
 - KHÔNG bịa thông tin không có trong video (giá, khuyến mãi, chứng nhận, cam kết). Không ghi giá nếu video không nói giá.
 - Giọng văn: {style}.
 - Cấu trúc: 1 câu mở đầu gây chú ý (hook) → 3–5 gạch đầu dòng lợi ích có emoji → 1 câu kêu gọi nhắn tin cho shop để được tư vấn/đặt hàng.
-- Không chèn link (app sẽ tự thêm link nhắn tin). Tối đa khoảng 120 từ.
+- Không chèn link (bài đã có sẵn nút Gửi tin nhắn). Tối đa khoảng 120 từ.
 - 3–6 hashtag tiếng Việt không dấu liên quan sản phẩm.
 {('- Thông tin thêm từ shop: ' + product_hint) if product_hint else ''}
 
@@ -141,7 +142,6 @@ def original(path: Path, page: dict) -> dict:
             except OSError:
                 pass
     if not text:
-        import re
         text = path.stem.replace("_", " ")
         text = re.sub(r"\s*[\(\[]?\d{8,}[\)\]]?\s*$", "", text)      # bỏ mã số video cuối tên file
         text = re.sub(r"\s{2,}", " ", text).strip()
@@ -149,6 +149,24 @@ def original(path: Path, page: dict) -> dict:
     body = " ".join(t for t in text.split(" ") if not t.startswith("#")).strip() if len(text) < 300 else text
     return {"product_name": body[:80], "title": body.split("\n")[0][:100], "caption": body if len(text) < 300 else text,
             "hashtags": tags if len(text) < 300 else [], "original": True}
+
+
+MSG_URL_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:m\.me|messenger\.com/t|facebook\.com/messages/t)/\S+", re.I)
+
+
+def strip_msg_link(caption: str) -> str:
+    """Bỏ link Messenger khỏi mô tả (bài đã có nút Gửi tin nhắn). Dòng chỉ để dẫn tới link thì bỏ cả dòng."""
+    if not MSG_URL_RE.search(caption or ""):
+        return caption or ""
+    out = []
+    for line in caption.split("\n"):
+        if not MSG_URL_RE.search(line):
+            out.append(line)
+            continue
+        rest = re.sub(r"(?<=\S) {2,}", " ", MSG_URL_RE.sub("", line)).rstrip()
+        if rest.strip() and not rest.endswith((":", "👉", "➡️", "📩")) and re.search(r"\w", rest):
+            out.append(rest)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
 def compose(gen: dict, page: dict, msg_link: str) -> tuple[str, str]:

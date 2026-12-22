@@ -46,7 +46,7 @@ DEFAULT_PAGE_SETTINGS = {
 }
 DATE_DIR_RE = re.compile(r"(?<!\d)(\d{1,2})[-._ ](\d{1,2})[-._ ](\d{4}|\d{2})(?!\d)")
 DEFAULT_SETTINGS = {"caption_variants": 4, "gap_jitter": True, "shuffle_pages": True, "daily_all_pages": True, "daily_on": False, "daily_root": "", "daily_rights_ok": False, "hide_monetized": True, "no_cross_page_dupes": True, "max_per_page_day": 5, "gap_sec": 30, "trash_posted": False,
-                    "browser_visible": False, "msg_link": True, "msg_button": True, "fb_schedule": True, "story": True}
+                    "browser_visible": False, "msg_link": False, "msg_button": True, "fb_schedule": True, "story": True}
 
 
 def fingerprint(path: str | Path) -> str:
@@ -75,6 +75,8 @@ class Store:
             except (json.JSONDecodeError, OSError):
                 self.path.replace(self.path.with_suffix(".hong.json"))
         self.data["settings"] = {**DEFAULT_SETTINGS, **self.data.get("settings", {})}
+        if not self.data["settings"].get("msg_link_off_v115"):     # v1.3.115: bỏ link m.me trong bài, dùng nút Gửi tin nhắn
+            self.data["settings"].update(msg_link=False, msg_link_off_v115=True)
         for k, v in (("staff", []), ("groups", []), ("batch", {})):
             self.data.setdefault(k, v)
         for p in self.data["pages"].values():

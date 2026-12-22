@@ -194,7 +194,7 @@ class TestReelsFlow(Base):
         for i in range(4):
             make_video(d1, f"r{i}.mp4", f"r{i}".encode() * 900)
         self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="reel")
-        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=9, fb_schedule=False, story=False)
+        self.st.data["settings"].update(gap_sec=0, msg_button=False, msg_link=False, max_per_page_day=9, fb_schedule=False, story=False)
 
         class DenyReels(FakeBrowser):
             def __init__(self):
@@ -223,7 +223,7 @@ class TestReelsFlow(Base):
         self.assertEqual(poster.fb_schedule_pending(), 3)
         self.assertEqual(fb.reel_calls, 1)                       # từ chối 1 lần → các bài sau đi thẳng dạng video
         self.assertEqual(len(fb.cta), 3)
-        self.assertTrue(all(ts > 0 and cta for _, ts, cta in fb.cta))      # hẹn giờ thật trên Facebook + nút Gửi tin nhắn
+        self.assertTrue(all(ts > 0 and not cta for _, ts, cta in fb.cta))  # hẹn giờ thật trên Facebook, nút đang tắt
         for x in q:
             it = self.st.get_item(x["id"])
             self.assertEqual((it["status"], it.get("sched_as")), ("Đã hẹn trên Facebook", "video"))
@@ -242,6 +242,58 @@ class TestReelsFlow(Base):
         self.assertIn("cần mở máy", texts[0])
         self.assertEqual(poster.fb_schedule_pending(), 0)        # không thử lại liên tục, không báo lặp
         self.assertEqual(len(texts), 1)
+
+    def test_every_post_gets_button_and_no_link(self):
+        """Bật nút: bài chọn Reels (đăng ngay lẫn hẹn giờ) đều đăng dạng video có nút; bài soạn từ trước còn link thì bỏ link."""
+        from datetime import timedelta
+        from scout.util import now_vn
+        d1 = self.root / "nut"
+        d1.mkdir(parents=True)
+        for i in range(3):
+            make_video(d1, f"n{i}.mp4", f"n{i}".encode() * 900)
+        self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="reel")
+        self.st.data["settings"].update(gap_sec=0, max_per_page_day=9, story=False)
+
+        class B(FakeBrowser):
+            cta: list = []
+
+            def post_reel_api(self, *a, **k):
+                raise AssertionError("không được hẹn dạng Reels")
+
+            def post_video_cta(self, key, page_id, video, caption, title="", page_token="", progress=None, cta=True, schedule_ts=0):
+                self.cta.append((caption, cta, bool(schedule_ts)))
+                return {"url": "u", "video_id": "V"}
+        fb = B()
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
+        poster.batch(["501"], 2, caption_mode="original", publish=False)
+        a, b = self.st.data["queue"]
+        old = "Túi xinh\n\n📩 Nhắn tin cho shop: https://m.me/tuixinh\n\n#tui"
+        for x in (a, b):
+            self.st.update_item(x["id"], caption=old, status=ST_APPROVED)
+        self.st.set_schedule([b["id"]], (now_vn() + timedelta(hours=3)).strftime("%Y-%m-%d %H:%M"))
+        self.assertEqual(poster.fb_schedule_pending(), 1)
+        poster.publish_approved()
+        self.assertEqual(fb.cta, [("Túi xinh\n\n#tui", True, True), ("Túi xinh\n\n#tui", True, False)])
+        self.assertEqual(fb.posts, [])
+
+    def test_strip_msg_link(self):
+        f = content.strip_msg_link
+        self.assertEqual(f("A\n👉 https://m.me/shop\nB"), "A\nB")
+        self.assertEqual(f("Nhắn shop m.me/shop nhé"), "Nhắn shop nhé")
+        self.assertEqual(f("Xem https://shop.vn/a"), "Xem https://shop.vn/a")
+        self.assertEqual(f(""), "")
+
+    def test_old_settings_link_is_turned_off_once(self):
+        from scout.facebook.store import Store
+        import json
+        p = self.root / "fb_cu.json"
+        self.root.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"settings": {"msg_link": True}}), encoding="utf-8")
+        st = Store(p)
+        self.assertFalse(st.data["settings"]["msg_link"])
+        st.data["settings"]["msg_link"] = True                    # người dùng tự bật lại → giữ nguyên
+        st.save()
+        self.assertTrue(Store(p).data["settings"]["msg_link"])
 
     def test_app_side_reel_gets_message_button_when_reels_denied(self):
         """Tài khoản bị Facebook chặn hẹn Reels → bài app tự đăng đúng giờ cũng thành video bài viết có nút Gửi tin nhắn."""

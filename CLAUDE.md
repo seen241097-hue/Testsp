@@ -31,6 +31,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   queued keys `page` / `page#j`; settings changed mid-day keep already-queued posts. Owner uses 17 pages × 34 videos × 2/day.
   `rot_time_mode` = `random` | `fixed` (v1.3.109): fixed keeps `rot.fixed[page|page#j]` forever, `rot.manual` = keys the user
   edited; `_retime` changes times without re-drawing videos and never moves a pending post into the past.
+- `msg_button` on (default) → every browser post, also "reel", goes out via `post_video_cta` (video post with MESSAGE_PAGE button);
+  Reels only when it is off. `msg_link` default off since v1.3.115; `_clean_caption` strips leftover m.me links at posting time.
 - Token retry: `browser._with_tokens` tries saved token → cached → fresh tokens from the logged-in browser session.
   `APP_ERR_RE` (retryable) includes `SESSION_ERR_RE` (error 190, "session has been invalidated"); if every token is
   invalidated it raises `RELOGIN_MSG` (user must click "Đăng nhập lại" in Acc FB) – v1.3.106.

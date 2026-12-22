@@ -45,7 +45,7 @@ class WizardTest(Base):
                 make_video(d, f"p{pid}_{i}.mp4", f"{pid}-{i}".encode() * 700)
             self.dirs[pid] = d
             self.st.bulk_update([pid], rights_ok=True, folder=str(d), post_type="reel")
-        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=0, story=False)
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, msg_button=False, max_per_page_day=0, story=False)
         self.fb = SchedFB()
         self.p = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=self.fb)
 

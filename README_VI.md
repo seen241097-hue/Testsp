@@ -618,3 +618,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Mục mới **🔑 Bán app cho khách** (chỉ tài khoản chủ): tạo khoá ký một lần, nhập tên khách + mã máy + số ngày → tạo mã gửi khách; danh sách mã đã phát, gia hạn (cộng tiếp hạn cũ), sao lưu khoá ký bằng mật khẩu.
 - **Bản riêng cho khách** `MKT-TALLC-Khach.exe`: mở lên hiện mã máy và ô dán mã; góc trái dưới hiện "còn N ngày"; hết hạn thì khoá app và dừng đăng bài, dữ liệu giữ nguyên. Dữ liệu nằm riêng ở `%APPDATA%\MKT-TALLC-Khach`, khách tự nhập khoá và Google Sheet của họ.
 - Bản khách chỉ được đóng gói sau khi gắn khoá kiểm tra của người bán. Bản nội bộ không cần mã, dùng như cũ.
+
+## v1.3.115 – Mọi bài đăng đều có nút Gửi tin nhắn, bỏ link trong bài
+- Bật **"Mọi bài đăng đều có nút Gửi tin nhắn"** (Post bài → Giới hạn đăng bài, mặc định bật): bài chọn Reels cũng được đăng/hẹn dạng **video bài viết** có nút, vì Facebook không cho app gắn nút vào Reels. Muốn đăng Reels thì tắt ô này.
+- Không chèn dòng "📩 Nhắn tin cho shop: m.me/…" nữa. Bài đã soạn từ trước còn link m.me thì app tự bỏ lúc đăng. Ai cần thì bật lại ở cùng chỗ.
