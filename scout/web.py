@@ -2140,13 +2140,14 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="pl_on"> <b>Bật tự đăng mỗi ngày</b></label></div>
    <div class="frow" style="margin-top:8px"><span class="flab">Kiểu lịch</span><select id="pl_mode" style="width:auto">
     <option value="daily">Thư mục theo ngày – mỗi video lên tất cả Page</option>
-    <option value="rotate">Xoay vòng – 1 thư mục cố định, mỗi Page vài video/ngày, giờ ngẫu nhiên, không trùng nhau</option></select></div>
+    <option value="rotate">Xoay vòng – 1 thư mục cố định, mỗi Page vài video/ngày, không trùng nhau</option></select></div>
    <div class="muted pl_daily" style="margin-top:6px">Mỗi ngày app lấy <b>tất cả video</b> trong thư mục ngày-tháng-năm, ChatGPT viết mô tả theo cấu trúc <b>AIDA</b> cho từng video (1 lần/video), rồi đăng <b>mỗi video lên tất cả Page đã chọn</b> (đăng trùng) theo các khung giờ.</div>
-   <div class="muted pl_rot hide" style="margin-top:6px">Chọn <b>1 thư mục</b> chứa video (vd 34 video cho 17 Page × 2 bài). Mỗi ngày <b>mỗi Page đăng số video đã đặt</b>, chọn ngẫu nhiên: trong cùng một ngày <b>không bài nào trùng video</b> (khi đủ video), và mỗi Page <b>không đăng lại video cũ</b> cho tới khi đã đăng hết thư mục (rồi bắt đầu vòng mới). <b>Giờ đăng ngẫu nhiên</b> mỗi ngày trong khoảng giờ anh đặt, các Page rải đều – ít bị coi là spam hơn đăng trùng.</div>
+   <div class="muted pl_rot hide" style="margin-top:6px">Chọn <b>1 thư mục</b> chứa video (vd 34 video cho 17 Page × 2 bài). Mỗi ngày <b>mỗi Page đăng số video đã đặt</b>, chọn ngẫu nhiên: trong cùng một ngày <b>không bài nào trùng video</b> (khi đủ video), và mỗi Page <b>không đăng lại video cũ</b> cho tới khi đã đăng hết thư mục (rồi bắt đầu vòng mới). <b>Giờ đăng</b>: ngẫu nhiên mỗi ngày, hoặc <b>cố định</b> – mỗi Page luôn đăng đúng giờ của mình, chỉ video thay đổi.</div>
    <div class="frow pl_rot hide" style="margin-top:8px"><span class="flab">Thư mục video</span><input id="pl_rfolder" placeholder="D:\Video\Xoay vòng" style="flex:1;min-width:260px"><button class="ghost" id="pl_rpick" style="width:auto;margin:0;padding:8px 14px">Chọn thư mục</button></div>
    <div id="pl_folder" style="margin-top:8px"></div>
    <div class="agset" style="max-width:900px;margin-top:6px">
-    <div class="pl_rot hide"><label>Đăng ngẫu nhiên trong khoảng giờ</label><div class="frow" style="margin-top:0"><input id="pl_rfrom" type="time" style="width:auto"> <span>đến</span> <input id="pl_rto" type="time" style="width:auto"></div></div>
+    <div class="pl_rot hide"><label>Giờ đăng</label><select id="pl_rtm"><option value="random">Ngẫu nhiên mỗi ngày</option><option value="fixed">Cố định – mỗi Page một giờ riêng</option></select></div>
+    <div class="pl_rot hide"><label>Trong khoảng giờ</label><div class="frow" style="margin-top:0"><input id="pl_rfrom" type="time" style="width:auto"> <span>đến</span> <input id="pl_rto" type="time" style="width:auto"></div></div>
     <div class="pl_rot hide"><label>Số video mỗi Page mỗi ngày</label><input id="pl_rper" type="number" min="1" max="5" style="width:90px"></div>
     <div class="pl_daily"><label id="pl_tlab">Khung giờ đăng (video 1 → giờ 1, video 2 → giờ 2…)</label><input id="pl_times" placeholder="08:00, 11:00, 14:00, 17:00, 20:00"></div>
     <div><label>Loại bài</label><select id="pl_type"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select></div></div>
@@ -2158,7 +2159,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
     <button class="ghost" id="pl_rewrite" style="width:auto;margin:0;padding:9px 16px">Viết lại tất cả</button>
     <button class="ghost" id="pl_now" style="width:auto;margin:0 0 0 auto;padding:9px 16px">Đăng ngay khung giờ đã tới</button></div>
   </div>
-  <div class="card pl_rot hide" style="margin-top:14px"><h2>Hôm nay mỗi Page đăng video nào</h2><div id="pl_rtable" class="muted"></div></div>
+  <div class="card pl_rot hide" style="margin-top:14px"><div class="frow" style="margin-top:0"><h2 style="margin:0">Hôm nay mỗi Page đăng video nào</h2><button class="ghost sm hide" id="pl_rspread" style="width:auto;margin:0 0 0 auto;padding:6px 12px">Chia đều lại giờ</button></div><div class="muted hide" id="pl_rfixnote" style="margin:4px 0 8px">Giờ cố định của từng Page: bấm vào ô giờ để sửa, app tự lưu. Khi đang bật tự đăng mà giờ mới đã qua trong hôm nay thì hôm nay vẫn theo giờ cũ, từ mai theo giờ mới.</div><div id="pl_rtable" class="muted"></div></div>
   <div class="card" style="margin-top:14px"><h2><span id="pl_vtitle">Video hôm nay</span> <span class="muted" id="pl_vcount"></span></h2><div id="pl_videos" class="muted">Chưa có video.</div></div>
  </section>
  <section id="fb_sched" class="card fbsec hide">
@@ -3997,19 +3998,20 @@ F.plan=null;
 async function loadPlan(){const r=await (await fetch("/api/fb/plan")).json();F.plan=r;renderPlan()}
 function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.settings;
   const busy=document.activeElement&&document.activeElement.closest("#fb_plan");
-  if(!busy&&!F.plDirty){$("pl_on").checked=P.enabled;$("pl_times").value=P.times.join(", ");$("pl_type").value=P.post_type||"";$("pl_all").checked=P.targets.all;$("pl_mode").value=P.mode||"daily";$("pl_rfolder").value=P.rot_folder||"";$("pl_rfrom").value=P.rot_from||"08:00";$("pl_rto").value=P.rot_to||"21:00";$("pl_rper").value=P.rot_per_page||1}
+  if(!busy&&!F.plDirty){$("pl_on").checked=P.enabled;$("pl_times").value=P.times.join(", ");$("pl_type").value=P.post_type||"";$("pl_all").checked=P.targets.all;$("pl_mode").value=P.mode||"daily";$("pl_rfolder").value=P.rot_folder||"";$("pl_rfrom").value=P.rot_from||"08:00";$("pl_rto").value=P.rot_to||"21:00";$("pl_rper").value=P.rot_per_page||1;$("pl_rtm").value=P.rot_time_mode||"random"}
   const ROT=(F.plDirty?$("pl_mode").value:P.mode)==="rotate";
   document.querySelectorAll(".pl_rot").forEach(x=>x.classList.toggle("hide",!ROT));document.querySelectorAll(".pl_daily").forEach(x=>x.classList.toggle("hide",ROT));
   $("pl_vtitle").textContent=ROT?"Video trong thư mục xoay vòng":"Video hôm nay";
   $("pl_write").textContent=ROT?"✍ ChatGPT viết mô tả AIDA cho các video":"✍ ChatGPT viết mô tả AIDA cho video hôm nay";
   if(!F.plDirty)$("pl_groups").innerHTML=d.groups.map(g=>`<label class="chk" style="display:inline-flex;margin:0 12px 0 0"><input type="checkbox" class="pl_g" value="${esc(g)}" ${P.targets.groups.includes(g)?"checked":""}> ${esc(g)} (${d.pages.filter(p=>p.group===g).length})</label>`).join("")||'<span class="muted">chưa có nhóm</span>';
   if(ROT){$("pl_folder").innerHTML=!P.rot_folder?`<span class="LỖI">⚠ Chưa chọn thư mục video xoay vòng.</span>`:P.folder?`✅ Thư mục: <b>${esc(P.folder)}</b>`:`<span class="LỖI">⚠ Không mở được thư mục ${esc(P.rot_folder)}</span>`;
-   const nv=P.videos.length,k=P.rot_per_page||1,need=P.rot_need||P.pages*k;
-   $("pl_est").innerHTML=`<b>${nv} video · ${P.pages} Page × ${k} video = ${P.posts_per_day} bài/ngày</b>, giờ đăng ngẫu nhiên từ ${esc(P.rot_from)} đến ${esc(P.rot_to)}`+(k>1?` (lượt 1 ở đầu khoảng giờ, lượt ${k} ở cuối)`:"")+`.`+
+   const FIX=P.rot_time_mode==="fixed",nv=P.videos.length,k=P.rot_per_page||1,need=P.rot_need||P.pages*k;
+   $("pl_est").innerHTML=`<b>${nv} video · ${P.pages} Page × ${k} video = ${P.posts_per_day} bài/ngày</b>, ${FIX?"mỗi Page một giờ cố định,":"giờ đăng ngẫu nhiên"} từ ${esc(P.rot_from)} đến ${esc(P.rot_to)}`+(k>1?` (lượt 1 ở đầu khoảng giờ, lượt ${k} ở cuối)`:"")+`.`+
     (nv>=need?`<br>✅ Đủ ${need} video – trong ngày <b>không bài nào trùng video</b>.`:nv?`<br><span class="LỖI">⚠ Cần ${need} video để trong ngày không bài nào trùng (đang có ${nv}).</span> `+(nv>=P.pages?`Hiện mỗi video có thể được đăng ở ${Math.ceil(need/nv)} lượt khác nhau trong ngày (cách nhau nhiều giờ, khác Page).`:`Mỗi lượt ${P.pages-nv} Page sẽ nghỉ.`):"")+
     (nv?`<br>Mỗi Page đăng hết ${nv} video sau khoảng ${Math.ceil(nv/k)} ngày, rồi bắt đầu vòng mới.`:"")+
     (P.cap&&P.cap<k?`<br><span class="LỖI">⚠ Giới hạn hiện là ${P.cap} bài/Page/ngày &lt; ${k} – tăng ở tab Giới hạn đăng bài.</span>`:"");
-   $("pl_rtable").innerHTML=(P.rotation||[]).length?`<div class="tbl"><table><tr><th>Page</th><th>Video hôm nay (giờ đăng)</th><th>Vòng này đã đăng</th></tr>`+P.rotation.map(r=>`<tr><td>${esc(r.page)}</td><td>${r.items.map(it=>`<div>🕒 <b>${esc(it.time)}</b> · ${esc(it.file)}${it.queued?' <span class="muted">✓ đã vào hàng đăng</span>':""}</div>`).join("")}${r.items.length<r.need?'<div class="muted">nghỉ '+(r.need-r.items.length)+' bài (thiếu video)</div>':""}</td><td>${esc(r.round)}</td></tr>`).join("")+"</table></div>":"Chưa có Page hoặc video.";}
+   $("pl_rspread").classList.toggle("hide",!FIX);$("pl_rfixnote").classList.toggle("hide",!FIX);
+   if(!(document.activeElement&&document.activeElement.matches("#pl_rtable input")))$("pl_rtable").innerHTML=(P.rotation||[]).length?`<div class="tbl"><table><tr><th>Page</th>${FIX?"<th>Giờ cố định</th>":""}<th>Video hôm nay (giờ đăng)</th><th>Vòng này đã đăng</th></tr>`+P.rotation.map(r=>`<tr><td>${esc(r.page)}</td>${FIX?`<td>${r.fixed.map(f=>`<input type="time" class="pl_fx" data-k="${esc(f.key)}" data-v="${esc(f.time)}" value="${esc(f.time)}" style="width:auto;margin:2px 0;display:block">`).join("")}</td>`:""}<td>${r.items.map(it=>`<div>🕒 <b>${esc(it.time)}</b> · ${esc(it.file)}${it.queued?' <span class="muted">✓ đã vào hàng đăng</span>':""}</div>`).join("")}${r.items.length<r.need?'<div class="muted">nghỉ '+(r.need-r.items.length)+' bài (thiếu video)</div>':""}</td><td>${esc(r.round)}</td></tr>`).join("")+"</table></div>":"Chưa có Page hoặc video.";}
   else $("pl_folder").innerHTML=!S.daily_on||!(S.daily_root||S.root_folder)?`<span class="LỖI">⚠ Chưa bật "Lấy video theo thư mục ngày" – vào tab Tạo bài đăng, chọn thư mục tổng và tick xác nhận quyền.</span>`:
    P.folder?`✅ Thư mục hôm nay: <b>${esc(P.folder)}</b>`:`<span class="LỖI">⚠ Chưa có thư mục ${esc(P.date||d.daily.today)} trong thư mục tổng.</span>`;
   const mins=Math.round(P.posts_per_day*1.5),hrs=(mins/60).toFixed(1);
@@ -4036,12 +4038,17 @@ window.plOne=async(fp,file,pub)=>{await plSaveCfg();const P=F.plan;
   await fbpost("plan/post_one",{fp,publish:!!pub});alert(pub?"Đang đăng – theo dõi ở Tiến trình.":"Đang tạo bài – xem ở Duyệt nội dung.");nav(pub?"prog":"review")};
 window.plSave=async(i,fp)=>{await fbpost("plan/caption",{fp,caption:$("plc_"+i).value});document.activeElement.blur();loadPlan()};
 async function plSaveCfg(){const groups=[...document.querySelectorAll(".pl_g:checked")].map(x=>x.value);
-  const r=await fbpost("plan/save",{enabled:$("pl_on").checked,times:$("pl_times").value,post_type:$("pl_type").value,targets:{all:$("pl_all").checked,groups,page_ids:[]},mode:$("pl_mode").value,rot_folder:$("pl_rfolder").value,rot_from:$("pl_rfrom").value,rot_to:$("pl_rto").value,rot_per_page:+$("pl_rper").value||1});
+  const r=await fbpost("plan/save",{enabled:$("pl_on").checked,times:$("pl_times").value,post_type:$("pl_type").value,targets:{all:$("pl_all").checked,groups,page_ids:[]},mode:$("pl_mode").value,rot_folder:$("pl_rfolder").value,rot_from:$("pl_rfrom").value,rot_to:$("pl_rto").value,rot_per_page:+$("pl_rper").value||1,rot_time_mode:$("pl_rtm").value});
   F.plDirty=false;document.activeElement.blur();F.plan=r.plan;renderPlan()}
-$("fb_plan").addEventListener("change",e=>{if(e.target.matches(".pl_g,#pl_all,#pl_times,#pl_type,#pl_mode,#pl_rfolder,#pl_rfrom,#pl_rto,#pl_rper"))F.plDirty=true;if(e.target.id==="pl_mode")renderPlan()});
+$("fb_plan").addEventListener("change",e=>{if(e.target.matches(".pl_g,#pl_all,#pl_times,#pl_type,#pl_mode,#pl_rfolder,#pl_rfrom,#pl_rto,#pl_rper,#pl_rtm"))F.plDirty=true;if(e.target.id==="pl_mode")renderPlan()});
+$("pl_rtable").addEventListener("focusout",async e=>{const i=e.target;if(!i.matches(".pl_fx"))return;if(!i.value){i.value=i.dataset.v;return}
+  if(i.value===i.dataset.v)return;i.dataset.v=i.value;const r=await fbpost("plan/save",{rot_fixed:{[i.dataset.k]:i.value}});F.plan=r.plan;renderPlan()});
+$("pl_rtable").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches(".pl_fx"))e.target.blur()});
+$("pl_rspread").onclick=async()=>{if(!confirm("Chia lại giờ đều cho tất cả Page trong khoảng giờ đã đặt? Các giờ bạn tự sửa sẽ bị thay."))return;
+  if(F.plDirty)await plSaveCfg();const r=await fbpost("plan/save",{rot_fixed_reset:true});F.plan=r.plan;renderPlan()};
 $("pl_rpick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("pl_rfolder").value});if(j.folder){$("pl_rfolder").value=j.folder;F.plDirty=true;await plSaveCfg()}};
 $("pl_save").onclick=async()=>{await plSaveCfg();alert("Đã lưu lịch đăng theo ngày")};
-$("pl_on").onchange=async()=>{const rot=$("pl_mode").value==="rotate";if($("pl_on").checked&&!confirm(rot?"Bật tự đăng xoay vòng: mỗi ngày mỗi Page đã chọn sẽ tự đăng số video đã đặt (không trùng nhau) vào giờ ngẫu nhiên trong khoảng giờ đã chọn – xem bảng bên dưới. Tiếp tục?":"Bật tự đăng mỗi ngày: đến mỗi khung giờ app sẽ đăng video tương ứng lên TẤT CẢ Page đã chọn. Tiếp tục?")){$("pl_on").checked=false;return}plSaveCfg()};
+$("pl_on").onchange=async()=>{const rot=$("pl_mode").value==="rotate";if($("pl_on").checked&&!confirm(rot?"Bật tự đăng xoay vòng: mỗi ngày mỗi Page đã chọn sẽ tự đăng số video đã đặt (không trùng nhau) "+($("pl_rtm").value==="fixed"?"đúng giờ cố định của Page đó":"vào giờ ngẫu nhiên trong khoảng giờ đã chọn")+" – xem bảng bên dưới. Các bài đã quá giờ hôm nay sẽ được đăng bù ngay. Tiếp tục?":"Bật tự đăng mỗi ngày: đến mỗi khung giờ app sẽ đăng video tương ứng lên TẤT CẢ Page đã chọn. Tiếp tục?")){$("pl_on").checked=false;return}plSaveCfg()};
 $("pl_write").onclick=async()=>{await plSaveCfg();await fbpost("plan/write",{});alert("ChatGPT đang xem và viết mô tả AIDA cho từng video – kết quả hiện dần bên dưới.");setTimeout(loadPlan,3000)};
 $("pl_rewrite").onclick=async()=>{if(!confirm("Cho ChatGPT viết lại mô tả cho tất cả video hôm nay?"))return;await fbpost("plan/write",{force:true});setTimeout(loadPlan,3000)};
 $("pl_now").onclick=async()=>{if(!confirm($("pl_mode").value==="rotate"?"Đưa ngay các bài xoay vòng hôm nay đã tới giờ vào hàng đăng?":"Đưa ngay các video của những khung giờ đã tới vào hàng đăng cho tất cả Page đã chọn?"))return;

@@ -587,3 +587,10 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Điểm đề xuất tính từ mức khớp từ khóa, số ngày đã chạy và số bản cùng mẫu. Facebook không công bố đơn hàng hay chi tiêu của quảng cáo người khác.
 - Dùng Apify token có sẵn trong Cài đặt (tốn tín dụng theo số quảng cáo lấy về); không dùng tài khoản Facebook. Link "Mở Thư viện quảng cáo" xem trực tiếp, miễn phí.
 - Nhân viên có quyền "Tìm video" dùng được mục này.
+
+## v1.3.109 – Xoay vòng: giờ đăng cố định cho từng Page
+- Lịch theo ngày → Xoay vòng → **Giờ đăng: Cố định – mỗi Page một giờ riêng**. Mỗi Page luôn đăng đúng giờ của mình, chỉ video thay đổi mỗi ngày.
+- App tự chia giờ đều cho các Page trong khoảng giờ đã đặt. Sửa giờ từng Page ngay trong bảng "Hôm nay mỗi Page đăng video nào" (tự lưu); nút **Chia đều lại giờ** để chia lại từ đầu.
+- Thêm Page mới không làm đổi giờ các Page cũ. Đổi khoảng giờ thì app chia lại, nhưng giữ các giờ bạn tự sửa.
+- Đổi giờ giữa ngày không làm dồn bài: giờ mới đã qua thì hôm nay vẫn theo giờ cũ, từ mai theo giờ mới.
+- Kiểu ngẫu nhiên vẫn giữ nguyên.

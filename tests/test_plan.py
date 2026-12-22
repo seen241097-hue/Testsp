@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime
 from pathlib import Path
 
@@ -130,6 +131,7 @@ class TestPlan(unittest.TestCase):
         self.st.set_browser_pages("U1", [{"id": f"Q{i:02d}", "name": f"Trang {i}", "source": "me"} for i in range(n_pages)])
         self.st.bulk_update([f"Q{i:02d}" for i in range(n_pages)], group="xoay")
         self.st.data["settings"]["max_per_page_day"] = 0
+        self.poster.publish_approved = lambda *a, **k: 0                # luồng đăng nền không đổi trạng thái giữa lúc đếm
         return rot
 
     def _run_days(self, pl, days):
@@ -222,6 +224,69 @@ class TestPlan(unittest.TestCase):
         q = self.st.data["queue"]
         self.assertEqual(sorted(x["page_id"] for x in q), ["P0", "P0", "P1", "P1", "P2", "P2", "P3", "P3"])
         self.assertEqual(len({x["fingerprint"] for x in q}), 8)
+
+    def _at(self, h, m=0):
+        """Giả lập đồng hồ của app."""
+        t = self.day.replace(hour=h, minute=m)
+        p = mock.patch("scout.facebook.plan.now_vn", lambda: t)
+        p.start()
+        self.addCleanup(p.stop)
+        return t
+
+    def test_fixed_times_same_every_day_only_videos_change(self):
+        rot = self._rot_setup(34)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), rot_from="08:00", rot_to="22:00", rot_per_page=2, rot_time_mode="fixed",
+                  targets={"all": False, "groups": ["xoay"]}, enabled=True)
+        days = self._run_days(pl, 4)
+        first = days[0][1]
+        self.assertEqual(len(set(first.values())), 34)                  # các Page không trùng giờ
+        self.assertTrue(all("08:00" <= t < ("15:00" if j == 0 else "22:00") for (_, j), t in first.items()))
+        vids = set()
+        for today, times in days:
+            self.assertEqual(times, first)                              # giờ y hệt mỗi ngày
+            self.assertEqual(len({fp for _, fp in today}), 34)
+            vids.add(tuple(sorted(today)))
+        self.assertEqual(len(vids), 4)                                  # video thay đổi mỗi ngày
+
+    def test_fixed_times_edit_keep_and_new_page(self):
+        rot = self._rot_setup(6)
+        self._at(7)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), rot_from="08:00", rot_to="20:00", rot_time_mode="fixed",
+                  targets={"all": False, "groups": ["chạy ads"]}, enabled=True)
+        pl.refresh()
+        before = {p: es[0]["fp"] for p, es in pl.rotation().items()}
+        self.assertEqual(pl.fixed_times(), {"P0": "08:00", "P1": "12:00", "P2": "16:00"})
+        pl.update(rot_fixed={"P1": "09:15", "P2": "xx", "KHONG_CO": "10:00"})
+        a = pl.rotation()
+        self.assertEqual({p: es[0]["time"] for p, es in a.items()}, {"P0": "08:00", "P1": "09:15", "P2": "16:00"})
+        self.assertEqual({p: es[0]["fp"] for p, es in a.items()}, before)   # sửa giờ không bốc lại video
+        self.st.bulk_update(["P3"], group="chạy ads")                   # Page mới không làm đổi giờ Page cũ
+        f = pl.fixed_times()
+        self.assertEqual((f["P0"], f["P1"], f["P2"]), ("08:00", "09:15", "16:00"))
+        self.assertNotIn(f["P3"], ("08:00", "09:15", "16:00"))
+        pl.update(rot_from="10:00")                                     # đổi khoảng giờ: giữ giờ tự sửa
+        f = pl.fixed_times()
+        self.assertEqual((f["P0"], f["P1"]), ("10:00", "09:15"))
+        pl.update(rot_fixed_reset=True)
+        self.assertEqual(pl.fixed_times()["P1"], "12:30")
+        self.assertEqual(pl.summary()["rotation"][1]["fixed"], [{"key": "P1", "time": "12:30"}])
+
+    def test_switch_to_fixed_midday_does_not_dump_posts(self):
+        rot = self._rot_setup(6)
+        self._at(7)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), rot_from="18:00", rot_to="21:00",
+                  targets={"all": False, "groups": ["chạy ads"]}, enabled=True)
+        pl.refresh()
+        old = {p: es[0]["time"] for p, es in pl.rotation().items()}
+        t = self._at(15)
+        pl.update(rot_time_mode="fixed", rot_from="08:00")              # giờ cố định 08:00, 12:20, 16:40
+        now = {p: es[0]["time"] for p, es in pl.rotation().items()}
+        self.assertEqual((now["P0"], now["P1"], now["P2"]), (old["P0"], old["P1"], "16:40"))
+        self.assertEqual(pl.tick(t), 0)                                 # không dồn bài đăng ngay
+        self.assertEqual(pl.fixed_times()["P0"], "08:00")               # từ mai theo giờ cố định
 
 
 if __name__ == "__main__":

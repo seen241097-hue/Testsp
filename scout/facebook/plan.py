@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import copy
 import random
+import re
 import threading
 from pathlib import Path
 
@@ -22,12 +23,12 @@ from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_REVIEW, VIDEO_EXT, fingerp
 DEFAULT_PLAN = {"enabled": False, "times": ["08:00", "11:00", "14:00", "17:00", "20:00"],
                 "targets": {"all": True, "groups": [], "page_ids": []}, "post_type": "", "date": "", "videos": [],
                 "runs": {}, "mode": "daily", "rot_folder": "", "rot_from": "08:00", "rot_to": "21:00", "rot_per_page": 1,
-                "rot": {"cycle": {}, "day": "", "assign": {}, "queued": {}}}
+                "rot_time_mode": "random",
+                "rot": {"cycle": {}, "day": "", "assign": {}, "queued": {}, "fixed": {}, "manual": []}}
 ROT_MAX_PER_PAGE = 5
 
 
 def _hm(v: str, default: str) -> str:
-    import re
     m = re.fullmatch(r"\s*(\d{1,2})[:hH.](\d{2})\s*", str(v or ""))
     if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
         return default
@@ -97,6 +98,34 @@ def rot_times(n_pages: int, j: int, k: int, start: str, end: str, rng=random) ->
     return out
 
 
+def _hhmm(t: float) -> str:
+    t = min(max(int(t), 0), 23 * 60 + 59)
+    return f"{t // 60:02d}:{t % 60:02d}"
+
+
+def _nat(p: dict) -> list:
+    """Khoá sắp xếp theo tên Page, số so theo giá trị (Page 2 trước Page 10)."""
+    return [(0, int(t), "") if t.isdecimal() else (1, 0, t.lower()) for t in re.split(r"(\d+)", p.get("name") or "") if t]
+
+
+def spread_times(n: int, taken: list[str], j: int, k: int, start: str, end: str) -> list[str]:
+    """n giờ cố định cho lượt j: chưa có giờ nào → rải đều; đã có → chen vào khoảng trống lớn nhất."""
+    a, b = _mins(start), _mins(end)
+    if b <= a:
+        b = a + 1
+    lo, hi = a + (b - a) * j / k, a + (b - a) * (j + 1) / k
+    if not taken:
+        return [_hhmm(lo + (hi - lo) * i / n) for i in range(n)]
+    used, out = sorted(_mins(t) for t in taken), []
+    for _ in range(n):
+        pts = [lo] + [t for t in used if lo < t < hi] + [hi]
+        g = max(range(len(pts) - 1), key=lambda i: pts[i + 1] - pts[i])
+        t = int((pts[g] + pts[g + 1]) / 2)
+        out.append(_hhmm(t))
+        used = sorted(used + [t])
+    return out
+
+
 def match_rotation(page_ids: list[str], videos: list[str], done: dict, rng=random, forbid: dict | None = None) -> dict:
     """Ghép mỗi Page với 1 video khác nhau (không 2 Page cùng video), ưu tiên video Page đó chưa đăng trong vòng này.
 
@@ -159,7 +188,7 @@ class DailyPlan:
                 d["enabled"] = bool(kw["enabled"])
             if kw.get("post_type") in ("", "reel", "video"):
                 d["post_type"] = kw["post_type"]
-            changed = False
+            changed = window = retime = False
             if kw.get("mode") in ("daily", "rotate") and kw["mode"] != d.get("mode"):
                 d["mode"], changed = kw["mode"], True
             if "rot_folder" in kw and str(kw["rot_folder"] or "").strip() != d.get("rot_folder", ""):
@@ -168,13 +197,34 @@ class DailyPlan:
             for k, dflt in (("rot_from", "08:00"), ("rot_to", "21:00")):
                 if k in kw:
                     v = _hm(kw[k], d.get(k) or dflt)
-                    changed, d[k] = changed or v != d.get(k), v
+                    window, d[k] = window or v != d.get(k), v
             if "rot_per_page" in kw:
                 try:
                     v = min(ROT_MAX_PER_PAGE, max(1, int(kw["rot_per_page"])))
                 except (TypeError, ValueError):
                     v = d.get("rot_per_page", 1)
-                changed, d["rot_per_page"] = changed or v != d.get("rot_per_page"), v
+                if v != d.get("rot_per_page"):
+                    changed = window = True
+                d["rot_per_page"] = v
+            r = self._rot()
+            tm = kw.get("rot_time_mode")
+            if tm in ("random", "fixed") and tm != d["rot_time_mode"]:
+                d["rot_time_mode"], retime = tm, tm == "fixed"
+                changed = changed or tm == "random"
+            if kw.get("rot_fixed_reset"):
+                r["fixed"], r["manual"], retime = {}, [], True
+            if window:                                    # đổi khoảng giờ: chia lại, giữ giờ người dùng tự đặt
+                r["fixed"] = {q: t for q, t in r["fixed"].items() if q in r["manual"]}
+                if d["rot_time_mode"] == "fixed":
+                    retime = True                         # chỉ đổi giờ, không bốc lại video
+                else:
+                    changed = True
+            if isinstance(kw.get("rot_fixed"), dict):     # {"page" / "page#j": "HH:MM"} người dùng tự đặt
+                for q, t in kw["rot_fixed"].items():
+                    t = _hm(t, "")
+                    if t and str(q).split("#")[0] in self.st.data["pages"]:
+                        r["fixed"][str(q)], retime = t, True
+                        r["manual"] = sorted({*r["manual"], str(q)})
             if isinstance(kw.get("targets"), dict):
                 t = kw["targets"]
                 new_t = {"all": bool(t.get("all")), "groups": [str(x) for x in t.get("groups") or []],
@@ -183,6 +233,8 @@ class DailyPlan:
                 d["targets"] = new_t
             if changed or "times" in kw:
                 self._rot()["day"] = ""                   # xếp lại phần chưa đăng hôm nay
+            elif retime:
+                self._retime()
             self._assign_slots()
             self.st.save()
         return d
@@ -253,6 +305,39 @@ class DailyPlan:
     def _qkey(pid: str, j: int) -> str:
         return pid if j == 0 else f"{pid}#{j}"
 
+    def fixed_times(self) -> dict:
+        """Giờ cố định {page / page#j: "HH:MM"} của mọi Page trong lịch. Giờ đã có giữ nguyên mãi; Page mới thêm được
+        chen vào chỗ trống, không làm đổi giờ Page khác."""
+        d = self.data
+        with self.st.lock:
+            r, k = self._rot(), int(d.get("rot_per_page") or 1)
+            pages = sorted(self.target_pages(), key=_nat)
+            out = {}
+            for j in range(k):
+                keys = [self._qkey(p["id"], j) for p in pages]
+                miss = [q for q in keys if q not in r["fixed"]]
+                auto = [r["fixed"][q] for q in keys if q in r["fixed"] and q not in r["manual"]]
+                if miss:
+                    r["fixed"].update(zip(miss, spread_times(len(miss), auto, j, k, d.get("rot_from") or "08:00",
+                                                             d.get("rot_to") or "21:00")))
+                out.update({q: r["fixed"][q] for q in keys})
+            return out
+
+    def _retime(self, before: dict | None = None):
+        """Áp giờ cố định cho các bài hôm nay chưa vào hàng đăng (giữ nguyên video đã bốc). Đang bật tự đăng mà giờ mới
+        đã trôi qua còn giờ cũ chưa tới → hôm nay giữ giờ cũ, để không dồn nhiều bài đăng liền một lúc."""
+        r, now = self._rot(), now_vn()
+        if self.data.get("rot_time_mode") != "fixed" or r.get("assign_day") != f"{now:%d-%m-%Y}":
+            return
+        fixed, hm = self.fixed_times(), f"{now:%H:%M}"
+        for pid, es in r["assign"].items():
+            for e in es if isinstance(es, list) else []:
+                q = self._qkey(pid, e["j"])
+                if q in r["queued"] or q not in fixed:
+                    continue
+                old = e.get("time") if before is None else before.get(q)
+                e["time"] = old if self.data.get("enabled") and old and fixed[q] <= hm < old else fixed[q]
+
     def rotation(self, day=None) -> dict:
         """Phân công hôm nay {page_id: [{"j", "fp", "time"}, …]} – tính 1 lần/ngày; khi đổi cài đặt giữa ngày thì
         giữ các bài đã vào hàng đăng, xếp lại phần còn lại."""
@@ -266,6 +351,8 @@ class DailyPlan:
             queued = r["queued"] if r["queued"].get("_day") == key else {"_day": key}
             r["queued"] = queued
             old = r["assign"] if r.get("assign_day") == key else {}
+            before = {self._qkey(pid, e["j"]): e.get("time", "") for pid, a in old.items() if isinstance(a, list) for e in a}
+            fx_times = self.fixed_times() if d.get("rot_time_mode") == "fixed" else None
             keep: dict[str, list] = {}
             for pid, a in old.items():
                 for e in (a if isinstance(a, list) else [{"j": 0, "fp": a.get("fp"), "time": a.get("slot", "")}]):
@@ -301,11 +388,14 @@ class DailyPlan:
             for j in range(k):                           # giờ ngẫu nhiên: lượt j ở phần thứ j của khoảng giờ
                 es = [(pid, fp) for pid, jj, fp in new if jj == j]
                 random.shuffle(es)                       # mỗi ngày thứ tự Page khác nhau
-                for (pid, fp), t in zip(es, rot_times(len(es), j, k, start, end)):
+                times = [fx_times[self._qkey(pid, j)] for pid, _ in es] if fx_times is not None else \
+                    rot_times(len(es), j, k, start, end)
+                for (pid, fp), t in zip(es, times):
                     assign.setdefault(pid, []).append({"j": j, "fp": fp, "time": t})
             for es in assign.values():
                 es.sort(key=lambda e: e["j"])
             r.update(day=key, assign_day=key, assign=assign, v=2)
+            self._retime(before)
             self.st.save()
             return assign
 
@@ -337,7 +427,7 @@ class DailyPlan:
                     cyc.append(e["fp"])
                     self.st.save()
         if n:
-            self.p._event(f"Xoay vòng: {n} bài vào hàng đăng (giờ ngẫu nhiên, không trùng video)")
+            self.p._event(f"Xoay vòng: {n} bài vào hàng đăng (không trùng video)")
         return n
 
     def write_all(self, force: bool = False) -> int:
@@ -529,17 +619,17 @@ class DailyPlan:
             names = {fp: v["file"] for fp, v in ((v["fp"], v) for v in d["videos"])}
             n = len(d["videos"])
             rows = []
-            import re as _re
-            nat = lambda p: [int(t) if t.isdigit() else t.lower() for t in _re.split(r"(\d+)", p.get("name", ""))]  # noqa: E731
             k = int(d.get("rot_per_page") or 1)
-            for p in sorted(pages, key=nat):
+            fixed = self.fixed_times() if d["rot_time_mode"] == "fixed" else {}
+            for p in sorted(pages, key=_nat):
                 cyc = [f for f in r["cycle"].get(p["id"], []) if f in names]
                 items = [{"file": names.get(e["fp"], ""), "time": e.get("time", ""),
                           "queued": self._qkey(p["id"], e["j"]) in r["queued"]} for e in assign.get(p["id"], [])]
-                rows.append({"page_id": p["id"], "page": p.get("name", p["id"]), "items": items, "need": k,
+                fx = [{"key": q, "time": fixed[q]} for q in (self._qkey(p["id"], j) for j in range(k)) if q in fixed]
+                rows.append({"fixed": fx, "page_id": p["id"], "page": p.get("name", p["id"]), "items": items, "need": k,
                              "round": f"{len(cyc)}/{n}"})
             uses = [e["fp"] for es in assign.values() for e in es]
             out.update(rotation=rows, posts_per_day=sum(len(r_["items"]) for r_ in rows),
                        rot_from=d.get("rot_from", "08:00"), rot_to=d.get("rot_to", "21:00"), rot_per_page=k,
-                       rot_need=len(pages) * k, rot_dup=len(uses) - len(set(uses)))
+                       rot_time_mode=d["rot_time_mode"], rot_need=len(pages) * k, rot_dup=len(uses) - len(set(uses)))
         return out
