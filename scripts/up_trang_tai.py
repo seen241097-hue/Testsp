@@ -44,11 +44,14 @@ def main():
         sh("git", "clone", "-q", "--depth", "1", f"https://github.com/{WEB}.git", str(w))
         for f in ("index.html", "logo.png", "favicon.ico", ".nojekyll"):
             shutil.copy(ROOT / "site" / f, w / f)
+        shutil.copytree(ROOT / "site" / "tram", w / "tram", dirs_exist_ok=True)
         for name in ("khach.json", "noi-bo.json"):
             old = json.loads((w / name).read_text(encoding="utf-8")) if (w / name).exists() else {}
             base = json.loads((ROOT / "site" / name).read_text(encoding="utf-8"))
             d = {"latest": a.ban, "min": old.get("min", "") if a.khong_bat_buoc else a.ban, "date": datetime.now().strftime("%d/%m/%Y"),
                  "notes": a.ghi_chu, "url": old.get("url") or base["url"]}
+            if old.get("tg_relay"):
+                d["tg_relay"] = old["tg_relay"]
             if name == "khach.json":
                 d["sha256"] = sha
             (w / name).write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")

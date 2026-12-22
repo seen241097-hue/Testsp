@@ -63,6 +63,11 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   `scout/__init__.py`. After a release, when the owner wants it on the site: `python scripts/up_trang_tai.py <version> --ghi-chu "…"`
   (`--khong-bat-buoc` = reminder only; it commits the exe into that repo, cloud sessions may not create releases there). Page source is `site/`. Only the customer exe goes to that repo, never the internal one.
 
+- Telegram station (v1.3.118): `site/tram` = Cloudflare Worker + one SQLite Durable Object (secret `TG_TOKEN`, never in the repo), deployed by the
+  owner with the "Deploy to Cloudflare" button from `mkt-tallc/tram`. Its URL goes into `tg_relay` of `khach.json` + `noi-bo.json` in the
+  `mkt-tallc` repo (kept by `up_trang_tai.py`); without it the app shows the old own-bot flow. App side: `telegram.py` `tg_mode="relay"`.
+  The station needs its own bot: a webhook breaks machines still polling the same bot with getUpdates.
+
 ## Rules
 - Repo is **public**: never commit secrets, `.env`, tokens, real data. Keys are entered by the user in the app's Settings.
 - Never ask the user for passwords/API keys in chat.

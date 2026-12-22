@@ -630,3 +630,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Trang tải cho khách: https://seen241097-hue.github.io/mkt-tallc/
 - App xem trang mỗi 30 phút. Có bản mới bắt buộc thì hiện màn hình "Đã có bản mới", phải tải về mới dùng tiếp; bài đã hẹn vẫn đăng khi app còn mở.
 - Mở file mới thì bản cũ (từ v1.3.117) tự đóng, trừ khi đang đăng dở một bài.
+
+## v1.3.118 – Kết nối Telegram một chạm
+- Khi đã có trạm Telegram, người dùng chỉ bấm **Kết nối Telegram → Start**, không phải tạo bot hay dán mã. Mã bot chỉ nằm ở trạm (Cloudflare, gói miễn phí).
+- Trên Telegram: `/loi` xem bài lỗi, `/huy` ngừng nhận thông báo. App đang tắt mà bấm nút thì bot báo "app đang tắt".
+- Máy đang dùng bot riêng vẫn chạy như cũ, có nút **Chuyển sang kết nối một chạm**.

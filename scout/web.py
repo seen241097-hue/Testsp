@@ -1261,6 +1261,8 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if sub == "token":
                         return self._send(200, tg.set_token(body.get("token", "")))
+                    if sub == "connect":
+                        return self._send(200, tg.connect())
                     if sub == "unlink":
                         return self._send(200, tg.unlink())
                     if sub == "remove":
@@ -1683,7 +1685,7 @@ def import_config(content: str) -> None:
         try:
             from .facebook import service as fbs
             tg = fbs.telegram()
-            if tg.token() != tok:
+            if not tg.relay() and tg.token() != tok:
                 tg.set_token(tok)
         except Exception:  # noqa: BLE001
             pass
@@ -2296,7 +2298,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <label class="chk"><input type="checkbox" id="lm_money"><span> Bỏ Page đang bật kiếm tiền khỏi đăng bài (không hiện ở Tạo bài đăng, lịch và Agent bỏ qua)</span></label>
   <button id="lm_save" style="width:auto;padding:9px 20px">Lưu</button>
   <div class="card" id="tgcard" style="margin-top:16px"><h2>📨 Thông báo Telegram</h2>
-   <div class="muted" style="font-size:13px">Báo về Telegram khi <b>bài đăng bị lỗi</b> (và Story lỗi), kèm nút <b>🔁 Đăng lại</b> bấm ngay trên điện thoại. Mỗi máy dùng 1 bot riêng.</div>
+   <div class="muted" style="font-size:13px">Báo về Telegram khi <b>bài đăng bị lỗi</b> (và Story lỗi), kèm nút <b>🔁 Đăng lại</b> bấm ngay trên điện thoại.</div>
    <div id="tg_body" class="muted" style="margin-top:10px">Đang tải…</div></div>
  </section>
  <section id="fb_prog" class="fbsec hide">
@@ -3054,12 +3056,19 @@ function storyBox(q){const s=q.story||{};if(!s.st)return "";const id=esc(q.id);
   return `<div style="margin-top:4px">${t}</div>`}
 async function tgLoad(){const b=$("tg_body");if(!b)return;let d;try{d=await fbpost("telegram/state",{})}catch(e){return}tgRender(d)}
 function tgRender(d){const b=$("tg_body");let h="";
- if(!d.has_token){h=`<ol style="margin:4px 0 10px 18px;font-size:13px;line-height:1.7">
+ const blue="display:inline-block;width:auto;padding:10px 18px;background:#2aabee;color:#fff;border-radius:8px;text-decoration:none;font-weight:600;border:0;margin:0";
+ if(d.relay&&!d.linked&&d.link){h=`<div>Bấm <b>Start</b> trong Telegram là xong. Trang này tự cập nhật. <span class="badge mid">Đang chờ</span></div>
+  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><a href="${esc(d.link)}" target="_blank" rel="noopener" style="${blue}">✈ Mở Telegram</a><a class="btn" href="${esc(d.applink)}" style="display:inline-block;padding:10px 14px;border:1px solid var(--line,#444);border-radius:8px;text-decoration:none">Trang không mở được? Mở app Telegram</a></div>
+  <div class="muted" style="margin-top:8px;font-size:12.5px">Dùng điện thoại: tìm bot <b>@${esc(d.bot)}</b> rồi gửi <code>/start ${esc(d.code)}</code>. Mã dùng được 15 phút.</div>
+  <button class="ghost sm" style="width:auto;margin-top:8px" onclick="tgConnect()">Lấy mã mới</button>`;setTimeout(()=>{if($("tg_body")&&!$("fb_limits").classList.contains("hide"))tgLoad()},3000)}
+ else if(d.relay_ready&&!d.linked&&!d.has_token){h=`<button style="${blue}" onclick="tgConnect()">✈ Kết nối Telegram</button>
+  <div class="muted" style="margin-top:8px;font-size:12.5px">Bấm nút, Telegram mở ra, bấm <b>Start</b> là xong.</div>`}
+ else if(!d.has_token&&!d.linked){h=`<ol style="margin:4px 0 10px 18px;font-size:13px;line-height:1.7">
   <li>Mở Telegram, tìm <b>@BotFather</b> → gửi <code>/newbot</code> → đặt tên bot (ví dụ <i>MKT TALLC Thông báo</i>) và tên đăng nhập kết thúc bằng <i>bot</i>.</li>
   <li>BotFather gửi lại <b>mã bot</b> (dạng <code>123456789:AAH…</code>) → dán vào ô dưới → <b>Lưu mã bot</b>. Giữ mã này riêng tư, không gửi cho ai.</li>
   <li>Bấm <b>Mở Telegram để liên kết</b> → bấm <b>Start</b> trong Telegram.</li></ol>
   <div style="display:flex;gap:8px"><input id="tg_tok" type="password" placeholder="Dán mã bot từ @BotFather" autocomplete="off" style="margin:0"><button id="tg_save" style="width:auto;margin:0;white-space:nowrap">Lưu mã bot</button></div>`}
- else if(!d.linked){h=`<div>Bot: <b>@${esc(d.bot)}</b> · <span class="badge mid">Chưa liên kết</span></div>
+ else if(!d.linked){h=(d.relay_ready?`<button style="${blue};margin-bottom:10px" onclick="tgConnect(1)">✈ Chuyển sang kết nối một chạm</button>`:"")+`<div>Bot: <b>@${esc(d.bot)}</b> · <span class="badge mid">Chưa liên kết</span></div>
   <div style="margin-top:8px"><a class="btn" href="${esc(d.link)}" target="_blank" rel="noopener" style="display:inline-block;padding:9px 16px;background:#2aabee;color:#fff;border-radius:8px;text-decoration:none;font-weight:600">✈ Mở Telegram để liên kết</a></div>
   <div class="muted" style="margin-top:8px;font-size:12.5px">Hoặc gửi cho bot: <code>/start ${esc(d.code)}</code> – trang này tự cập nhật khi liên kết xong.</div>
   <div style="margin-top:8px"><button class="ghost sm" style="width:auto" onclick="tgDo('remove')">Đổi mã bot</button></div>`;setTimeout(()=>{if($("tg_body")&&!$("fb_limits").classList.contains("hide"))tgLoad()},4000)}
@@ -3068,13 +3077,15 @@ function tgRender(d){const b=$("tg_body");let h="";
   <label class="chk"><input type="checkbox" id="tg_story" ${d.story?"checked":""}> Báo cả khi <b>Story lỗi</b> (kèm nút 🔁 Đăng lại Story)</label>
   <label class="chk"><input type="checkbox" id="tg_ads" ${d.ads!==false?"checked":""}> Báo <b>cảnh báo quảng cáo</b> (Trình quản lý QC → Cảnh báo, kèm nút ⏸ Tắt quảng cáo)</label>
   <div class="muted" style="font-size:12.5px;margin:4px 0 8px">Trên Telegram gõ <code>/loi</code> để xem mọi bài đang lỗi và <b>đăng lại tất cả</b> một lần. Đăng lại thành công sẽ có tin ✅ báo lại.</div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" style="width:auto" onclick="tgDo('test')">Gửi tin thử</button><button class="ghost sm" style="width:auto" onclick="tgDo('avatar')">Đặt logo app làm ảnh bot</button>
-  <button class="ghost sm" style="width:auto" onclick="tgDo('unlink')">Huỷ liên kết</button><button class="ghost sm" style="width:auto" onclick="tgDo('remove')">Xoá bot</button></div>`}
+  <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost sm" style="width:auto" onclick="tgDo('test')">Gửi tin thử</button>${d.relay?"":`<button class="ghost sm" style="width:auto" onclick="tgDo('avatar')">Đặt logo app làm ảnh bot</button>`}
+  <button class="ghost sm" style="width:auto" onclick="tgDo('unlink')">Huỷ liên kết</button>${d.relay?"":`<button class="ghost sm" style="width:auto" onclick="tgDo('remove')">Xoá bot</button>${d.relay_ready?`<button class="ghost sm" style="width:auto" onclick="tgConnect(1)">Chuyển sang kết nối một chạm</button>`:""}`}</div>`}
  if(d.error)h+=`<div class="LỖI" style="font-size:12.5px;margin-top:8px">Telegram: ${esc(d.error)}</div>`;
  b.innerHTML=h;
  if($("tg_save"))$("tg_save").onclick=async()=>{const t=$("tg_tok").value.trim();if(!t)return alert("Dán mã bot trước");$("tg_save").disabled=true;
    try{tgRender(await fbpost("telegram/token",{token:t}))}catch(e){$("tg_save").disabled=false}};
  ["tg_on","tg_story","tg_ads"].forEach(k=>{if($(k))$(k).onchange=async()=>tgRender(await fbpost("telegram/opts",{[k]:$(k).checked}))})}
+window.tgConnect=async sw=>{if(sw&&!confirm("Chuyển sang bot chung? Máy này sẽ ngừng dùng bot hiện tại, bấm Start ở bot mới là xong."))return;
+ let d;try{d=await fbpost("telegram/connect",{})}catch(e){return}tgRender(d);if(d.link)window.open(d.link,"_blank","noopener")};
 window.tgDo=async a=>{if(a==="remove"&&!confirm("Xoá bot Telegram khỏi app? (Có thể thêm lại bằng mã bot)"))return;const d=await fbpost("telegram/"+a,{});if(a==="test")alert("Đã gửi tin thử – kiểm tra Telegram");if(a==="avatar")alert(d.msg||"Xong");tgRender(d)};
 function pauseRender(d){const p=d.pause||{};const bar=$("pausebar"),btn=$("pausebtn");if(!bar||!btn)return;
   btn.textContent=p.paused?"▶ Tiếp tục đăng":"⏸ Tạm dừng đăng";btn.classList.toggle("danger",!!p.paused);

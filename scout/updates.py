@@ -22,6 +22,7 @@ REPO = "seen241097-hue/mkt-tallc"
 SITE = f"https://{REPO.split('/')[0]}.github.io/{REPO.split('/')[1]}"
 BASES = (SITE, f"https://raw.githubusercontent.com/{REPO}/main")
 URL_OK = re.compile(r"https://(?:github\.com/seen241097-hue/|seen241097-hue\.github\.io/|drive\.google\.com/)[^\s\"'<>]*")
+RELAY_OK = re.compile(r"https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev")
 EVERY = 1800
 CACHE = "cap_nhat.json"
 _lock = threading.Lock()
@@ -52,7 +53,8 @@ def _valid(d) -> dict:
     url = str(d.get("url") or "")
     notes = d.get("notes") if isinstance(d.get("notes"), list) else []
     return {"latest": str(d["latest"]), "min": str(d["min"]) if mn and mn <= latest else "", "date": str(d.get("date") or "")[:20],
-            "notes": [str(n)[:300] for n in notes[:8]], "url": url if URL_OK.fullmatch(url) else SITE + "/"}
+            "notes": [str(n)[:300] for n in notes[:8]], "url": url if URL_OK.fullmatch(url) else SITE + "/",
+            "tg_relay": str(d.get("tg_relay") or "") if RELAY_OK.fullmatch(str(d.get("tg_relay") or "")) else ""}
 
 
 def _cached() -> dict:
@@ -92,6 +94,11 @@ def state() -> dict:
         out["available"] = me < parse(d["latest"])
         out["required"] = bool(d["min"]) and me < parse(d["min"])
     return out
+
+
+def tg_relay() -> str:
+    """Địa chỉ trạm Telegram (site/tram) ghi trên trang tải; "" = chưa có trạm."""
+    return os.environ.get("SCOUT_TG_RELAY") or _cached().get("tg_relay", "")
 
 
 def required() -> bool:

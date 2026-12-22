@@ -8,6 +8,9 @@ Cách liên kết (làm trong app, không cần gửi mã cho ai):
 Dùng getUpdates hỏi ngắn (không cần máy chủ / tên miền). Dữ liệu lưu trong settings của kho Facebook trên máy
 (tg_token – mã hoá DPAPI, tg_chat, tg_name, tg_code, tg_offset, tg_on). Mã bot đi theo file "Xuất cấu hình" để nhân viên dùng chung bot:
 mỗi máy liên kết Telegram riêng bằng mã 6 số của máy đó.
+
+Kết nối một chạm (tg_mode = "relay"): mã bot nằm ở trạm Cloudflare (site/tram), máy chỉ có khoá ngẫu nhiên riêng (tg_rkey).
+Bấm Kết nối → mở bot → Start. Trạm chuyển nút bấm về đúng máy; máy chỉ gửi được tới đúng người đã bấm Start.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import license
+from . import license, updates
 
 API = os.environ.get("SCOUT_TG_API", "https://api.telegram.org")
 TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,}$")
@@ -60,6 +63,8 @@ class Telegram:
 
     def token(self) -> str:
         """Mã bot lưu mã hoá DPAPI (secretstore). Mã bản cũ còn dạng chữ → tự mã hoá lại."""
+        if self.relay():
+            return ""
         from .secretstore import PREFIX_DPAPI, PREFIX_PLAIN, protect, unprotect
         raw = (self.S.get("tg_token") or "").strip()
         if not raw:
@@ -75,15 +80,107 @@ class Telegram:
         except Exception:  # noqa: BLE001 – dữ liệu copy từ máy khác: không giải mã được
             return ""
 
+    # ------------------------------------------------------------ kết nối một chạm qua trạm
+    def relay(self) -> bool:
+        return self.S.get("tg_mode") == "relay"
+
+    def _relay_key(self) -> str:
+        from .secretstore import unprotect
+        try:
+            return unprotect(self.S.get("tg_rkey") or "").strip()
+        except Exception:  # noqa: BLE001 – dữ liệu copy từ máy khác
+            return ""
+
+    def _relay(self, path: str, body: dict, key: str = "", timeout: int = 25) -> dict:
+        url, key = updates.tg_relay() or self.S.get("tg_rurl") or "", key or self._relay_key()
+        if not url or not key:
+            raise TgError("Chưa kết nối Telegram – bấm Kết nối Telegram")
+        req = urllib.request.Request(f"{url}/v1/{path}", data=json.dumps(body, ensure_ascii=False).encode(), method="POST",
+                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "MKT-TALLC"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            try:
+                msg = json.loads(e.read().decode() or "{}").get("error")
+            except Exception:  # noqa: BLE001
+                msg = ""
+            raise TgError(msg or f"Trạm Telegram đang bận (lỗi {e.code}) – thử lại sau") from None
+        except (OSError, ValueError) as e:
+            raise TgError(f"Không kết nối được trạm Telegram: {e}") from None
+
+    def connect(self) -> dict:
+        """Xin trạm link kết nối. Chỉ bỏ bot riêng đang dùng khi trạm đã trả lời."""
+        import secrets
+        key = self._relay_key() if self.relay() else ""
+        key = key or secrets.token_urlsafe(32)
+        r = self._relay("link", {}, key=key)
+        self._save(tg_mode="relay", tg_rkey=_protect(key), tg_rurl=updates.tg_relay() or self.S.get("tg_rurl") or "", tg_token="",
+                   tg_bot=str(r.get("bot") or ""), tg_chat=str(r.get("chat") or ""), tg_name=str(r.get("name") or ""),
+                   tg_code=str(r.get("code") or ""))
+        self.last_error = ""
+        self._poll_gen += 1
+        self.start()
+        return self.state()
+
+    def _poll_relay(self, gen: int):
+        ack = 0
+        while gen == self._poll_gen and self.relay():
+            if not license.active():
+                time.sleep(30)
+                continue
+            if not self.S.get("tg_chat") and not self.S.get("tg_code"):
+                return                                 # đã huỷ kết nối → chờ người dùng bấm lại
+            try:
+                was = bool(self.S.get("tg_chat"))
+                t0 = time.time()
+                r = self._relay("poll", {"ack": ack, "wait": int(os.environ.get("SCOUT_TG_WAIT", "50")), "linked": was}, timeout=75)
+                if gen != self._poll_gen:
+                    return
+                if r.get("linked") and not was:
+                    self._save(tg_chat=str(r.get("chat") or ""), tg_name=str(r.get("name") or ""), tg_code="")
+                elif was and not r.get("linked"):      # người dùng gõ /huy hoặc chặn bot
+                    self._save(tg_chat="", tg_name="", tg_code="")
+                    self.last_error = "Đã ngừng kết nối từ phía Telegram – bấm Kết nối lại nếu muốn nhận thông báo"
+                    return
+                elif r.get("gone"):                    # mã kết nối hết hạn mà chưa bấm Start
+                    self._save(tg_code="")
+                    return
+                if self.last_error.startswith(("Không kết nối được trạm", "Trạm Telegram")):
+                    self.last_error = ""
+                for x in r.get("updates") or []:
+                    if x["id"] <= ack:
+                        continue
+                    ack = x["id"]
+                    try:
+                        self.handle(x["u"])
+                    except Exception as e:  # noqa: BLE001
+                        self.last_error = str(e)[:200]
+                if not r.get("updates") and time.time() - t0 < 1:
+                    time.sleep(2)                      # trạm trả lời ngay mà không có tin → đừng hỏi dồn dập
+            except TgError as e:
+                self.last_error = str(e)[:200]
+                time.sleep(60)
+            except Exception as e:  # noqa: BLE001
+                self.last_error = str(e)[:200]
+                time.sleep(60)
+
     def linked(self) -> bool:
-        return bool(self.token() and self.S.get("tg_chat"))
+        return bool((self.relay() or self.token()) and self.S.get("tg_chat"))
 
     def enabled(self) -> bool:
         return self.linked() and self.S.get("tg_on", True)
 
     def state(self) -> dict:
         tok = self.token()
-        return {"has_token": bool(tok), "token_hint": (tok.split(":")[0] + ":…" + tok[-4:]) if tok else "",
+        if self.relay():
+            bot, code, wait = self.S.get("tg_bot", ""), self.S.get("tg_code", ""), not self.linked()
+            return {"has_token": False, "relay": True, "relay_ready": True, "bot": bot, "linked": self.linked(), "name": self.S.get("tg_name", ""),
+                    "code": code if wait else "", "link": f"https://t.me/{bot}?start={code}" if wait and code else "",
+                    "applink": f"tg://resolve?domain={bot}&start={code}" if wait and code else "",
+                    "on": self.S.get("tg_on", True), "story": self.S.get("tg_story", True), "ok_retry": self.S.get("tg_ok", True),
+                    "ads": self.S.get("tg_ads", True), "error": self.last_error}
+        return {"relay": False, "relay_ready": bool(updates.tg_relay()), "has_token": bool(tok), "token_hint": (tok.split(":")[0] + ":…" + tok[-4:]) if tok else "",
                 "bot": self.S.get("tg_bot", ""), "linked": self.linked(), "name": self.S.get("tg_name", ""),
                 "code": self.S.get("tg_code", "") if tok and not self.linked() else "",
                 "link": (f"https://t.me/{self.S.get('tg_bot')}?start={self.S.get('tg_code')}"
@@ -103,6 +200,7 @@ class Telegram:
             raise TgError("Mã bot không đúng dạng (ví dụ 123456789:AAH…). Lấy ở @BotFather → /newbot hoặc /token")
         me = self.api("getMe", token=token)
         code = f"{random.randint(0, 999999):06d}"
+        self._leave_relay()
         self._save(tg_token=_protect(token), tg_bot=me.get("username", ""), tg_chat="", tg_name="", tg_code=code, tg_offset=0)
         self.last_error = ""
         self._poll_gen += 1                       # khởi động lại vòng nhận tin với mã bot mới
@@ -124,17 +222,32 @@ class Telegram:
         self.start()
         return self.state()
 
+    def _leave_relay(self):
+        if self.relay():
+            try:
+                self._relay("unlink", {})
+            except TgError:
+                pass                                   # trạm không trả lời: máy vẫn ngừng dùng khoá này
+            self._save(tg_mode="", tg_rkey="", tg_bot="", tg_chat="", tg_name="", tg_code="")
+            self._poll_gen += 1
+
     def unlink(self) -> dict:
+        if self.relay():
+            self._leave_relay()
+            return self.state()
         self._save(tg_chat="", tg_name="", tg_code=f"{random.randint(0, 999999):06d}")
         return self.state()
 
     def remove(self) -> dict:
+        self._leave_relay()
         self._save(tg_token="", tg_bot="", tg_chat="", tg_name="", tg_code="", tg_offset=0)
         self._poll_gen += 1
         return self.state()
 
     # ------------------------------------------------------------ gọi API
     def api(self, method: str, token: str = "", http_timeout: int = 20, **params) -> dict:
+        if not token and self.relay():
+            return self._relay("api", {"method": method, "params": params}).get("result") or {}
         token = token or self.token()
         if not token:
             raise TgError("Chưa có mã bot Telegram")
@@ -422,3 +535,6 @@ class Telegram:
         if self.token() and getattr(self, "_polling", None) != self._poll_gen:
             self._polling = gen = self._poll_gen
             threading.Thread(target=self._poll, args=(gen,), daemon=True, name="tg-poll").start()
+        if self.relay() and self._polling != self._poll_gen:
+            self._polling = gen = self._poll_gen
+            threading.Thread(target=self._poll_relay, args=(gen,), daemon=True, name="tg-relay").start()
