@@ -21,10 +21,11 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import edition
 from .paths import data_dir
 
-APP_NAME = "MKT-TALLC"
-OLD_NAMES = ("ProductScout",)   # tên cũ – dọn khỏi mục khởi động cùng Windows
+APP_NAME = edition.app_id()
+OLD_NAMES = () if edition.CUSTOMER else ("ProductScout",)   # tên cũ – dọn khỏi mục khởi động cùng Windows
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 DEFAULTS = {"tray_on_close": True, "autostart": False}
 

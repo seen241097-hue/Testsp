@@ -22,6 +22,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from . import license
+
 API = os.environ.get("SCOUT_TG_API", "https://api.telegram.org")
 TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{30,}$")
 
@@ -223,6 +225,9 @@ class Telegram:
         seen: dict[int, float] = {}
         done = set(int(x) for x in (self.S.get("tg_seen") or []))
         while gen == self._poll_gen and self.token():
+            if not license.active():
+                time.sleep(30)
+                continue
             try:
                 ups = self._get_updates()
                 now = time.time()

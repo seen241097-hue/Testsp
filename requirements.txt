@@ -11,3 +11,5 @@ playwright>=1.45
 # Biểu tượng khay hệ thống – chỉ cần trên Windows (giao diện mở bằng Google Chrome)
 pystray>=0.19; sys_platform == "win32"
 Pillow>=10; sys_platform == "win32"
+# Ký và kiểm tra mã kích hoạt cho bản khách
+cryptography>=42

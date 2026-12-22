@@ -49,6 +49,13 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   (fingerprints only), key rotation. Export/rotation is owner-only (`_not_owner`). Secrets at rest go through
   `secretstore` (`config.save_env`, `teamkeys.write_sa_text`, `Telegram.token`).
 
+- Selling the app (v1.3.114): `edition.py` (`CUSTOMER`, set by entry point `app_khach.py`), `license.py` (offline Ed25519
+  activation codes bound to a machine code, `PUBLIC_KEYS`), `issuer.py` (seller side, owner-only `/api/issuer*`, private key
+  DPAPI-encrypted on the owner's PC). Customer edition: every `/api/*` answers 402 without a valid code and background
+  loops stop (`license.active()`). CI builds `MKT-TALLC-Khach.exe` only when `PUBLIC_KEYS` is filled. The owner creates the
+  signing key in the app and gives us only the public hex; **never** ask for, read or commit `khoa_ky.json` or its backup.
+  Before selling: move the source to a private repo (the internal exe has no licence check and is on the public releases page).
+
 ## Rules
 - Repo is **public**: never commit secrets, `.env`, tokens, real data. Keys are entered by the user in the app's Settings.
 - Never ask the user for passwords/API keys in chat.

@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import license
 from .util import fmt_vn, now_vn
 
 AUTO_EVERY = 180
@@ -163,7 +164,7 @@ class Inbox:
             while True:
                 self.sleep(AUTO_EVERY)
                 try:
-                    if any(c.get("auto") for c in self.data["pages"].values()):
+                    if license.active() and any(c.get("auto") for c in self.data["pages"].values()):
                         self.auto_once()
                 except Exception:  # noqa: BLE001
                     pass

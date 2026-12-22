@@ -18,9 +18,13 @@ def main():
     if args and args[0] not in ("--web", "--browser", "--tray"):
         from run import main as cli
         from scout.paths import data_dir, ensure_user_files
+        from scout import license as lic
         ensure_user_files()
         if sys.stdout is None:          # bản .exe dạng cửa sổ không có màn hình đen → ghi ra file
             sys.stdout = sys.stderr = open(data_dir() / "cli.log", "a", encoding="utf-8")  # noqa: SIM115
+        if not lic.active():
+            print("Chưa có mã kích hoạt còn hạn – mở app để nhập mã. Mã máy:", lic.machine_code())
+            sys.exit(3)
         sys.exit(cli(args))
     try:
         if args and args[0] in ("--web", "--browser"):

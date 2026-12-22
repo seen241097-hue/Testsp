@@ -13,6 +13,7 @@ import time
 import traceback
 from pathlib import Path
 
+from .. import license
 from ..util import fmt_vn, now_vn
 from . import content as content_mod
 from .graph import Graph, GraphError, messenger_link
@@ -264,6 +265,8 @@ class Poster:
     # ---------------- đăng
     def paused(self) -> bool:
         """Tạm dừng MỌI việc đăng (vd tài khoản Facebook bị hạn chế): không đăng, không hẹn, không Story."""
+        if not license.active():                 # bản khách hết hạn mã kích hoạt
+            return True
         S = self.store.data["settings"]
         until = float(S.get("paused_until") or 0)
         return bool(S.get("paused")) and (not until or time.time() < until)

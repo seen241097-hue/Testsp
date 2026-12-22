@@ -14,6 +14,7 @@ from pathlib import Path
 from ..facebook import service as fbs
 from ..facebook.graph import GraphError
 from ..paths import data_dir
+from .. import license
 from ..util import fmt_vn, now_vn
 from ..facebook.graph import BASE
 from .api import PRESETS, AdsAPI, session_transport
@@ -584,6 +585,8 @@ def start_alerts():
         last = 0.0
         while True:
             time.sleep(30)
+            if not license.active():
+                continue
             try:
                 run_schedules()
             except Exception as e:  # noqa: BLE001

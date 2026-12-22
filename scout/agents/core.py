@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..paths import data_dir
+from .. import license
 from ..util import fmt_vn, now_vn
 from .openai_client import OpenAIChat, OpenAIError
 
@@ -273,7 +274,8 @@ class Agent:
         def loop():
             while True:
                 try:
-                    self.tick()
+                    if license.active():
+                        self.tick()
                 except Exception:  # noqa: BLE001
                     pass
                 time.sleep(interval)

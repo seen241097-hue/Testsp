@@ -12,6 +12,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from . import edition
+
 SRC_ROOT = Path(__file__).resolve().parent.parent
 FROZEN = getattr(sys, "frozen", False)
 RES = Path(getattr(sys, "_MEIPASS", SRC_ROOT))
@@ -23,7 +25,7 @@ def data_dir() -> Path:
         d = Path(env)
     elif FROZEN:
         base = os.environ.get("APPDATA") or str(Path.home())
-        d = Path(base) / "ProductScout"
+        d = Path(base) / edition.data_folder()
     else:
         d = SRC_ROOT
     d.mkdir(parents=True, exist_ok=True)

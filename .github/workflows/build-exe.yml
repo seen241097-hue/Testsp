@@ -30,6 +30,20 @@ jobs:
           --add-data "assets;assets"  --collect-all pystray
           --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input" --collect-data tzdata --collect-all playwright
           app.py
+      - name: Đóng gói bản khách (khi đã gắn khoá kiểm tra)
+        id: khach
+        shell: pwsh
+        run: |
+          $n = python -c "import scout.license as l; print(len(l.PUBLIC_KEYS))"
+          if ($n -eq "0") { Write-Host "Chưa gắn khoá kiểm tra – bỏ qua bản khách"; exit 0 }
+          pyinstaller --noconfirm --clean --onefile --windowed --name MKT-TALLC-Khach --icon assets/icon.ico --add-data "assets;assets" --collect-all pystray --add-data "config.example.toml;." --add-data "sample_data;sample_data" --add-data "input;input" --collect-data tzdata --collect-all playwright app_khach.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:PRODUCT_SCOUT_DATA = "$env:RUNNER_TEMP\scout-khach"
+          Start-Process -FilePath .\dist\MKT-TALLC-Khach.exe -ArgumentList "--mode","sample","--sink","xlsx" -Wait
+          if (Test-Path "$env:PRODUCT_SCOUT_DATA\output\ket_qua.xlsx") { throw "Bản khách chạy được khi chưa có mã" }
+          $log = Get-Content -Encoding utf8 -Raw "$env:PRODUCT_SCOUT_DATA\cli.log"
+          Write-Host $log
+          if ($log -notmatch "[A-Z2-7]{4}-[A-Z2-7]{4}-[A-Z2-7]{2}") { throw "Bản khách không hiện mã máy" }
       - name: Thử khởi động .exe (chế độ dòng lệnh, dữ liệu minh họa)
         shell: pwsh
         run: |
@@ -51,12 +65,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MKT-TALLC-windows
-          path: dist/MKT-TALLC.exe
+          path: dist/*.exe
       - name: Đăng bản phát hành (mỗi lần cập nhật nhánh main)
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/MKT-TALLC.exe
+          files: dist/*.exe
           tag_name: v1.3.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           name: MKT-TALLC 1.3.${{ github.run_number }}
