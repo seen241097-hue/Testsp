@@ -112,6 +112,7 @@ class TestSearch(Base):
     def test_permission(self):
         self.assertEqual(auth.perm_for("/api/adlib"), "vid")
         self.assertEqual(auth.perm_for("/api/adlib/search"), "vid")
+        self.assertEqual(auth.perm_for("/api/adlib/key"), "vid")
 
 
 class TestQuota(unittest.TestCase):
@@ -246,6 +247,29 @@ class TestApi(Base):
         self.assertTrue(wait(lambda: not self.call("/api/adlib")[1]["running"]))
         r = self.call("/api/adlib")[1]
         self.assertEqual((r["keywords"], r["error"]), (["cũ"], None))
+
+    def test_save_key_from_ads_tab(self):
+        from scout.config import env_path
+        from scout.providers import serpapi
+        good = "ab12" * 16
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SERPAPI_API_KEY", None)
+            self.assertEqual(self.call("/api/adlib")[1]["serpapi_key"], "")
+            code, r = self.call("/api/adlib/key", {"key": "286f4733••••••••c406cd06"})     # chép dòng bị che
+            self.assertEqual(code, 400)
+            with mock.patch.object(serpapi, "_get", side_effect=serpapi.BadKey("Khoá SerpApi không đúng")):
+                self.assertEqual(self.call("/api/adlib/key", {"key": good})[0], 400)
+            self.assertNotIn("SERPAPI_API_KEY", os.environ)                                # sai → không lưu
+            with mock.patch.object(serpapi, "_get", return_value={"total_searches_left": 250, "searches_per_month": 250}):
+                code, r = self.call("/api/adlib/key", {"key": f" {good}\n"})
+            self.assertEqual((code, r["quota"]["left"]), (200, 250))
+            self.assertEqual(os.environ["SERPAPI_API_KEY"], good)
+            self.assertIn("SERPAPI_API_KEY", env_path().read_text(encoding="utf-8"))
+            got = self.call("/api/adlib")[1]
+            self.assertEqual(got["serpapi_key"], "••••ab12")
+            self.assertNotIn(good, json.dumps(got))
+            with mock.patch.object(serpapi, "_get", side_effect=apify.NoRetry("mạng")):    # mất mạng → vẫn lưu
+                self.assertEqual(self.call("/api/adlib/key", {"key": good})[1]["quota"], {})
 
     def test_missing_serpapi_key(self):
         with mock.patch.dict(os.environ):

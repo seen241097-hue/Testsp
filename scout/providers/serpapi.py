@@ -20,10 +20,14 @@ MAX_PAGES = 4
 _MEDIA = {"video": "video", "image": "image_and_meme"}
 
 
+class BadKey(NoRetry):
+    """Khoá sai (khác với hết lượt hay lỗi mạng)."""
+
+
 def key() -> str:
     k = (os.environ.get("SERPAPI_API_KEY") or "").strip()
     if not k:
-        raise NoRetry("Chưa có khoá SerpApi – vào Cài đặt để nhập")
+        raise NoRetry("Chưa có khoá SerpApi – dán vào ô khoá ở mục Tìm quảng cáo")
     return k
 
 
@@ -31,14 +35,14 @@ def _error(code: int, msg: str) -> NoRetry:
     if re.search(r"run out of searches", msg, re.I):
         return NoRetry("SerpApi đã hết hạn mức lượt tìm tháng này – chờ kỳ mới hoặc nâng gói tại serpapi.com")
     if code == 401 or re.search(r"invalid api key", msg, re.I):
-        return NoRetry("Khoá SerpApi không đúng – vào Cài đặt nhập lại (lấy tại serpapi.com → Api Key)")
+        return BadKey("Khoá SerpApi không đúng – vào serpapi.com → Api Key, bấm nút chép rồi dán lại")
     if code == 429:
         return NoRetry("SerpApi báo tìm quá nhanh (gói miễn phí giới hạn số lượt mỗi giờ) – đợi một lúc rồi thử lại")
     return NoRetry(f"SerpApi báo lỗi{f' {code}' if code else ''}: {msg[:200] or 'không rõ'}")
 
 
-def _get(path: str, timeout: int = 90, **params) -> dict:
-    url = f"{BASE}/{path}?" + urllib.parse.urlencode({**params, "api_key": key()})
+def _get(path: str, timeout: int = 90, api_key: str = "", **params) -> dict:
+    url = f"{BASE}/{path}?" + urllib.parse.urlencode({**params, "api_key": api_key or key()})
     try:
         with urllib.request.urlopen(urllib.request.Request(url), timeout=timeout) as r:
             data = json.loads(r.read().decode("utf-8"))
@@ -54,13 +58,15 @@ def _get(path: str, timeout: int = 90, **params) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def quota() -> dict:
-    """{"left": …, "total": …} hoặc {} nếu không hỏi được."""
+def quota(api_key: str = "") -> dict:
+    """{"left": …, "total": …} hoặc {} nếu không hỏi được. Khoá sai → BadKey khi truyền api_key (lúc lưu khoá)."""
     try:
-        d = _get("account.json", timeout=15)
+        d = _get("account.json", timeout=15, api_key=api_key)
         left = d.get("total_searches_left", d.get("plan_searches_left"))
         return {} if left is None else {"left": int(left), "total": int(d.get("searches_per_month") or 0)}
-    except (NoRetry, TypeError, ValueError):
+    except (NoRetry, TypeError, ValueError) as e:
+        if api_key and isinstance(e, BadKey):
+            raise
         return {}
 
 

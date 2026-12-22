@@ -609,3 +609,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Mỗi 30 quảng cáo của một từ khóa = 1 lượt tìm. Sau mỗi lần quét app hiện số lượt còn lại.
 - Hết lượt, sai khoá: app báo rõ bằng tiếng Việt. Quét nhiều từ khóa mà hết lượt giữa chừng thì giữ kết quả đã lấy.
 - Gỡ kiểu "mở Chrome riêng" của v1.3.111 vì bị Facebook chặn. Cách quét bằng Apify vẫn giữ.
+
+## v1.3.113 – Gắn khoá SerpApi ngay trong mục Tìm quảng cáo
+- Mục Tìm quảng cáo có ô **Khoá SerpApi**: nhân viên tự dán khoá của mình, chỉ cần quyền "Tìm video · Tìm quảng cáo Facebook", không cần quyền Cài đặt.
+- Bấm Lưu khoá là app kiểm tra luôn (không tốn lượt) và báo số lượt còn lại; khoá sai thì không lưu.

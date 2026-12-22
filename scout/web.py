@@ -259,7 +259,7 @@ def _adlib_payload() -> dict:
     with LLOCK:
         st = {k: LSTATE[k] for k in ("running", "msg", "error")}
         st["elapsed"] = int(time.monotonic() - LSTATE["started"]) if LSTATE["running"] else None
-    return dict(adlibrary.load_cache(), **st)
+    return dict(adlibrary.load_cache(), serpapi_key=_mask(os.environ.get("SERPAPI_API_KEY")), **st)
 
 
 # ---------------------------------------------------------------- 2 agent (ChatGPT)
@@ -681,7 +681,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": "Nhập từ khóa trước đã"})
             source = "apify" if body.get("source") == "apify" else "serpapi"
             if source == "serpapi" and not os.environ.get("SERPAPI_API_KEY"):
-                return self._send(400, {"error": "Chưa có khoá SerpApi – vào Cài đặt để nhập (đăng ký miễn phí tại serpapi.com)"})
+                return self._send(400, {"error": "Chưa có khoá SerpApi – dán vào ô Khoá SerpApi ngay trong mục này (đăng ký miễn phí tại serpapi.com)"})
             if source == "apify" and not os.environ.get("APIFY_TOKEN"):
                 return self._send(400, {"error": "Chưa có Apify token – vào Cài đặt để nhập"})
             try:
@@ -699,6 +699,17 @@ class Handler(BaseHTTPRequestHandler):
                 LCANCEL.clear()
             threading.Thread(target=_adlib_job, args=(params,), daemon=True).start()
             return self._send(202, {"ok": True})
+        if self.path == "/api/adlib/key":               # nhân viên có quyền "vid" tự gắn khoá, không cần quyền Cài đặt
+            from .providers import serpapi
+            k = str(body.get("key") or "").strip()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", k):
+                return self._send(400, {"error": "Khoá chưa đủ hoặc sai – ở serpapi.com → Api Key, bấm nút chép (đừng bôi đen dòng bị che) rồi dán lại"})
+            try:
+                q = serpapi.quota(k)
+            except serpapi.BadKey as e:
+                return self._send(400, {"error": str(e)})
+            save_env({"SERPAPI_API_KEY": k})
+            return self._send(200, {"ok": True, "quota": q, "serpapi_key": _mask(k)})
         if self.path == "/api/adlib/cancel":
             LCANCEL.set()
             return self._send(200, {"ok": True})
@@ -1982,6 +1993,11 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <span class="flab">Số quảng cáo / từ khóa</span><select id="lblm" class="sm"></select>
    <a id="lbopen" style="color:var(--acc);cursor:pointer;font-size:13px" title="Xem trực tiếp trên trang của Facebook, không tốn tín dụng Apify">Mở Thư viện quảng cáo ↗ (miễn phí)</a>
   </div>
+  <div class="frow" id="lbkrow"><span class="flab">Khoá SerpApi</span><span class="muted" id="lbkst" style="font-size:13px"></span>
+   <a id="lbkch" class="hide" style="color:var(--acc);cursor:pointer;font-size:13px">Đổi khoá</a>
+   <span id="lbkbox" style="display:contents"><input id="lbkey" type="password" autocomplete="off" placeholder="Dán khoá vào đây" style="width:300px;margin:0">
+   <button id="lbksave" style="width:auto;margin:0;padding:8px 16px">Lưu khoá</button>
+   <a href="https://serpapi.com/manage-api-key" target="_blank" rel="noopener noreferrer" style="font-size:13px">Lấy khoá miễn phí ↗</a></span></div>
   <div class="muted" id="lbmsg" style="margin-top:8px"></div>
  </section>
  <section class="card" style="margin-top:16px">
@@ -2832,8 +2848,18 @@ function lbRender(){const all=LB.r.ads||[];
     <div class="lba"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Xem trên Facebook ↗</a>${a.link?`<a href="${esc(a.link)}" target="_blank" rel="noopener noreferrer" title="${esc(a.link)}">${esc(a.cta||"Trang bán")} ↗</a>`:""}${a.text?`<a onclick="lbCopy('${esc(a.id)}',this)">Chép lời</a>`:""}</div></div></div>`).join("")}
 window.lbCopy=async(id,el)=>{const a=(LB.r.ads||[]).find(x=>x.id===id);if(!a)return;
   try{await navigator.clipboard.writeText(a.text);el.textContent="Đã chép ✓"}catch(e){el.textContent="Không chép được"}setTimeout(()=>el.textContent="Chép lời",1500)};
+function lbKey(edit){const has=!!LB.r.serpapi_key,open=!has||edit;if(edit!=null)LB.kedit=edit;
+  $("lbkrow").classList.toggle("hide",$("lbsrc").value!=="serpapi");$("lbkst").textContent=has?`đã lưu ${LB.r.serpapi_key}`:"chưa có";
+  $("lbkbox").style.display=(open||LB.kedit)?"contents":"none";$("lbkch").classList.toggle("hide",!has);$("lbkch").textContent=LB.kedit?"Thôi":"Đổi khoá"}
+$("lbkch").onclick=()=>{$("lbkey").value="";lbKey(!LB.kedit)};
+$("lbksave").onclick=async()=>{const k=$("lbkey").value.trim();if(!k){alert("Dán khoá vào ô trước đã");return}
+  $("lbksave").disabled=true;let r,j;try{r=await post("/api/adlib/key",{key:k});j=await r.json()}catch(e){alert("Không lưu được, thử lại");return}finally{$("lbksave").disabled=false}
+  if(!r.ok){alert(j.error);return}
+  $("lbkey").value="";LB.q=j.quota;LB.kedit=false;await lbLoad();
+  alert(j.quota.left!=null?`Đã lưu khoá. Còn ${j.quota.left}${j.quota.total?"/"+j.quota.total:""} lượt tìm.`:"Đã lưu khoá, nhưng chưa hỏi được SerpApi để kiểm tra. Quét thử một từ khóa để biết khoá có đúng không.")};
+$("lbkey").addEventListener("keydown",e=>{if(e.key==="Enter"&&!$("lbksave").disabled)$("lbksave").click()});
 async function lbLoad(){let r;try{const x=await fetch("/api/adlib");if(!x.ok)return;r=await x.json()}catch(e){return}
-  const seq=(r.searched_at||"")+(r.keywords||[]).join()+(r.ads||[]).length;LB.r=r;
+  const seq=(r.searched_at||"")+(r.keywords||[]).join()+(r.ads||[]).length;if(LB.q)r.quota=LB.q;LB.r=r;lbKey();
   if(r.keywords&&!$("lbkw").value&&!r.running)$("lbkw").value=r.keywords.join(", ");
   $("lbwhen").textContent=r.searched_at?`Quét "${r.keywords.join(", ")}" lúc ${r.searched_at}`:"";
   $("lbgo").disabled=!!r.running;$("lbgo").textContent=r.running?"Đang quét…":"Quét quảng cáo";$("lbstop").classList.toggle("hide",!r.running);
@@ -2844,7 +2870,7 @@ async function lbLoad(){let r;try{const x=await fetch("/api/adlib");if(!x.ok)ret
 for(const [g,k] of [["lbsort","sort"],["lbmin","min"]]){const box=document.querySelector(`.chips[data-g="${g}"]`);
   box.addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;box.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));LB[k]=k==="min"?+b.dataset.v:b.dataset.v;lbRender()})}
 $("lbgo").onclick=async()=>{const kw=$("lbkw").value.trim();if(!kw){alert("Nhập từ khóa trước đã");return}
-  $("lbgo").disabled=true;const r=await post("/api/adlib/search",{keyword:kw,source:$("lbsrc").value,country:$("lbct").value,media:$("lbmd").value,active:$("lbac").value,limit:+$("lblm").value});
+  $("lbgo").disabled=true;LB.q=null;const r=await post("/api/adlib/search",{keyword:kw,source:$("lbsrc").value,country:$("lbct").value,media:$("lbmd").value,active:$("lbac").value,limit:+$("lblm").value});
   if(!r.ok){$("lbgo").disabled=false;alert((await r.json()).error);return}lbLoad()};
 const lbLimits=()=>{const sp=$("lbsrc").value==="serpapi";$("lblm").innerHTML=(sp?[[30,"30 (1 lượt)"],[60,"60 (2 lượt)"],[90,"90 (3 lượt)"]]:[[20,"20"],[50,"50"],[100,"100"]]).map(([v,t])=>`<option value="${v}">${t}</option>`).join("")};
 try{$("lbsrc").value=localStorage.getItem("lb_src")==="apify"?"apify":"serpapi"}catch(e){}lbLimits();
