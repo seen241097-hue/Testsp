@@ -73,7 +73,7 @@ class Base(unittest.TestCase):
 
 class TestSearch(Base):
     def test_search_ranks_and_dedupes(self):
-        r = al.search({}, ["túi tote canvas"], limit=20)              # config cũ không có mục facebook_ads
+        r = al.search({}, ["túi tote canvas"], limit=20, source="apify")              # config cũ không có mục facebook_ads
         actor, inp = self.calls[0]
         self.assertEqual((actor, inp["limitPerSource"]), (al.DEFAULT_ACTOR, 20))
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(inp["urls"][0]["url"]).query)
@@ -101,9 +101,9 @@ class TestSearch(Base):
     def test_unreadable_result_is_error_not_empty(self):
         apify.run_actor = lambda *a, **k: [{"error": "blocked"}]
         with self.assertRaisesRegex(RuntimeError, "blocked"):
-            al.search({}, ["túi"])
+            al.search({}, ["túi"], source="apify")
         apify.run_actor = lambda *a, **k: []
-        self.assertEqual(al.search({}, ["túi"])["ads"], [])
+        self.assertEqual(al.search({}, ["túi"], source="apify")["ads"], [])
 
     def test_split_keywords(self):
         self.assertEqual(al.split_keywords(" túi  tote, Túi tote ;balo,"), ["túi tote", "balo"])
@@ -139,6 +139,70 @@ class TestQuota(unittest.TestCase):
         self.assertIn("hết hạn mức", self.run_with(None))
 
 
+class TestSerpApi(Base):
+    """SerpApi: phân trang, tính lượt, hết lượt, không lộ khoá."""
+
+    def setUp(self):
+        super().setUp()
+        self.reqs, self.fail = [], {}
+        for p in (mock.patch.dict(os.environ, SERPAPI_API_KEY="BIMAT123"), mock.patch("urllib.request.urlopen", self.opener)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def opener(self, req, timeout=0):
+        u = urllib.parse.urlsplit(req.full_url)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if u.path == "/account.json":
+            return io.BytesIO(b'{"searches_per_month":250,"total_searches_left":247}')
+        self.reqs.append(q)
+        if q["q"] in self.fail:
+            code, msg = self.fail[q["q"]]
+            raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(json.dumps({"error": msg}).encode()))
+        if q["q"] == "trống":
+            return io.BytesIO(json.dumps({"error": "Meta Ad Library hasn't returned any results for this query."}).encode())
+        n = int(q.get("next_page_token", 0))
+        ads = [{"ad_archive_id": str(70000 + n * 30 + i), "page_id": str(i), "page_name": f"Shop {i}", "body": f"túi đeo chéo {n}-{i}",
+                "title": "Sale", "call_to_action": "Mua ngay", "link_url": "https://shop.example/x", "start_date": "2026-10-01",
+                "publisher_platforms": ["facebook"], "videos": [{"video_hd": "https://v.example/1.mp4",
+                "video_preview_image": "https://v.example/1.jpg"}]} for i in range(30)]
+        return io.BytesIO(json.dumps({"ads": ads, "serpapi_pagination": {"next_page_token": str(n + 1)}}).encode())
+
+    def test_pages_and_mapping(self):
+        r = al.search({}, ["túi đeo chéo"], limit=60, media="image")
+        self.assertEqual(len(self.reqs), 2)                             # 60 quảng cáo = 2 lượt
+        self.assertEqual((self.reqs[0]["engine"], self.reqs[0]["country"], self.reqs[0]["media_type"]),
+                         ("meta_ad_library", "VN", "image_and_meme"))
+        self.assertEqual((len(r["ads"]), r["quota"]), (60, {"left": 247, "total": 250}))
+        a = r["ads"][0]
+        self.assertEqual((a["start"], a["cta"], a["link"], a["video"], a["image"], a["active"], a["title"]),
+                         ("01/10/2026", "Mua ngay", "https://shop.example/x", "https://v.example/1.mp4", "https://v.example/1.jpg", True, "Sale"))
+        self.assertIn("đúng từ khóa", a["why"])
+
+    def test_default_30_is_one_search(self):
+        al.search({}, ["túi"], limit=30)
+        self.assertEqual(len(self.reqs), 1)
+
+    def test_inactive_flag(self):
+        self.assertFalse(al.search({}, ["túi"], limit=30, active="all")["ads"][0]["active"])
+
+    def test_no_results(self):
+        self.assertEqual(al.search({}, ["trống"])["ads"], [])
+
+    def test_errors_are_clear_and_hide_key(self):
+        for code, msg, want in ((429, "Your account has run out of searches.", "hết hạn mức"), (401, "Invalid API key.", "không đúng"),
+                                (500, "", "báo lỗi 500")):
+            self.fail = {"túi": (code, msg)}
+            with self.assertRaisesRegex(apify.NoRetry, want) as c:
+                al.search({}, ["túi"])
+            self.assertNotIn("BIMAT", str(c.exception))
+
+    def test_second_keyword_fails_keeps_first(self):
+        self.fail = {"balo": (429, "Your account has run out of searches.")}
+        r = al.search({}, ["túi", "balo"], limit=30)
+        self.assertEqual(len(r["ads"]), 30)
+        self.assertIn("balo", r["note"])
+
+
 class TestApi(Base):
     def setUp(self):
         super().setUp()
@@ -170,7 +234,7 @@ class TestApi(Base):
         self.assertEqual(self.calls[0][1]["limitPerSource"], al.MIN_LIMIT)
 
     def test_cancel_keeps_old_result_and_blocks_second_run(self):
-        al.search({}, ["cũ"])
+        al.search({}, ["cũ"], source="apify")
 
         def slow(*a, **k):
             web.LCANCEL.wait(10)
@@ -182,6 +246,13 @@ class TestApi(Base):
         self.assertTrue(wait(lambda: not self.call("/api/adlib")[1]["running"]))
         r = self.call("/api/adlib")[1]
         self.assertEqual((r["keywords"], r["error"]), (["cũ"], None))
+
+    def test_missing_serpapi_key(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SERPAPI_API_KEY", None)
+            code, r = self.call("/api/adlib/search", {"keyword": "túi"})
+        self.assertEqual(code, 400)
+        self.assertIn("SerpApi", r["error"])
 
     def test_missing_token(self):
         os.environ.pop("APIFY_TOKEN")

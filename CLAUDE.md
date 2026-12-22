@@ -1,7 +1,7 @@
 # MKT-TALLC – notes for Claude Code
 
 The owner (Vietnamese, non-developer, marketing team lead) talks in Vietnamese. **Always answer in Vietnamese**, plain words,
-no code in replies unless asked. They test by installing the released `.exe`, not by running code.
+no code in replies unless asked. Address the owner as "đại ka" and call yourself "tiểu đệ" (owner's request). They test by installing the released `.exe`, not by running code.
 
 ## What this is
 Desktop app for a marketing team selling bags (brands ZOBAGO, BNstore, Túi Xinh…). Python **stdlib** web UI
@@ -42,8 +42,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - Others: `videosearch.py` + `imagesearch.py` (TikTok/Douyin search, by image via Gemini), `downloader.py` (snaptik/fdown),
   `adlibrary.py` (tab Tìm quảng cáo: public FB Ad Library by keyword via Apify `curious_coder/facebook-ads-library-scraper`,
   `/api/adlib*`, permission `vid`; not yet tried live – actor needs ≥10 results and may return ~30 more than asked;
-  free source `adlib_browser.py` (v1.3.111, default): visible Chrome, blank not-logged-in context, reads page JSON; on any
-  block/login/CAPTCHA it stops and rests 12h – never add evasion; also not tried live),
+  default source SerpApi `providers/serpapi.py` (v1.3.112, `SERPAPI_API_KEY`, 30 ads = 1 search, 250 free/month; not tried
+  live). A local-browser scan was tried in v1.3.111, Facebook answered 403 at once → removed; don't rebuild or evade),
   `sourcing1688.py`, `imageedit.py` (Vercel/Muse/Gemini), `assistant.py`, `inbox.py`, `secretstore.py` (DPAPI).
 - `teamkeys.py` – main vs staff Google service account, accounts-tab protection, slim config export + export log
   (fingerprints only), key rotation. Export/rotation is owner-only (`_not_owner`). Secrets at rest go through

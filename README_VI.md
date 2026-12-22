@@ -603,3 +603,9 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Tìm quảng cáo → **Cách quét: Miễn phí – mở Chrome riêng** (mặc định): app mở một cửa sổ Chrome riêng, không đăng nhập Facebook, tự cuộn đọc Thư viện quảng cáo rồi chấm điểm như trước. Không tốn tín dụng Apify. Tối đa 100 quảng cáo mỗi từ khóa.
 - Facebook chặn, đòi đăng nhập hoặc hiện CAPTCHA thì app dừng và nghỉ 12 giờ, không tìm cách vượt.
 - Cách quét bằng Apify vẫn giữ, chọn lại bất cứ lúc nào.
+
+## v1.3.112 – Tìm quảng cáo Facebook bằng SerpApi (có gói miễn phí)
+- Tìm quảng cáo → **Cách quét: SerpApi – có lượt miễn phí** (mặc định). Nhập khoá ở Cài đặt → SerpApi API key (đăng ký miễn phí tại serpapi.com). Khoá được mã hoá trên máy như các khoá khác.
+- Mỗi 30 quảng cáo của một từ khóa = 1 lượt tìm. Sau mỗi lần quét app hiện số lượt còn lại.
+- Hết lượt, sai khoá: app báo rõ bằng tiếng Việt. Quét nhiều từ khóa mà hết lượt giữa chừng thì giữ kết quả đã lấy.
+- Gỡ kiểu "mở Chrome riêng" của v1.3.111 vì bị Facebook chặn. Cách quét bằng Apify vẫn giữ.

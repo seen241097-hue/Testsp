@@ -370,7 +370,7 @@ def _settings_status():
         except (OSError, json.JSONDecodeError):
             pass
     return {
-        "apify": _mask(os.environ.get("APIFY_TOKEN")), "ai": _mask(os.environ.get("ANTHROPIC_API_KEY")),
+        "serpapi": _mask(os.environ.get("SERPAPI_API_KEY")), "apify": _mask(os.environ.get("APIFY_TOKEN")), "ai": _mask(os.environ.get("ANTHROPIC_API_KEY")),
         "gemini": _mask(os.environ.get("GEMINI_API_KEY")), "openai": _mask(os.environ.get("OPENAI_API_KEY")),
         "muse": _mask(os.environ.get("META_API_KEY")), "caption_ai": os.environ.get("CAPTION_AI", "auto"), "vercel": _mask(os.environ.get("AI_GATEWAY_API_KEY")),
         "vercel_img": os.environ.get("VERCEL_IMG_MODEL", ""), "vercel_check": os.environ.get("VERCEL_CHECK_MODEL", ""),
@@ -679,7 +679,9 @@ class Handler(BaseHTTPRequestHandler):
             kws = adlibrary.split_keywords(body.get("keyword"))
             if not kws:
                 return self._send(400, {"error": "Nhập từ khóa trước đã"})
-            source = "apify" if body.get("source") == "apify" else "free"
+            source = "apify" if body.get("source") == "apify" else "serpapi"
+            if source == "serpapi" and not os.environ.get("SERPAPI_API_KEY"):
+                return self._send(400, {"error": "Chưa có khoá SerpApi – vào Cài đặt để nhập (đăng ký miễn phí tại serpapi.com)"})
             if source == "apify" and not os.environ.get("APIFY_TOKEN"):
                 return self._send(400, {"error": "Chưa có Apify token – vào Cài đặt để nhập"})
             try:
@@ -1539,7 +1541,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _save_settings(self, body):
         values = {
-            "APIFY_TOKEN": body.get("apify"), "ANTHROPIC_API_KEY": body.get("ai"),
+            "SERPAPI_API_KEY": body.get("serpapi"), "APIFY_TOKEN": body.get("apify"), "ANTHROPIC_API_KEY": body.get("ai"),
             "GEMINI_API_KEY": body.get("gemini"), "OPENAI_API_KEY": body.get("openai"),
             "META_API_KEY": body.get("muse"), "CAPTION_AI": body.get("caption_ai"), "AI_GATEWAY_API_KEY": body.get("vercel"),
             "VERCEL_IMG_MODEL": body.get("vercel_img"), "VERCEL_CHECK_MODEL": body.get("vercel_check"), "OPENAI_MODEL": body.get("openai_model"), "SCOUT_AI_PROVIDER": body.get("ai_provider"),
@@ -1564,7 +1566,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "settings": _settings_status()})
 
 
-SHARED_KEYS = ["APIFY_TOKEN", "GEMINI_API_KEY", "CAPTION_AI", "META_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_IMG_MODEL", "VERCEL_CHECK_MODEL", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
+SHARED_KEYS = ["APIFY_TOKEN", "SERPAPI_API_KEY", "GEMINI_API_KEY", "CAPTION_AI", "META_API_KEY", "AI_GATEWAY_API_KEY", "VERCEL_IMG_MODEL", "VERCEL_CHECK_MODEL", "OPENAI_API_KEY", "OPENAI_MODEL", "ANTHROPIC_API_KEY", "SCOUT_AI_PROVIDER", "GOOGLE_SHEET_ID", "SCOUT_SINK"]
 
 
 def export_config(include: list[str] | None = None) -> dict:
@@ -1973,11 +1975,11 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <button id="lbgo" style="width:auto;margin:0;padding:9px 22px">Quét quảng cáo</button>
    <button id="lbstop" class="ghost hide" style="width:auto;margin:0;padding:9px 16px">Dừng</button></div>
   <div class="frow">
-   <span class="flab">Cách quét</span><select id="lbsrc" class="sm"><option value="free">Miễn phí – mở Chrome riêng</option><option value="apify">Apify – tốn tín dụng</option></select>
+   <span class="flab">Cách quét</span><select id="lbsrc" class="sm"><option value="serpapi">SerpApi – có lượt miễn phí</option><option value="apify">Apify – tốn tín dụng</option></select>
    <span class="flab">Chạy tại</span><select id="lbct" class="sm"><option value="VN">Việt Nam</option><option value="TH">Thái Lan</option><option value="PH">Philippines</option><option value="MY">Malaysia</option><option value="ID">Indonesia</option><option value="US">Mỹ</option><option value="ALL">Mọi nước</option></select>
    <span class="flab">Loại</span><select id="lbmd" class="sm"><option value="all">Video + ảnh</option><option value="video">Chỉ video</option><option value="image">Chỉ ảnh</option></select>
    <span class="flab">Trạng thái</span><select id="lbac" class="sm"><option value="active">Đang chạy</option><option value="all">Cả quảng cáo đã tắt</option></select>
-   <span class="flab">Số quảng cáo / từ khóa</span><select id="lblm" class="sm"><option>20</option><option selected>50</option><option>100</option></select>
+   <span class="flab">Số quảng cáo / từ khóa</span><select id="lblm" class="sm"></select>
    <a id="lbopen" style="color:var(--acc);cursor:pointer;font-size:13px" title="Xem trực tiếp trên trang của Facebook, không tốn tín dụng Apify">Mở Thư viện quảng cáo ↗ (miễn phí)</a>
   </div>
   <div class="muted" id="lbmsg" style="margin-top:8px"></div>
@@ -2489,6 +2491,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
 <section class="card">
   <h2>Khóa truy cập</h2>
   <label>Apify API token <span class="muted" id="s_apify"></span></label><input id="apify" type="password" placeholder="apify_api_…" autocomplete="off">
+  <label>SerpApi API key – tìm quảng cáo Facebook, <b>có gói miễn phí</b> <span class="muted" id="s_serpapi"></span></label><input id="serpapi" type="password" placeholder="Đăng ký tại serpapi.com → Api Key" autocomplete="off">
   <label>Google Gemini API key – AI nhận diện sản phẩm, <b>miễn phí</b> <span class="muted" id="s_gem"></span></label><input id="gem" type="password" placeholder="AIza…" autocomplete="off">
   <label>Vercel AI Gateway – <b>chỉnh ảnh + kiểm tra ảnh</b> (ưu tiên dùng nếu có) <span class="muted" id="s_vercel"></span></label><input id="vercel" type="password" placeholder="Khóa vck_… từ vercel.com → AI Gateway → API Keys" autocomplete="off">
   <div class="frow" style="margin-top:6px"><div style="flex:1"><label style="margin-top:0">Mô hình chỉnh ảnh (Vercel)</label><select id="vercel_img">
@@ -2621,6 +2624,7 @@ document.querySelectorAll("[data-nav]").forEach(a=>a.onclick=e=>{e.preventDefaul
 $("chname2").onclick=e=>{e.preventDefault();$("uname").value=S.user||"";$("namebox").classList.remove("hide")};
 function showSettings(s){S=s;
   $("s_apify").textContent=s.apify?`(đã lưu ${s.apify})`:"(chưa có)";$("s_ai").textContent=s.ai?`(đã lưu ${s.ai})`:"(chưa có)";
+  $("s_serpapi").textContent=s.serpapi?`(đã lưu ${s.serpapi})`:"(chưa có)";
   $("s_gem").textContent=s.gemini?`(đã lưu ${s.gemini})`:"(chưa có)";$("s_oai").textContent=s.openai?`(đã lưu ${s.openai})`:"(chưa có)";$("s_muse").textContent=s.muse?`(đã lưu ${s.muse})`:"(chưa có)";$("s_vercel").textContent=s.vercel?`(đã lưu ${s.vercel})`:"(chưa có)";$("vercel_img").value=s.vercel_img||"meta/muse-image-1.0";$("vercel_check").value=s.vercel_check||"anthropic/claude-haiku-5.5";$("oaim").value=s.openai_model||"";$("aiprov").value=s.ai_provider||"auto";$("capai").value=s.caption_ai||"auto";
   $("sheet").value=s.sheet_id||"";$("s_sa").innerHTML=s.sa_email?`Đã lưu. Chia sẻ Google Sheets cho: <b>${esc(s.sa_email)}</b>`:"Chưa có file service account.";
   if(s.sink)$("s_sink").value=s.sink;$("ddir").textContent=s.data_dir;
@@ -2641,11 +2645,11 @@ fetch("/api/config").then(r=>r.json()).then(c=>{
   if(!c.settings.apify&&c.run.mode!=="sample")$("mode").value="sample";
 });
 $("save").onclick=async()=>{
-  const b={apify:$("apify").value,ai:$("ai").value,gemini:$("gem").value,muse:$("muse").value,vercel:$("vercel").value,vercel_img:$("vercel_img").value,vercel_check:$("vercel_check").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,caption_ai:$("capai").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
+  const b={apify:$("apify").value,serpapi:$("serpapi").value,ai:$("ai").value,gemini:$("gem").value,muse:$("muse").value,vercel:$("vercel").value,vercel_img:$("vercel_img").value,vercel_check:$("vercel_check").value,openai:$("oai").value,openai_model:$("oaim").value,ai_provider:$("aiprov").value,caption_ai:$("capai").value,sheet_id:$("sheet").value,sink:$("s_sink").value};
   const f=$("sa").files[0];if(f)b.sa_json=await f.text();
   const r=await post("/api/settings",b);const j=await r.json();
   if(!r.ok){$("saved").innerHTML=`<span class="LỖI">${esc(j.error)}</span>`;return}
-  $("apify").value="";$("ai").value="";$("gem").value="";$("oai").value="";$("sa").value="";showSettings(j.settings);$("sink").value=$("s_sink").value;
+  $("apify").value="";$("serpapi").value="";$("ai").value="";$("gem").value="";$("oai").value="";$("sa").value="";showSettings(j.settings);$("sink").value=$("s_sink").value;
   if(j.settings.apify)$("mode").value="auto";$("saved").textContent="Đã lưu.";
 };
 $("openf").onclick=()=>post("/api/open-folder");
@@ -2833,8 +2837,8 @@ async function lbLoad(){let r;try{const x=await fetch("/api/adlib");if(!x.ok)ret
   if(r.keywords&&!$("lbkw").value&&!r.running)$("lbkw").value=r.keywords.join(", ");
   $("lbwhen").textContent=r.searched_at?`Quét "${r.keywords.join(", ")}" lúc ${r.searched_at}`:"";
   $("lbgo").disabled=!!r.running;$("lbgo").textContent=r.running?"Đang quét…":"Quét quảng cáo";$("lbstop").classList.toggle("hide",!r.running);
-  $("lbmsg").innerHTML=r.running?`<b>Thư viện quảng cáo: ${esc(r.msg)}</b> – thường 1–5 phút, có thể chuyển sang tab khác trong lúc chờ`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>${/hết hạn mức/.test(r.error)?` <a style="color:var(--acc);cursor:pointer" onclick="$('lbopen').click()">Hoặc đổi Cách quét sang Miễn phí, hay xem trực tiếp trên Thư viện quảng cáo ↗</a>`:""}`:
-    (r.msg?esc(r.msg)+". ":"")+($("lbsrc").value==="apify"?"Mỗi lần quét dùng tín dụng Apify, tính theo số quảng cáo lấy về. App đọc trang công khai của Facebook, không dùng tài khoản Facebook của bạn.":"Miễn phí: app mở một cửa sổ Chrome riêng, không đăng nhập Facebook, tự cuộn đọc rồi tự đóng – đừng đóng cửa sổ đó khi đang quét. Facebook có thể chặn việc quét tự động; khi bị chặn app sẽ dừng và nghỉ 12 giờ. Nên quét vừa phải.");
+  $("lbmsg").innerHTML=r.running?`<b>Thư viện quảng cáo: ${esc(r.msg)}</b> – thường 1–5 phút, có thể chuyển sang tab khác trong lúc chờ`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>${/hết hạn mức/.test(r.error)?` <a style="color:var(--acc);cursor:pointer" onclick="$('lbopen').click()">Hoặc đổi Cách quét, hay xem trực tiếp trên Thư viện quảng cáo ↗</a>`:""}`:
+    (r.msg?esc(r.msg)+". ":"")+(r.note?`<span class="LỖI">${esc(r.note)}</span><br>`:"")+(r.quota&&r.quota.left!=null?`SerpApi còn <b>${r.quota.left}${r.quota.total?"/"+r.quota.total:""}</b> lượt tìm. `:"")+($("lbsrc").value==="apify"?"Mỗi lần quét dùng tín dụng Apify, tính theo số quảng cáo lấy về. App đọc trang công khai của Facebook, không dùng tài khoản Facebook của bạn.":"Mỗi 30 quảng cáo của một từ khóa tốn 1 lượt SerpApi. Không dùng tài khoản Facebook của bạn.");
   if(seq!==LB.seq||!$("lbgrid").innerHTML){LB.seq=seq;lbRender()}
   if(r.running&&!LB.timer)LB.timer=setInterval(lbLoad,2500);if(!r.running){clearInterval(LB.timer);LB.timer=null}}
 for(const [g,k] of [["lbsort","sort"],["lbmin","min"]]){const box=document.querySelector(`.chips[data-g="${g}"]`);
@@ -2842,8 +2846,9 @@ for(const [g,k] of [["lbsort","sort"],["lbmin","min"]]){const box=document.query
 $("lbgo").onclick=async()=>{const kw=$("lbkw").value.trim();if(!kw){alert("Nhập từ khóa trước đã");return}
   $("lbgo").disabled=true;const r=await post("/api/adlib/search",{keyword:kw,source:$("lbsrc").value,country:$("lbct").value,media:$("lbmd").value,active:$("lbac").value,limit:+$("lblm").value});
   if(!r.ok){$("lbgo").disabled=false;alert((await r.json()).error);return}lbLoad()};
-try{$("lbsrc").value=localStorage.getItem("lb_src")||"free"}catch(e){}
-$("lbsrc").onchange=()=>{try{localStorage.setItem("lb_src",$("lbsrc").value)}catch(e){}LB.r.error=null;lbLoad()};
+const lbLimits=()=>{const sp=$("lbsrc").value==="serpapi";$("lblm").innerHTML=(sp?[[30,"30 (1 lượt)"],[60,"60 (2 lượt)"],[90,"90 (3 lượt)"]]:[[20,"20"],[50,"50"],[100,"100"]]).map(([v,t])=>`<option value="${v}">${t}</option>`).join("")};
+try{$("lbsrc").value=localStorage.getItem("lb_src")==="apify"?"apify":"serpapi"}catch(e){}lbLimits();
+$("lbsrc").onchange=()=>{try{localStorage.setItem("lb_src",$("lbsrc").value)}catch(e){}lbLimits();lbLoad()};
 $("lbstop").onclick=async()=>{await post("/api/adlib/cancel");$("lbmsg").textContent="Đang dừng…"};
 $("lbkw").addEventListener("keydown",e=>{if(e.key==="Enter"&&!$("lbgo").disabled)$("lbgo").click()});
 $("lbopen").onclick=()=>{const q=$("lbkw").value.split(/[,;]/)[0].trim();if(!q){alert("Nhập từ khóa trước đã");return}
