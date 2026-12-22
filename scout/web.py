@@ -2831,7 +2831,7 @@ async function lbLoad(){let r;try{const x=await fetch("/api/adlib");if(!x.ok)ret
   if(r.keywords&&!$("lbkw").value&&!r.running)$("lbkw").value=r.keywords.join(", ");
   $("lbwhen").textContent=r.searched_at?`Quét "${r.keywords.join(", ")}" lúc ${r.searched_at}`:"";
   $("lbgo").disabled=!!r.running;$("lbgo").textContent=r.running?"Đang quét…":"Quét quảng cáo";$("lbstop").classList.toggle("hide",!r.running);
-  $("lbmsg").innerHTML=r.running?`<b>Thư viện quảng cáo: ${esc(r.msg)}</b> – thường 1–5 phút, có thể chuyển sang tab khác trong lúc chờ`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>`:
+  $("lbmsg").innerHTML=r.running?`<b>Thư viện quảng cáo: ${esc(r.msg)}</b> – thường 1–5 phút, có thể chuyển sang tab khác trong lúc chờ`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>${/hết hạn mức/.test(r.error)?` <a style="color:var(--acc);cursor:pointer" onclick="$('lbopen').click()">Trong lúc chờ: xem miễn phí trên Thư viện quảng cáo ↗</a>`:""}`:
     (r.msg?esc(r.msg)+". ":"")+"Mỗi lần quét dùng tín dụng Apify, tính theo số quảng cáo lấy về. App đọc trang công khai của Facebook, không dùng tài khoản Facebook của bạn.";
   if(seq!==LB.seq||!$("lbgrid").innerHTML){LB.seq=seq;lbRender()}
   if(r.running&&!LB.timer)LB.timer=setInterval(lbLoad,2500);if(!r.running){clearInterval(LB.timer);LB.timer=null}}

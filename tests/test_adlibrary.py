@@ -1,4 +1,5 @@
 """Tab Tìm quảng cáo: đọc kết quả Thư viện quảng cáo Facebook, gộp mẫu trùng, chấm điểm, API."""
+import io
 import json
 import os
 import sys
@@ -10,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -110,6 +112,31 @@ class TestSearch(Base):
     def test_permission(self):
         self.assertEqual(auth.perm_for("/api/adlib"), "vid")
         self.assertEqual(auth.perm_for("/api/adlib/search"), "vid")
+
+
+class TestQuota(unittest.TestCase):
+    """Apify báo hết hạn mức tháng → câu tiếng Việt dễ hiểu, không thử lại."""
+    BODY = b'{"error":{"type":"platform-feature-disabled","message":"Monthly usage hard limit exceeded"}}'
+
+    def run_with(self, limits):
+        def opener(req, timeout=0):
+            if req.full_url.endswith("/users/me/limits") and limits is not None:
+                return io.BytesIO(json.dumps({"data": limits}).encode())
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, io.BytesIO(self.BODY))
+        with mock.patch.dict(os.environ, APIFY_TOKEN="t"), mock.patch("urllib.request.urlopen", opener):
+            with self.assertRaises(apify.QuotaExceeded) as c:
+                apify.run_actor("a/b", {})
+        return str(c.exception)
+
+    def test_message_with_reset_date(self):
+        m = self.run_with({"monthlyUsageCycle": {"endAt": "2027-01-04T23:59:59.999Z"},
+                           "limits": {"maxMonthlyUsageUsd": 5}, "current": {"monthlyUsageUsd": 5.012}})
+        self.assertIn("hết hạn mức tháng này (đã dùng 5.01/5.00 USD)", m)
+        self.assertIn("05/01/2027", m)                                  # giờ VN
+        self.assertNotIn("{", m)
+
+    def test_message_when_limits_unavailable(self):
+        self.assertIn("hết hạn mức", self.run_with(None))
 
 
 class TestApi(Base):

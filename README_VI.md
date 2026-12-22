@@ -594,3 +594,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Thêm Page mới không làm đổi giờ các Page cũ. Đổi khoảng giờ thì app chia lại, nhưng giữ các giờ bạn tự sửa.
 - Đổi giờ giữa ngày không làm dồn bài: giờ mới đã qua thì hôm nay vẫn theo giờ cũ, từ mai theo giờ mới.
 - Kiểu ngẫu nhiên vẫn giữ nguyên.
+
+## v1.3.110 – Báo rõ khi Apify hết hạn mức
+- Khi tài khoản Apify dùng hết hạn mức tháng, app báo bằng tiếng Việt kèm số tiền đã dùng và ngày làm mới (áp dụng cho Tìm quảng cáo, Tìm video, 1688, Shopee).
+- Tìm quảng cáo: có link xem miễn phí trên Thư viện quảng cáo của Facebook trong lúc chờ.

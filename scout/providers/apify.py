@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 
 from ..models import Listing, PriceTier, SourceOffer, Video, listing_id, source_id, video_id
-from ..util import now_vn, parse_dt, to_float, to_int
+from ..util import VN_TZ, now_vn, parse_dt, to_float, to_int
 from .tiktok_research import NotConfigured
 
 API = "https://api.apify.com/v2"
@@ -55,6 +55,29 @@ class Cancelled(NoRetry):
     pass
 
 
+class QuotaExceeded(NoRetry):
+    """Tài khoản Apify hết hạn mức tháng – mọi lượt chạy bị từ chối tới chu kỳ mới hoặc tới khi nâng hạn mức."""
+
+
+def _quota_message() -> str:
+    """Câu báo hết hạn mức, kèm số đã dùng và ngày làm mới nếu hỏi được Apify."""
+    extra = ""
+    try:
+        req = urllib.request.Request(f"{API}/users/me/limits", headers={"Authorization": f"Bearer {token()}"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            d = json.loads(resp.read().decode("utf-8")).get("data") or {}
+        used, cap = pick(d, "current.monthlyUsageUsd"), pick(d, "limits.maxMonthlyUsageUsd")
+        if used is not None and cap is not None:
+            extra += f" (đã dùng {float(used):.2f}/{float(cap):.2f} USD)"
+        end = parse_dt(pick(d, "monthlyUsageCycle.endAt"))
+        if end:
+            extra += f". Hạn mức làm mới sau ngày {end.astimezone(VN_TZ):%d/%m/%Y}"
+    except Exception:  # noqa: BLE001 – chỉ là thông tin thêm
+        pass
+    return ("Tài khoản Apify đã hết hạn mức tháng này" + extra +
+            ". Cách xử lý: chờ kỳ mới, hoặc vào console.apify.com → Billing để nâng gói / tăng hạn mức")
+
+
 _local = threading.local()
 
 
@@ -72,10 +95,10 @@ def _api(method: str, path: str, body=None, timeout: int = 60):
             data = json.loads(r.read().decode("utf-8") or "null")
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:300]
+        if e.code == 402 or re.search(r"usage hard limit|usage limit exceeded|not-enough-usage", detail, re.I):
+            raise QuotaExceeded(_quota_message()) from e
         if e.code in (401, 403):
             raise NoRetry(f"Apify từ chối ({e.code}) – kiểm tra token / quyền dùng actor: {detail}") from e
-        if e.code == 402:
-            raise NoRetry("Tài khoản Apify hết tín dụng (402) – chờ chu kỳ mới hoặc nạp thêm") from e
         raise RuntimeError(f"Apify HTTP {e.code}: {detail}") from e
     return data.get("data", data) if isinstance(data, dict) else data
 
