@@ -625,3 +625,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.116 – Có bản cài riêng cho khách
 - Đã gắn khoá kiểm tra → mỗi bản phát hành có thêm `MKT-TALLC-Khach.exe` (phải có mã kích hoạt mới dùng được).
+
+## v1.3.117 – Trang tải app và bắt buộc cập nhật
+- Trang tải cho khách: https://seen241097-hue.github.io/mkt-tallc/
+- App xem trang mỗi 30 phút. Có bản mới bắt buộc thì hiện màn hình "Đã có bản mới", phải tải về mới dùng tiếp; bài đã hẹn vẫn đăng khi app còn mở.
+- Mở file mới thì bản cũ (từ v1.3.117) tự đóng, trừ khi đang đăng dở một bài.
