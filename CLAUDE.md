@@ -38,6 +38,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   only its own link code / chat / items; delayed confirm (CONFIRM_S).
 - `scout/auth.py` – staff accounts in Google Sheet (PBKDF2), `FEATURES`/`perm_for`.
 - Others: `videosearch.py` + `imagesearch.py` (TikTok/Douyin search, by image via Gemini), `downloader.py` (snaptik/fdown),
+  `adlibrary.py` (tab Tìm quảng cáo: public FB Ad Library by keyword via Apify `curious_coder/facebook-ads-library-scraper`,
+  `/api/adlib*`, permission `vid`; not yet tried live – actor needs ≥10 results and may return ~30 more than asked),
   `sourcing1688.py`, `imageedit.py` (Vercel/Muse/Gemini), `assistant.py`, `inbox.py`, `secretstore.py` (DPAPI).
 - `teamkeys.py` – main vs staff Google service account, accounts-tab protection, slim config export + export log
   (fingerprints only), key rotation. Export/rotation is owner-only (`_not_owner`). Secrets at rest go through

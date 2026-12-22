@@ -153,6 +153,11 @@ input = { keywords = ["{query}"], maxItemsPerKeyword = "{limit}", searchType = "
 actor = "lentic_clockss/shopee-search-scraper"
 input = { keyword = "{query}", market = "VN", limit = "{limit}" }
 
+# Tab Tìm quảng cáo: {urls} = danh sách link Thư viện quảng cáo Facebook theo từ khóa
+[auto.facebook_ads]
+actor = "curious_coder/facebook-ads-library-scraper"
+input = { urls = "{urls}", limitPerSource = "{limit}", scrapeAdDetails = false }
+
 # Nhận diện sản phẩm bằng AI – khuyến nghị bật.
 # provider: "auto" (có khóa Claude thì dùng Claude, không thì Gemini) | "gemini" | "claude"
 [ai]

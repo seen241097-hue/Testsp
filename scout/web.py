@@ -20,7 +20,8 @@ from .history import FILE_NAME as HISTORY_FILE
 from .paths import data_dir, ensure_user_files
 from .history import History
 from .pipeline import RunLog, safe_run, with_retry
-from . import videosearch
+from . import adlibrary, videosearch
+from .providers.apify import Cancelled
 
 COND_KEYS = ["width_min_cm", "width_max_cm", "price_unit", "price_min", "price_max", "compartments_min", "compartments_max",
              "materials"]
@@ -230,6 +231,35 @@ def _video_payload():
     st.update(keyword=(res or {}).get("keyword", ""), zh=(res or {}).get("zh", ""),
               searched_at=(res or {}).get("searched_at", ""), cards=videosearch.cards_from_result(res, hist))
     return st
+
+
+# ---------------------------------------------------------------- Tìm quảng cáo (Thư viện quảng cáo Facebook)
+LSTATE = {"running": False, "msg": "", "error": None, "started": 0.0}
+LCANCEL = threading.Event()
+LLOCK = threading.Lock()
+
+
+def _adlib_job(params: dict):
+    def hook(_label, text):
+        with LLOCK:
+            LSTATE["msg"] = text
+    msg, err = "", None
+    try:
+        adlibrary.search(load_config(CFG_PATH), hook=hook, cancel=LCANCEL, **params)
+    except Cancelled:
+        msg = "Đã dừng – giữ kết quả lần trước"
+    except Exception as e:  # noqa: BLE001
+        err = str(e) or type(e).__name__
+    finally:
+        with LLOCK:
+            LSTATE.update(running=False, msg=msg, error=err)
+
+
+def _adlib_payload() -> dict:
+    with LLOCK:
+        st = {k: LSTATE[k] for k in ("running", "msg", "error")}
+        st["elapsed"] = int(time.monotonic() - LSTATE["started"]) if LSTATE["running"] else None
+    return dict(adlibrary.load_cache(), **st)
 
 
 # ---------------------------------------------------------------- 2 agent (ChatGPT)
@@ -583,6 +613,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/status":
             with LOCK:
                 return self._send(200, dict(STATE))
+        if self.path == "/api/adlib":
+            return self._send(200, _adlib_payload())
         if self.path == "/api/videos":
             return self._send(200, _video_payload())
         if self.path == "/api/fb":
@@ -643,6 +675,30 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(202, {"ok": True})
         if self.path == "/api/settings":
             return self._save_settings(body)
+        if self.path == "/api/adlib/search":
+            kws = adlibrary.split_keywords(body.get("keyword"))
+            if not kws:
+                return self._send(400, {"error": "Nhập từ khóa trước đã"})
+            if not os.environ.get("APIFY_TOKEN"):
+                return self._send(400, {"error": "Chưa có Apify token – vào Cài đặt để nhập"})
+            try:
+                limit = max(adlibrary.MIN_LIMIT, min(int(body.get("limit") or 50), adlibrary.MAX_LIMIT))
+            except (TypeError, ValueError):
+                limit = 50
+            params = {"keywords": kws, "limit": limit,
+                      "country": body.get("country") if body.get("country") in adlibrary.COUNTRIES else "VN",
+                      "active": "all" if body.get("active") == "all" else "active",
+                      "media": body.get("media") if body.get("media") in ("video", "image") else "all"}
+            with LLOCK:
+                if LSTATE["running"]:
+                    return self._send(409, {"error": "Đang quét quảng cáo, chờ xong đã"})
+                LSTATE.update(running=True, msg="đang khởi chạy…", error=None, started=time.monotonic())
+                LCANCEL.clear()
+            threading.Thread(target=_adlib_job, args=(params,), daemon=True).start()
+            return self._send(202, {"ok": True})
+        if self.path == "/api/adlib/cancel":
+            LCANCEL.set()
+            return self._send(200, {"ok": True})
         if self.path == "/api/videos/search":
             if not str(body.get("keyword", "")).strip() and not body.get("image"):
                 return self._send(400, {"error": "Nhập từ khóa hoặc chọn ảnh"})
@@ -1679,6 +1735,13 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.st
 .vth .pf{position:absolute;bottom:8px;left:8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:1px 7px;border-radius:5px}
 .vth .du{position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;padding:1px 6px;border-radius:5px}
 .vth input{position:absolute;top:8px;right:8px;width:20px;height:20px;accent-color:var(--acc);cursor:pointer}
+.lbgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin-top:16px}
+.lbc{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card);display:flex;flex-direction:column}
+.lbc .vth{aspect-ratio:4/3}.lbc .vth img,.lbc .vth video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#1d2433}
+.lbb{padding:10px 12px 12px;font-size:13px;display:flex;flex-direction:column;gap:6px;flex:1}
+.lbt{white-space:pre-line;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer;overflow-wrap:anywhere}.lbt.open{display:block}
+.lbw{display:flex;flex-wrap:wrap;gap:5px}.lbw span{font-size:11.5px;padding:2px 8px;border-radius:999px;background:var(--line)}
+.lba{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:auto;padding-top:6px;font-size:12.5px}.lba a{color:var(--acc);cursor:pointer}
 .vb{padding:8px 10px 10px;font-size:13px}.vcap{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500;min-height:36px}
 .vch{color:var(--mute);font-size:12px;margin:2px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vst{display:grid;grid-template-columns:auto 1fr;gap:1px 10px;font-size:12px}.vst span:nth-child(odd){color:var(--mute)}.vst span:nth-child(even){font-weight:600;font-variant-numeric:tabular-nums}
@@ -1857,6 +1920,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <a data-nav="ai"><i>🤖</i>Trợ lý AI</a><a data-nav="inbox"><i>💬</i>Tin nhắn khách <span id="ninbox" class="cnt"></span></a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
+  <a data-nav="adlib"><i>📣</i>Tìm quảng cáo</a>
   <a data-nav="s1688"><i>🔎</i>Tìm 1688 bằng ảnh</a><a data-nav="imged"><i>🎨</i>Chỉnh ảnh AI Muse <span id="nimg" class="cnt"></span></a>
   <a data-nav="dltt"><i>⬇</i>Tải TikTok <span id="ndltt" class="cnt"></span></a><a data-nav="dldy"><i>⬇</i>Tải Douyin <span id="ndldy" class="cnt"></span></a>
  </nav>
@@ -1901,6 +1965,29 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div id="vempty" class="muted" style="padding:30px 0;text-align:center">Chưa có kết quả. Nhập từ khóa và bấm Tìm.</div>
  </section>
  <div class="vbar"><span id="vsel">0 video đã chọn</span><span><button class="ghost" id="vdl" style="width:auto;margin:0 8px 0 0;padding:9px 16px">⬇ Tải video đã chọn (không logo)</button><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></span></div>
+</div>
+<div id="v_adlib" class="hide">
+ <section class="card">
+  <div class="srow"><input id="lbkw" maxlength="300" placeholder="Nhập từ khóa, vd: túi tote canvas (nhiều từ khóa thì cách nhau bằng dấu phẩy, tối đa 5)">
+   <button id="lbgo" style="width:auto;margin:0;padding:9px 22px">Quét quảng cáo</button>
+   <button id="lbstop" class="ghost hide" style="width:auto;margin:0;padding:9px 16px">Dừng</button></div>
+  <div class="frow">
+   <span class="flab">Chạy tại</span><select id="lbct" class="sm"><option value="VN">Việt Nam</option><option value="TH">Thái Lan</option><option value="PH">Philippines</option><option value="MY">Malaysia</option><option value="ID">Indonesia</option><option value="US">Mỹ</option><option value="ALL">Mọi nước</option></select>
+   <span class="flab">Loại</span><select id="lbmd" class="sm"><option value="all">Video + ảnh</option><option value="video">Chỉ video</option><option value="image">Chỉ ảnh</option></select>
+   <span class="flab">Trạng thái</span><select id="lbac" class="sm"><option value="active">Đang chạy</option><option value="all">Cả quảng cáo đã tắt</option></select>
+   <span class="flab">Số quảng cáo / từ khóa</span><select id="lblm" class="sm"><option>20</option><option selected>50</option><option>100</option></select>
+   <a id="lbopen" style="color:var(--acc);cursor:pointer;font-size:13px" title="Xem trực tiếp trên trang của Facebook, không tốn tín dụng Apify">Mở Thư viện quảng cáo ↗ (miễn phí)</a>
+  </div>
+  <div class="muted" id="lbmsg" style="margin-top:8px"></div>
+ </section>
+ <section class="card" style="margin-top:16px">
+  <div class="frow" style="margin-top:0"><b id="lbcount">0 quảng cáo</b><span class="muted" id="lbwhen" style="margin-left:auto"></span></div>
+  <div class="frow"><span class="flab">Sắp theo</span><span class="chips" data-g="lbsort"><b data-v="score" class="on">Đề xuất</b><b data-v="days">Chạy lâu nhất</b><b data-v="variants">Nhiều bản nhất</b><b data-v="new">Mới nhất</b></span>
+   <span class="flab">Đã chạy</span><span class="chips" data-g="lbmin"><b data-v="0" class="on">Tất cả</b><b data-v="7">≥ 7 ngày</b><b data-v="30">≥ 30 ngày</b><b data-v="90">≥ 90 ngày</b></span></div>
+  <div class="muted" style="font-size:12px;margin-top:6px">Điểm đề xuất tính từ: khớp từ khóa, số ngày đã chạy, số bản cùng mẫu. Quảng cáo chạy lâu, nhân nhiều bản thường là mẫu đang hiệu quả. Facebook không công bố đơn hàng hay chi tiêu của quảng cáo người khác.</div>
+  <div id="lbgrid" class="lbgrid"></div>
+  <div id="lbempty" class="muted" style="padding:30px 0;text-align:center"></div>
+ </section>
 </div>
 <div id="v_fb" class="hide">
  <section id="fb_acc" class="card fbsec">
@@ -2477,7 +2564,7 @@ const $=id=>document.getElementById(id);
 const AUTH={st:null};
 (()=>{const _f=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _f(...a);
   if(r.status===401){try{const j=await r.clone().json();if(j.auth==="login"&&AUTH.st){AUTH.st.need_login=true;AUTH.st.user=null;authApply()}}catch(e){}}return r}})();
-const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",tg:"post",ai:"ai",inbox:"inbox"};
+const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",adlib:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",tg:"post",ai:"ai",inbox:"inbox"};
 function authCan(key){const st=AUTH.st;if(!st||!st.enabled)return key!=="users"||true;if(!st.user)return false;return (st.user.perms||[]).includes(NAVPERM[key]||"")}
 function authFirst(){return [...document.querySelectorAll("[data-nav]")].map(a=>a.dataset.nav).find(k=>authCan(k))}
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -2503,7 +2590,7 @@ const NAV={
  groups:{t:"Nhóm trang",v:"fb",subs:[["Nhóm trang",["fb_groups"]]]},
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
- vid:{t:"Tìm video",v:"vid"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
+ vid:{t:"Tìm video",v:"vid"},adlib:{t:"Tìm quảng cáo Facebook theo từ khóa",v:"adlib"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
  s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},imged:{t:"Chỉnh ảnh bằng AI Muse",v:"imged"},
  ai:{t:"Trợ lý AI",v:"ai"},inbox:{t:"Tin nhắn khách trên Page",v:"inbox"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
@@ -2513,8 +2600,8 @@ function nav(key,sub){if(key==="tg"){nav("post",3);document.querySelectorAll(".s
   const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
   if(AUTH.st&&AUTH.st.enabled&&AUTH.st.user&&!authCan(key)){const f=authFirst();if(f&&f!==key)return nav(f);}
-  for(const v of ["vid","run","set","fb","ag","ads","dl","s1688","imged","users","ai","inbox"])$("v_"+v).classList.toggle("hide",v!==n.v);
-  if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
+  for(const v of ["vid","adlib","run","set","fb","ag","ads","dl","s1688","imged","users","ai","inbox"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  if(n.v==="adlib")lbLoad();if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
   if(n.v==="users")usersLoad();
   if(n.v==="imged")imgLoad();
   if(n.v==="dl"){DL.site=n.site;dlOpen()}
@@ -2720,6 +2807,42 @@ $("vana").onclick=async()=>{if(!S.user){$("namebox").classList.remove("hide");re
   const j=await r.json();if(!r.ok){alert(j.error);return}
   tab("run");$("go").disabled=true;$("fillbtn").disabled=true;$("res").innerHTML="";$("seen").innerHTML="";$("loc").textContent=`Đang phân tích ${j.count} video đã chọn…`;
   clearInterval(timer);timer=setInterval(poll,800)};
+// ---------------- Tab Tìm quảng cáo ----------------
+const LB={r:{},sort:"score",min:0,timer:null,seq:""};
+const lbDate=s=>(s||"").split("/").reverse().join("");
+function lbRender(){const all=LB.r.ads||[];
+  const l=all.filter(a=>!LB.min||(a.days||0)>=LB.min);
+  if(LB.sort==="new")l.sort((a,b)=>lbDate(b.start).localeCompare(lbDate(a.start)));else l.sort((a,b)=>(b[LB.sort]||0)-(a[LB.sort]||0));
+  $("lbcount").textContent=l.length===all.length?`${all.length} quảng cáo`:`${l.length}/${all.length} quảng cáo`;
+  $("lbempty").textContent=l.length?"":all.length?"Không có quảng cáo nào khớp bộ lọc.":LB.r.searched_at?"Không tìm thấy quảng cáo nào. Thử từ khóa ngắn hơn hoặc chọn “Cả quảng cáo đã tắt”.":"Chưa có kết quả. Nhập từ khóa và bấm Quét quảng cáo.";
+  $("lbgrid").innerHTML=l.map(a=>`<div class="lbc"><div class="vth"><div class="ph">Không có ảnh xem trước</div>
+    ${a.video?`<video controls preload="none" ${a.image?`poster="${esc(a.image)}"`:""} src="${esc(a.video)}"></video>`:a.image?`<img src="${esc(a.image)}" referrerpolicy="no-referrer" loading="lazy" onerror="this.remove()">`:""}
+    ${a.score>=70?'<span class="hot">⭐ Nên xem</span>':""}</div>
+   <div class="lbb"><div><b>${a.page_url?`<a href="${esc(a.page_url)}" target="_blank" rel="noopener noreferrer" style="color:inherit">${esc(a.page||"(không rõ Page)")}</a>`:esc(a.page||"(không rõ Page)")}</b>
+     <div class="muted" style="font-size:12px">${a.active?"Đang chạy":"Đã tắt"}${a.start?` · từ ${esc(a.start)}`:""}${a.days!=null?` · ${a.days} ngày`:""}${a.page_likes?` · Page ${fmtN(a.page_likes)} thích`:""}</div></div>
+    <div class="lbw"><span title="Điểm đề xuất trên 100"><b>${a.score}</b>/100</span>${(a.why||[]).map(w=>`<span>${esc(w)}</span>`).join("")}</div>
+    ${a.title?`<b>${esc(a.title)}</b>`:""}<div class="lbt" title="Bấm để xem đủ" onclick="this.classList.toggle('open')">${esc(a.text||"(không có lời quảng cáo)")}</div>
+    <div class="lba"><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">Xem trên Facebook ↗</a>${a.link?`<a href="${esc(a.link)}" target="_blank" rel="noopener noreferrer" title="${esc(a.link)}">${esc(a.cta||"Trang bán")} ↗</a>`:""}${a.text?`<a onclick="lbCopy('${esc(a.id)}',this)">Chép lời</a>`:""}</div></div></div>`).join("")}
+window.lbCopy=async(id,el)=>{const a=(LB.r.ads||[]).find(x=>x.id===id);if(!a)return;
+  try{await navigator.clipboard.writeText(a.text);el.textContent="Đã chép ✓"}catch(e){el.textContent="Không chép được"}setTimeout(()=>el.textContent="Chép lời",1500)};
+async function lbLoad(){let r;try{const x=await fetch("/api/adlib");if(!x.ok)return;r=await x.json()}catch(e){return}
+  const seq=(r.searched_at||"")+(r.keywords||[]).join()+(r.ads||[]).length;LB.r=r;
+  if(r.keywords&&!$("lbkw").value&&!r.running)$("lbkw").value=r.keywords.join(", ");
+  $("lbwhen").textContent=r.searched_at?`Quét "${r.keywords.join(", ")}" lúc ${r.searched_at}`:"";
+  $("lbgo").disabled=!!r.running;$("lbgo").textContent=r.running?"Đang quét…":"Quét quảng cáo";$("lbstop").classList.toggle("hide",!r.running);
+  $("lbmsg").innerHTML=r.running?`<b>Thư viện quảng cáo: ${esc(r.msg)}</b> – thường 1–5 phút, có thể chuyển sang tab khác trong lúc chờ`:r.error?`<span class="LỖI">Lỗi: ${esc(r.error)}</span>`:
+    (r.msg?esc(r.msg)+". ":"")+"Mỗi lần quét dùng tín dụng Apify, tính theo số quảng cáo lấy về. App đọc trang công khai của Facebook, không dùng tài khoản Facebook của bạn.";
+  if(seq!==LB.seq||!$("lbgrid").innerHTML){LB.seq=seq;lbRender()}
+  if(r.running&&!LB.timer)LB.timer=setInterval(lbLoad,2500);if(!r.running){clearInterval(LB.timer);LB.timer=null}}
+for(const [g,k] of [["lbsort","sort"],["lbmin","min"]]){const box=document.querySelector(`.chips[data-g="${g}"]`);
+  box.addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;box.querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));LB[k]=k==="min"?+b.dataset.v:b.dataset.v;lbRender()})}
+$("lbgo").onclick=async()=>{const kw=$("lbkw").value.trim();if(!kw){alert("Nhập từ khóa trước đã");return}
+  $("lbgo").disabled=true;const r=await post("/api/adlib/search",{keyword:kw,country:$("lbct").value,media:$("lbmd").value,active:$("lbac").value,limit:+$("lblm").value});
+  if(!r.ok){$("lbgo").disabled=false;alert((await r.json()).error);return}lbLoad()};
+$("lbstop").onclick=async()=>{await post("/api/adlib/cancel");$("lbmsg").textContent="Đang dừng…"};
+$("lbkw").addEventListener("keydown",e=>{if(e.key==="Enter"&&!$("lbgo").disabled)$("lbgo").click()});
+$("lbopen").onclick=()=>{const q=$("lbkw").value.split(/[,;]/)[0].trim();if(!q){alert("Nhập từ khóa trước đã");return}
+  window.open("https://www.facebook.com/ads/library/?"+new URLSearchParams({active_status:$("lbac").value,ad_type:"all",country:$("lbct").value,q,search_type:"keyword_unordered",media_type:$("lbmd").value}),"_blank","noopener")};
 // ---------------- Tab Facebook ----------------
 const F={data:null,sub:"pages",qf:"",timer:null,dirty:new Set(),qsel:new Set()};
 document.querySelector('.chips[data-g="qf"]').addEventListener("click",e=>{const b=e.target.closest("b");if(!b)return;F.qf=b.dataset.v;renderFb()});

@@ -580,3 +580,10 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.107 – Cập nhật ghi chú dự án
 - Không đổi tính năng. Cập nhật file ghi chú CLAUDE.md để làm tiếp dự án từ tài khoản Claude khác.
+
+## v1.3.108 – Tìm quảng cáo Facebook theo từ khóa
+- Menu **📣 Tìm quảng cáo**: nhập 1–5 từ khóa (cách nhau bằng dấu phẩy) → app quét Thư viện quảng cáo công khai của Facebook và đề xuất mẫu đáng xem.
+- Mỗi thẻ có video/ảnh, lời quảng cáo, Page chạy, ngày bắt đầu, số ngày đã chạy, số bản cùng mẫu, link trang bán, link xem trên Facebook, nút chép lời.
+- Điểm đề xuất tính từ mức khớp từ khóa, số ngày đã chạy và số bản cùng mẫu. Facebook không công bố đơn hàng hay chi tiêu của quảng cáo người khác.
+- Dùng Apify token có sẵn trong Cài đặt (tốn tín dụng theo số quảng cáo lấy về); không dùng tài khoản Facebook. Link "Mở Thư viện quảng cáo" xem trực tiếp, miễn phí.
+- Nhân viên có quyền "Tìm video" dùng được mục này.

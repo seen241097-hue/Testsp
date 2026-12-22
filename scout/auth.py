@@ -33,7 +33,7 @@ FEATURES = [
     ("fb", "Acc FB · Quản lý Page · Nhóm trang · Trình duyệt trong app"),
     ("staff", "Nhân sự"),
     ("ads", "Trình quản lý quảng cáo"),
-    ("vid", "Tìm video"),
+    ("vid", "Tìm video · Tìm quảng cáo Facebook"),
     ("run", "Tìm sản phẩm"),
     ("s1688", "Tìm 1688 bằng ảnh"),
     ("imged", "Chỉnh ảnh AI"),
@@ -393,7 +393,7 @@ def perm_for(path: str) -> str | None:
             if act.startswith(prefixes):
                 return perm
         return "post"
-    table = [("/api/fb", "post"), ("/api/ads", "ads"), ("/api/videos", "vid"), ("/api/run", "run"),
+    table = [("/api/fb", "post"), ("/api/ads", "ads"), ("/api/videos", "vid"), ("/api/adlib", "vid"), ("/api/run", "run"),
              ("/api/history", "run"), ("/api/1688", "s1688"), ("/api/img", "imged"), ("/api/dl", "dl"),
              ("/api/settings", "set"), ("/api/export-config", "set"), ("/api/import-config", "set"), ("/api/team", "set"),
              ("/api/agents", "set"), ("/api/assistant", "ai"), ("/api/inbox", "inbox")]
