@@ -15,8 +15,7 @@ LIVE_STATUSES = ["ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED", "PENDING
                  "WITH_ISSUES", "IN_PROCESS", "PREAPPROVED", "PENDING_BILLING_INFO"]
 PRESETS = {"today": "Hôm nay", "yesterday": "Hôm qua", "last_7d": "7 ngày", "last_30d": "30 ngày",
            "this_month": "Tháng này", "maximum": "Toàn bộ"}
-INSIGHT_FIELDS = ("spend,impressions,reach,clicks,inline_link_clicks,outbound_clicks,cpm,ctr,cpc,frequency,actions,action_values,"
-                  "cost_per_action_type")
+INSIGHT_FIELDS = ("spend,impressions,reach,clicks,inline_link_clicks,outbound_clicks,cpm,ctr,cpc,frequency,actions,action_values")
 REG_ACTIONS = ("complete_registration", "offsite_conversion.fb_pixel_complete_registration",
                "onsite_conversion.complete_registration")
 MSG_ACTIONS = ("onsite_conversion.messaging_conversation_started_7d",)
@@ -144,7 +143,7 @@ class AdsAPI:
     def daily(self, account_id: str, since: str, until: str, ids: list[str] | None = None, level: str = "campaigns") -> list[dict]:
         """Số liệu từng ngày (since..until, YYYY-MM-DD) của cả tài khoản, hoặc chỉ các mục `ids` (cùng cấp `level`)."""
         import json as _json
-        params = {"fields": INSIGHT_FIELDS.replace(",cost_per_action_type", "") + ",date_start",
+        params = {"fields": INSIGHT_FIELDS + ",date_start",
                   "time_range": _json.dumps({"since": since, "until": until}), "time_increment": "1", "limit": "100"}
         if ids:
             field = {"campaigns": "campaign.id", "adsets": "adset.id", "ads": "ad.id"}.get(level, "campaign.id")

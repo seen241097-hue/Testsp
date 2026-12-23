@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -318,7 +319,7 @@ class TestExtraMetrics(unittest.TestCase):
 class TestLimit(unittest.TestCase):
     def test_rate_limit_serves_cached_then_cools_down(self):
         import time as _t
-        ads._obj_cache.clear(); ads._cool.clear()
+        ads._obj_cache.clear(); ads._cool.clear(); ads._strikes.clear()
         calls = []
 
         def ok():
@@ -330,6 +331,9 @@ class TestLimit(unittest.TestCase):
             raise ads.GraphError("Application request limit reached", 4, 1504022)
         self.assertEqual(ads._cached_read(("obj", "act_9", "c", "t"), "act_9", ok)[1], "")
         self.assertEqual(ads._cached_read(("obj", "act_9", "c", "t"), "act_9", lim)[1], "")      # < 90 giây: dùng số vừa đọc
+        self.assertEqual(ads._cached_read(("obj", "act_9", "c", "t"), "act_9", lim, force=True)[1], "")   # bấm Làm mới dồn dập
+        self.assertEqual(len(calls), 1)
+        ads._obj_cache[("obj", "act_9", "c", "t")] = (_t.time() - 60, [{"id": "C1"}])
         rows, stale = ads._cached_read(("obj", "act_9", "c", "t"), "act_9", lim, force=True)    # bị giới hạn → số cũ
         self.assertTrue(stale and rows == [{"id": "C1"}])
         n = len(calls)
@@ -339,3 +343,95 @@ class TestLimit(unittest.TestCase):
             ads._cached_read(("obj", "act_9", "x", "t"), "act_9", ok)
         ads._cool["act_9"] = _t.time() - 1
         self.assertEqual(ads._cached_read(("obj", "act_9", "x", "t"), "act_9", ok)[1], "")
+
+
+class TestLimitMore(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.environ["PRODUCT_SCOUT_DATA"] = self.tmp
+        self.reset()
+        ads._act_owner.update(act_a="u1", act_b="u1", act_c="u2")
+        self.calls, self.err = [], None
+        self.old = ads._call
+        ads._call = lambda uid, fn: self.fake(uid)
+
+    def tearDown(self):
+        ads._call = self.old
+        self.reset()
+        for k in ("act_a", "act_b", "act_c"):
+            ads._act_owner.pop(k, None)
+        os.environ.pop("PRODUCT_SCOUT_DATA", None)
+
+    @staticmethod
+    def reset():
+        ads._obj_cache.clear(); ads._cool.clear(); ads._strikes.clear()
+        ads._disk["dir"] = None
+
+    def fake(self, uid):
+        self.calls.append(uid)
+        if self.err:
+            raise GraphError("limit", self.err)
+        return [{"id": "C1", "name": "x", "status": "ACTIVE", "effective_status": "ACTIVE", "spend": 5}]
+
+    def age(self, sec):
+        for k, (t, d) in list(ads._obj_cache.items()):
+            ads._obj_cache[k] = (t - sec, d)
+
+    def test_backoff_doubles_and_resets(self):
+        self.err = 80000
+        for want in (5, 10, 20, 40, 40):
+            with self.assertRaises(ads.Limited):
+                ads.objects_ex("act_a", "ads", "maximum", "VND")
+            self.assertAlmostEqual(ads.cool_left("act_a") / 60, want, delta=0.1)
+            ads._cool.clear()
+        self.assertEqual(ads.cool_left("act_b"), 0)               # lỗi riêng của 1 TKQC
+        self.err = None
+        ads.objects_ex("act_a", "ads", "maximum", "VND")
+        self.assertEqual(ads._strikes, {})
+
+    def test_user_limit_rests_all_accounts_of_that_facebook(self):
+        self.err = 17
+        with self.assertRaises(ads.Limited):
+            ads.objects_ex("act_a", "ads", "maximum", "VND")
+        n = len(self.calls)
+        with self.assertRaises(ads.Limited):
+            ads.objects_ex("act_b", "ads", "maximum", "VND")      # cùng nick Facebook → không hỏi thêm
+        self.assertEqual(len(self.calls), n)
+        self.err = None
+        self.assertTrue(ads.objects_ex("act_c", "ads", "maximum", "VND")[0])
+
+    def test_numbers_survive_restart_and_toggle_updates_them(self):
+        ads.objects_ex("act_a", "campaigns", "maximum", "VND")
+        self.reset()                                              # mở lại app
+        self.err = 4
+        rows, stale = ads.objects_ex("act_a", "campaigns", "maximum", "VND")
+        self.assertEqual((rows[0]["id"], stale, len(self.calls)), ("C1", "", 1))
+        self.age(600)
+        rows, stale = ads.objects_ex("act_a", "campaigns", "maximum", "VND")
+        self.assertTrue(rows and stale)                           # bị giới hạn → vẫn có số cũ
+        self.err = None
+        ads.set_status("act_a", "C1", False)
+        self.assertEqual(rows[0]["effective_status"], "PAUSED")
+
+    def test_yesterdays_today_is_not_shown(self):
+        ads.objects_ex("act_a", "ads", "today", "VND")
+        ads.objects_ex("act_a", "ads", "maximum", "VND")
+        self.age(86400)
+        self.err = 4
+        with self.assertRaises(ads.Limited):
+            ads.objects_ex("act_a", "ads", "today", "VND")
+        self.assertIn("/", ads.objects_ex("act_a", "ads", "maximum", "VND")[1])
+
+    def test_auto_pause_never_uses_old_numbers(self):
+        ads.objects_ex("act_a", "ads", "today", "VND")
+        with ads._lock:
+            d = ads.load()
+            d["alerts"].update(enabled=True, auto_pause=True, no_message_spend=1, accounts=[{"id": "act_a", "name": "A"}])
+            ads.save(d)
+        ads._obj_cache[("obj", "act_a", "ads", "today")][1][0].update(messages=0, spend=999)
+        t, data = ads._obj_cache[("obj", "act_a", "ads", "today")]
+        with unittest.mock.patch.object(ads, "CACHE_S", 0):
+            self.err = 4
+            self.assertEqual(ads.check_alerts(), [])
+        self.assertEqual(data[0]["status"], "ACTIVE")
+

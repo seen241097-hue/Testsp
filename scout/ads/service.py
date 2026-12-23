@@ -17,7 +17,7 @@ from ..paths import data_dir
 from .. import license
 from ..util import fmt_vn, now_vn
 from ..facebook.graph import BASE
-from .api import PRESETS, AdsAPI, session_transport
+from .api import PRESETS, STATUS_VI, AdsAPI, session_transport
 
 DEFAULT_ALERTS = {"enabled": False, "interval_min": 30, "max_cost_per_message": 0, "no_message_spend": 0,
                   "max_daily_spend": 0, "auto_pause": False, "accounts": []}
@@ -201,10 +201,16 @@ def accounts() -> list[dict]:
 
 
 # Facebook giới hạn số lần đọc số liệu (lỗi 4 / 17 / 32 / 613 / 80000…): dùng lại số liệu vừa đọc, tạm nghỉ rồi đọc lại
-CACHE_S = 90              # đọc lại cùng 1 bảng trong 90 giây → dùng số vừa đọc
-COOL_S = 5 * 60           # bị giới hạn → nghỉ đọc tài khoản đó 5 phút
+CACHE_S = 5 * 60          # mở lại cùng 1 bảng trong 5 phút → dùng số vừa đọc
+FORCE_S = 45              # bấm Làm mới liên tục → tối đa 45 giây mới hỏi Facebook 1 lần
+COOL_S = 5 * 60           # bị giới hạn → nghỉ 5 phút; bị tiếp thì nghỉ gấp đôi, tối đa 40 phút
+COOL_MAX = 40 * 60
+KEEP_S = 3 * 86400        # số liệu lưu trên máy giữ tối đa 3 ngày
 _obj_cache: dict[tuple, tuple[float, list]] = {}
 _cool: dict[str, float] = {}
+_strikes: dict[str, int] = {}
+_read_locks: dict[str, threading.Lock] = {}
+_disk = {"dir": None}
 
 
 def is_limit(e: Exception) -> bool:
@@ -216,37 +222,116 @@ class Limited(RuntimeError):
     pass
 
 
+def _cool_keys(act: str) -> list[str]:
+    uid = _act_owner.get(act)
+    return [act] + ([f"fb:{uid}"] if uid else [])
+
+
+def cool_left(act: str) -> int:
+    """Còn phải nghỉ bao nhiêu giây (0 = đọc được)."""
+    return max(0, int(max(_cool.get(k, 0) for k in _cool_keys(act)) - time.time()))
+
+
 def _limited_msg(act: str) -> str:
-    left = max(1, int((_cool.get(act, 0) - time.time()) // 60) + 1)
     return (f"Facebook đang tạm giới hạn số lần đọc số liệu của tài khoản này (gọi quá nhiều trong thời gian ngắn). "
-            f"App tự nghỉ và đọc lại sau khoảng {left} phút")
+            f"App tự nghỉ và đọc lại sau khoảng {cool_left(act) // 60 + 1} phút")
+
+
+def _hit_limit(act: str, e: Exception):
+    """Lỗi 4/17/32 tính chung cho cả tài khoản Facebook → mọi TKQC của tài khoản đó cùng nghỉ; lỗi khác chỉ nghỉ TKQC này."""
+    keys = _cool_keys(act)
+    k = keys[-1] if getattr(e, "code", None) in (4, 17, 32) else act
+    n = _strikes[k] = _strikes.get(k, 0) + 1
+    wait = min(COOL_MAX, COOL_S * 2 ** (n - 1))
+    _cool[k] = time.time() + wait
+    event(f"Facebook giới hạn đọc số liệu {act} – nghỉ {wait // 60} phút", "LỖI")
+
+
+def _stamp(t: float) -> str:
+    lt = time.localtime(t)
+    return time.strftime("%H:%M" if time.strftime("%Y%m%d", lt) == time.strftime("%Y%m%d") else "%H:%M %d/%m", lt)
+
+
+def _usable(key: tuple, at: float) -> bool:
+    """Số "Hôm nay"/"Hôm qua"… đọc từ ngày khác thì không còn đúng nghĩa → bỏ."""
+    from datetime import datetime
+    if time.time() - at > KEEP_S:
+        return False
+    if key[0] == "obj" and key[3] != "maximum":
+        n = now_vn()
+        return datetime.fromtimestamp(at, n.tzinfo).date() == n.date()
+    return True
 
 
 def _cached_read(key: tuple, act: str, fn, force: bool = False):
     """Trả về (dữ liệu, giờ đọc nếu là số cũ do đang bị giới hạn | '')."""
-    hit = _obj_cache.get(key)
-    now = time.time()
-    if hit and (now - hit[0] < CACHE_S and not force):
-        return hit[1], ""
-    if _cool.get(act, 0) > now:
-        if hit:
-            return hit[1], time.strftime("%H:%M", time.localtime(hit[0]))
-        raise Limited(_limited_msg(act))
+    with _lock:
+        lk = _read_locks.setdefault(act, threading.Lock())
+    with lk:                                          # nhiều cửa sổ/cảnh báo cùng hỏi 1 tài khoản → lần lượt, dùng chung kết quả
+        hit = _obj_cache.get(key)
+        if hit and not _usable(key, hit[0]):
+            hit = None
+        if hit and time.time() - hit[0] < (FORCE_S if force else CACHE_S):
+            return hit[1], ""
+        if cool_left(act):
+            if hit:
+                return hit[1], _stamp(hit[0])
+            raise Limited(_limited_msg(act))
+        try:
+            data = fn()
+        except Exception as e:  # noqa: BLE001
+            if not is_limit(e):
+                raise
+            _hit_limit(act, e)
+            if hit:
+                return hit[1], _stamp(hit[0])
+            raise Limited(_limited_msg(act)) from e
+        for k in _cool_keys(act):
+            _strikes.pop(k, None)
+        with _lock:
+            _obj_cache[key] = (time.time(), data)
+            if len(_obj_cache) > 300:
+                for k in sorted(_obj_cache, key=lambda k: _obj_cache[k][0])[:100]:
+                    _obj_cache.pop(k, None)
+        return data, ""
+
+
+def _disk_load():
+    """Nạp số liệu lần trước (mở lại app hay lên bản mới vẫn có số để xem, đỡ phải hỏi Facebook)."""
+    p = data_dir() / "ads_cache.json"
+    if _disk["dir"] == p:
+        return
+    _disk["dir"] = p
     try:
-        data = fn()
-    except Exception as e:  # noqa: BLE001
-        if not is_limit(e):
-            raise
-        _cool[act] = now + COOL_S
-        event(f"Facebook giới hạn đọc số liệu {act} – nghỉ {COOL_S // 60} phút", "LỖI")
-        if hit:
-            return hit[1], time.strftime("%H:%M", time.localtime(hit[0]))
-        raise Limited(_limited_msg(act)) from e
-    _obj_cache[key] = (now, data)
-    if len(_obj_cache) > 300:
-        for k in sorted(_obj_cache, key=lambda k: _obj_cache[k][0])[:100]:
-            _obj_cache.pop(k, None)
-    return data, ""
+        rows = json.loads(p.read_text(encoding="utf-8"))
+        with _lock:
+            for key, at, data in rows:
+                if _usable(tuple(key), at):
+                    _obj_cache.setdefault(tuple(key), (at, data))
+    except (OSError, ValueError, TypeError, IndexError):
+        pass
+
+
+def _disk_save():
+    with _lock:
+        rows = sorted(((list(k), at, data) for k, (at, data) in _obj_cache.items() if k[0] == "obj"), key=lambda x: -x[1])[:40]
+        try:
+            p = data_dir() / "ads_cache.json"
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(p)
+        except (OSError, TypeError):
+            pass
+
+
+def _patch_cached(obj_id: str, **kw):
+    """Vừa đổi trên Facebook → sửa luôn trong số liệu đang giữ, khỏi đọc lại."""
+    with _lock:
+        for key, (_, data) in _obj_cache.items():
+            if key[0] == "obj":
+                for r in data:
+                    if r.get("id") == obj_id:
+                        r.update(kw)
 
 
 def objects(act: str, level: str, preset: str, currency: str) -> list[dict]:
@@ -254,8 +339,13 @@ def objects(act: str, level: str, preset: str, currency: str) -> list[dict]:
 
 
 def objects_ex(act: str, level: str, preset: str, currency: str, force: bool = False):
-    return _cached_read(("obj", act, level, preset), act,
-                        lambda: _call(owner(act), lambda a: a.objects(act, level, preset, currency)), force)
+    _disk_load()
+    key = ("obj", act, level, preset)
+    before = _obj_cache.get(key)
+    res = _cached_read(key, act, lambda: _call(owner(act), lambda a: a.objects(act, level, preset, currency)), force)
+    if _obj_cache.get(key) is not before:
+        _disk_save()
+    return res
 
 
 def daily(act: str, since: str, until: str, ids=None, level: str = "campaigns") -> list[dict]:
@@ -279,6 +369,8 @@ def daily(act: str, since: str, until: str, ids=None, level: str = "campaigns") 
 
 def set_status(act: str, obj_id: str, active: bool) -> dict:
     res = _call(owner(act), lambda a: a.set_status(obj_id, active))
+    st = "ACTIVE" if active else "PAUSED"
+    _patch_cached(obj_id, status=st, effective_status=st, status_vi=STATUS_VI[st])
     event(f"{'Bật' if active else 'Tắt'} {obj_id} ({act})")
     return res
 
@@ -380,6 +472,7 @@ def set_budget(act: str, obj_id: str, amount: float, currency: str) -> dict:
     if amount <= 0:
         raise ValueError("Ngân sách phải lớn hơn 0")
     res = _call(owner(act), lambda a: a.set_daily_budget(obj_id, amount, currency))
+    _patch_cached(obj_id, daily_budget=float(amount))
     event(f"Đổi ngân sách ngày {obj_id} → {amount:,.0f} {currency}")
     return res
 
@@ -474,8 +567,9 @@ def check_alerts(now=None) -> list[str]:
     for act in a.get("accounts") or []:
         try:
             uid = owner(act["id"])
-            rows, _old = _cached_read(("obj", act["id"], "ads", "today"), act["id"],
-                                      lambda: _call(uid, lambda api: api.objects(act["id"], "ads", "today", act.get("currency", "VND"))))
+            rows, old = objects_ex(act["id"], "ads", "today", act.get("currency", "VND"))
+            if old:
+                continue                                  # số cũ do bị giới hạn: không cảnh báo/tự tắt theo số cũ
             data[act["id"]] = (uid, rows, act)
         except Limited:
             continue                                      # đang bị giới hạn, lượt sau xét

@@ -1020,7 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
                 level = body.get("level") if body.get("level") in ("campaigns", "adsets", "ads") else "campaigns"
                 rows, stale = ads.objects_ex(body["act"], level, body.get("preset") or "today",
                                              body.get("currency") or "VND", force=bool(body.get("force")))
-                return self._send(200, {"rows": rows, "stale": stale})
+                return self._send(200, {"rows": rows, "stale": stale, "wait": ads.cool_left(body["act"]) if stale else 0})
             if action == "status":
                 return self._send(200, ads.set_status(body["act"], body["id"], bool(body.get("active"))))
             if action == "daily":
@@ -4014,14 +4014,16 @@ window.adColSave=async reset=>{const cols=reset?[]:[...document.querySelectorAll
   try{if(g){await adGrpSave(A.groups.map(x=>x.name===g.name?{...x,cols}:x))}else{const j=await adpost("cols",{cols});A.cfg=A.cfg||{};A.cfg.cols_default=j.cols_default;renderAds()}
    $("ad_colbox").classList.add("hide")}catch(e){alert(e.message)}};
 function adsInfo(){const a=curAcc();$("ad_info").textContent=`${a.name||A.act} · ${a.status_vi||""} · đã tiêu từ trước tới nay ${money((+a.amount_spent||0)/(a.currency==="VND"?1:100),a.currency)} ${a.currency||""}`}
-async function adsLoad(){if(!A.act||CUR!=="ads"||NAV.ads.subs[CURSUB][0].startsWith("Tạo")||NAV.ads.subs[CURSUB][0]==="Cảnh báo")return;
+async function adsLoad(auto){if(!A.act||CUR!=="ads"||NAV.ads.subs[CURSUB][0].startsWith("Tạo")||NAV.ads.subs[CURSUB][0]==="Cảnh báo")return;
   if(A.selKey!==A.act+"|"+A.level){A.sel.clear();A.selKey=A.act+"|"+A.level}
-  const a=curAcc(),w=A.w,act=A.act;$("ad_rows").innerHTML='<tr><td colspan="14" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
+  clearTimeout(A.retry);const a=curAcc(),w=A.w,act=A.act,again=()=>{clearTimeout(A.retry);A.retry=setTimeout(()=>{if(A.act===act&&A.w===w&&!document.querySelector("#ad_rows input.bud:focus"))adsLoad(true);else if(A.act===act)again()},60000)};
+  if(auto!==true)$("ad_rows").innerHTML='<tr><td colspan="14" class="muted" style="text-align:center;padding:24px">Đang tải…</td></tr>';
   adsInfo();
   try{const j=await adpost("objects",{act:A.act,level:A.level,preset:A.preset,currency:a.currency,force:!!A.force});A.force=false;
-   if(j.stale)setTimeout(()=>{$("ad_info").innerHTML+=` · <span style="color:#f5c26b">⏸ Facebook đang giới hạn số lần đọc – đang hiện số lúc ${esc(j.stale)}, app tự đọc lại sau vài phút</span>`},0);
+   if(j.stale)setTimeout(()=>{$("ad_info").innerHTML+=` · <span style="color:#f5c26b">⏸ Facebook đang giới hạn số lần đọc – đang hiện số lúc ${esc(j.stale)}, app tự đọc lại sau khoảng ${Math.floor((j.wait||0)/60)+1} phút</span>`},0);if(j.stale)again();
    A.cache[w]={k:act+"|"+A.preset+"|"+A.level,rows:j.rows};if(w!==A.w||act!==A.act)return;A.rows=j.rows;renderAds()}
-  catch(e){$("ad_rows").innerHTML=`<tr><td colspan="14" class="LỖI">${esc(e.message)}</td></tr>`}}
+  catch(e){A.force=false;if(w!==A.w||act!==A.act)return;if(e.message.includes("tạm giới hạn"))again();
+   A.rows=[];renderAds();$("ad_rows").innerHTML=`<tr><td colspan="14" class="LỖI">${esc(e.message)}</td></tr>`}}
 function renderAds(){const a=curAcc(),c=a.currency||"VND",q=$("ad_q").value.toLowerCase(),live=$("ad_live").checked;
   const g=A.groups.find(x=>x.name===A.grp);renderGrps(c);
   const rows=A.rows.filter(r=>(!q||(r.name+" "+r.campaign_name+" "+r.adset_name).toLowerCase().includes(q))&&(!live||r.effective_status==="ACTIVE")&&(!g||grpMatch(r,g)));

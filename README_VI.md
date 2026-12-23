@@ -635,3 +635,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Khi đã có trạm Telegram, người dùng chỉ bấm **Kết nối Telegram → Start**, không phải tạo bot hay dán mã. Mã bot chỉ nằm ở trạm (Cloudflare, gói miễn phí).
 - Trên Telegram: `/loi` xem bài lỗi, `/huy` ngừng nhận thông báo. App đang tắt mà bấm nút thì bot báo "app đang tắt".
 - Máy đang dùng bot riêng vẫn chạy như cũ, có nút **Chuyển sang kết nối một chạm**.
+
+## v1.3.119 – Quản lý quảng cáo: ít bị Facebook giới hạn đọc số liệu
+- Mở lại cùng một bảng trong 5 phút thì dùng số vừa đọc; số liệu được lưu trên máy nên mở lại app vẫn còn.
+- Bị giới hạn: vẫn hiện số gần nhất kèm giờ đọc, app tự đọc lại khi hết nghỉ (5 phút, bị tiếp thì nghỉ lâu hơn, tối đa 40 phút).
+- Cảnh báo/tự tắt quảng cáo không bao giờ dùng số cũ.
