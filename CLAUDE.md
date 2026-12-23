@@ -15,10 +15,11 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   (`python -c "import re,scout.web as w;open('p.js','w').write('\n'.join(re.findall(r'<script>(.*?)</script>',w.PAGE,re.S)))" && node --check p.js`),
   append a `## v1.3.N – …` section to `README_VI.md`, commit, push, wait for the release (it must hold both `MKT-TALLC.exe` and `MKT-TALLC-Khach.exe`),
   then give the owner `https://github.com/seen241097-hue/Testsp/releases/download/v1.3.N/MKT-TALLC.exe` (once the repo is private it opens only when signed in to GitHub with access).
-- **Staff download from Google Drive** (`url` in `noi-bo.json`), not from GitHub. Order after every release:
-  1. Remind the owner to replace the file on Drive: right-click `MKT-TALLC.exe` → Quản lý phiên bản (Manage versions) → upload the new exe. Never a second copy next to it: the link must stay the same.
-  2. Wait until the owner says the Drive file is replaced.
-  3. Only then run `up_trang_tai.py`. Running it earlier tells staff there is a new version while Drive still has the old one.
+- **Staff download from Google Drive** (`url` in `noi-bo.json`), not from GitHub. The Drive file must be the new build BEFORE `up_trang_tai.py` runs:
+  - Secret `DRIVE_KEY` set (Google service-account JSON, pasted by the owner in GitHub Secrets, never in chat): the build replaces the content of the shared
+    `MKT-TALLC.exe` itself (`scripts/day_len_drive.py`, step "Thay bản nội bộ trên Google Drive"; same file, same link). If that step fails the release still exists but the run is red.
+  - Step skipped or failed: remind the owner to replace it by hand (right-click `MKT-TALLC.exe` → Quản lý phiên bản → upload the new exe, never a second copy),
+    wait for their confirmation, then use `--drive-da-thay`. Without either, `up_trang_tai.py` stops.
 - Timing-sensitive tests must use `wait(lambda: …)`, not immediate asserts (Windows CI is slower).
 
 ## Map

@@ -2,7 +2,8 @@
 
   python scripts/up_trang_tai.py 1.3.120 --ghi-chu "Sửa lỗi A" --ghi-chu "Thêm B"      # bắt buộc cập nhật
   python scripts/up_trang_tai.py 1.3.120 --khong-bat-buoc --ghi-chu "…"                  # chỉ nhắc
-TRƯỚC KHI CHẠY: chủ app phải thay MKT-TALLC.exe trên Google Drive (Quản lý phiên bản) – nhân viên tải bản nội bộ từ đó.
+Nhân viên tải bản nội bộ từ Google Drive: script dừng nếu GitHub chưa tự thay file Drive cho đúng bản này.
+  --drive-da-thay   chủ app đã xác nhận tự thay file trên Drive bằng tay (Quản lý phiên bản)
 Cần gh đã đăng nhập và có quyền ghi kho mkt-tallc. Chỉ đưa file bản KHÁCH lên kho công khai này.
 """
 import argparse
@@ -15,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 SRC, WEB = "seen241097-hue/Testsp", "seen241097-hue/mkt-tallc"
+DRIVE_STEP = "Thay bản nội bộ trên Google Drive"      # đúng tên bước trong build-exe.yml
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -25,12 +27,29 @@ def sh(*a, cwd=None):
     return r.stdout.strip()
 
 
+def drive_ok(ban: str) -> bool:
+    """Bước thay file trên Drive của lần đóng gói này đã chạy xong tốt đẹp chưa (bị bỏ qua = chưa)."""
+    n = int(ban.rsplit(".", 1)[1])
+    for page in range(1, 6):
+        runs = json.loads(sh("gh", "api", f"repos/{SRC}/actions/runs?per_page=100&page={page}"))["workflow_runs"]
+        for r in runs:
+            if r["run_number"] == n and r["path"].endswith("build-exe.yml"):
+                jobs = json.loads(sh("gh", "api", f"repos/{SRC}/actions/runs/{r['id']}/jobs"))["jobs"]
+                return any(s["name"] == DRIVE_STEP and s["conclusion"] == "success" for j in jobs for s in j["steps"])
+        if len(runs) < 100:
+            break
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ban")
     ap.add_argument("--ghi-chu", action="append", default=[])
     ap.add_argument("--khong-bat-buoc", action="store_true")
+    ap.add_argument("--drive-da-thay", action="store_true")
     a = ap.parse_args()
+    if not a.drive_da_thay and not drive_ok(a.ban):
+        raise SystemExit(f"Dừng: file trên Google Drive chưa được thay bằng bản {a.ban}. Nhờ chủ app thay tay rồi chạy lại với --drive-da-thay")
     tag, exe = f"v{a.ban}", "MKT-TALLC-Khach.exe"
     with tempfile.TemporaryDirectory() as t:
         rel = json.loads(sh("gh", "api", f"repos/{SRC}/releases/tags/{tag}"))

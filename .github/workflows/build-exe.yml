@@ -80,3 +80,17 @@ jobs:
           body: |
             Tải **MKT-TALLC.exe** bên dưới, bấm đúp để mở. Lần đầu vào tab **Cài đặt** để nhập Apify token, Gemini API key (miễn phí) và Google Sheets.
             Windows có thể cảnh báo "Windows protected your PC" vì file chưa ký số: bấm **More info → Run anyway**.
+      # Tự thay file cho nhân viên trên Google Drive. Chưa có khoá DRIVE_KEY trong Secrets thì bỏ qua.
+      - name: Kiểm tra khoá Google Drive
+        id: drive
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          DRIVE_KEY: ${{ secrets.DRIVE_KEY }}
+        run: if [ -n "$DRIVE_KEY" ]; then echo "co=1" >> "$GITHUB_OUTPUT"; else echo "Chưa có DRIVE_KEY, bỏ qua Google Drive"; fi
+      - name: Thay bản nội bộ trên Google Drive
+        if: steps.drive.outputs.co == '1'
+        env:
+          DRIVE_KEY: ${{ secrets.DRIVE_KEY }}
+          PYTHONUTF8: "1"
+        run: python scripts/day_len_drive.py dist/MKT-TALLC.exe 1.3.${{ github.run_number }}
