@@ -662,6 +662,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dict(STATE))
         if self.path == "/api/issuer":
             return self._issuer_api("", None)
+        if self.path == "/api/pancake":
+            from . import pancake
+            return self._send(200, pancake.public())
+        if self.path == "/api/pancake/export":
+            from . import pancake
+            from .util import now_vn
+            return self._send(200, pancake.export_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                              filename=f"khach_pancake_{now_vn():%Y%m%d_%H%M}.xlsx")
         if self.path == "/api/adlib":
             return self._send(200, _adlib_payload())
         if self.path == "/api/videos":
@@ -745,6 +753,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._issuer_api(self.path.rsplit("/", 1)[1], body)
         if self.path == "/api/settings":
             return self._save_settings(body)
+        if self.path.startswith("/api/pancake/"):
+            return self._pancake_api(self.path.rsplit("/", 1)[1], body)
         if self.path == "/api/adlib/search":
             kws = adlibrary.split_keywords(body.get("keyword"))
             if not kws:
@@ -1622,6 +1632,33 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _pancake_api(self, act, body):
+        from . import pancake
+        if act == "key":
+            names = {}
+            try:
+                from .facebook import service as fbs
+                names = {k: v.get("name") for k, v in fbs.store().data["pages"].items()}
+            except Exception:  # noqa: BLE001 – chỉ để hiện tên Page
+                pass
+            r = pancake.add_tokens(body.get("text"), names)
+            return self._send(200 if r["added"] else 400, dict(r, error="\n".join(r["errors"]) or "Dán khoá vào ô trước đã"))
+        if act == "clear":
+            if pancake.STATE["running"]:
+                return self._send(409, {"error": "Đang lọc, bấm Dừng trước đã"})
+            pancake.clear_tokens()
+            return self._send(200, {"ok": True})
+        if act == "start":
+            try:
+                pancake.start(body)
+            except pancake.PancakeError as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(202, {"ok": True})
+        if act == "cancel":
+            pancake.CANCEL.set()
+            return self._send(200, {"ok": True})
+        return self._send(404, {"error": "Không có chức năng này"})
+
     def _save_settings(self, body):
         values = {
             "SERPAPI_API_KEY": body.get("serpapi"), "APIFY_TOKEN": body.get("apify"), "ANTHROPIC_API_KEY": body.get("ai"),
@@ -2009,7 +2046,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="sec">Quảng cáo</div>
   <a data-nav="ads"><i>📊</i>Trình quản lý QC</a>
   <div class="sec">AI</div>
-  <a data-nav="ai"><i>🤖</i>Trợ lý AI</a><a data-nav="inbox"><i>💬</i>Tin nhắn khách <span id="ninbox" class="cnt"></span></a>
+  <a data-nav="ai"><i>🤖</i>Trợ lý AI</a><a data-nav="inbox"><i>💬</i>Tin nhắn khách <span id="ninbox" class="cnt"></span></a><a data-nav="pancake"><i>🥞</i>Khách Pancake</a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
   <a data-nav="adlib"><i>📣</i>Tìm quảng cáo</a>
@@ -2058,6 +2095,27 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div id="vempty" class="muted" style="padding:30px 0;text-align:center">Chưa có kết quả. Nhập từ khóa và bấm Tìm.</div>
  </section>
  <div class="vbar"><span id="vsel">0 video đã chọn</span><span><button class="ghost" id="vdl" style="width:auto;margin:0 8px 0 0;padding:9px 16px">⬇ Tải video đã chọn (không logo)</button><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></span></div>
+</div>
+<div id="v_pancake" class="hide">
+ <section class="card">
+  <div class="frow" style="margin-top:0"><b>Khoá Pancake</b><span class="muted" id="pkst" style="font-size:13px"></span>
+   <a id="pkedit" style="color:var(--acc);cursor:pointer;font-size:13px">Thêm / đổi khoá</a><a id="pkclr" style="color:var(--acc);cursor:pointer;font-size:13px">Xoá khoá</a></div>
+  <div id="pkbox"><textarea id="pkkey" rows="3" autocomplete="off" spellcheck="false" placeholder="Dán khoá vào đây. Nhiều khoá thì mỗi dòng 1 khoá" style="margin-top:8px;-webkit-text-security:disc"></textarea>
+   <div class="muted" style="font-size:12.5px;margin-top:6px"><b>Cách nhanh (1 khoá cho mọi Page):</b> pancake.vn → bấm ảnh đại diện → Cài đặt tài khoản → Access token, chép rồi dán vào đây. Khoá này hết hạn sau khoảng 90 ngày.<br><b>Cách khác (mỗi Page 1 khoá):</b> mở Page trên Pancake → Cài đặt → Công cụ → tạo mã Page Access Token. Nếu Page đã có mã đang dùng cho phần mềm khác thì chép mã cũ, đừng tạo lại.<br>Khoá được mã hoá, chỉ lưu trên máy này. App chỉ đọc hội thoại, không gửi tin.</div>
+   <button id="pksave" style="width:auto;margin:10px 0 0;padding:8px 16px">Kiểm tra và lưu khoá</button></div>
+ </section>
+ <section class="card" style="margin-top:16px">
+  <div class="frow" style="margin-top:0"><span class="flab">Có thẻ</span><input id="pkinc" value="chưa chốt đơn" style="width:220px;margin:0">
+   <span class="flab">Bỏ khách có thẻ</span><input id="pkexc" value="báo huỷ" style="width:220px;margin:0">
+   <span class="flab">Khách nhắn lần cuối từ ngày này trở về trước</span><input id="pkday" type="date" style="width:auto;margin:0"><b id="pkdayt" style="font-size:13px"></b></div>
+  <div class="muted" style="font-size:12.5px;margin-top:6px">Nhiều thẻ thì cách nhau bằng dấu phẩy. Không phân biệt chữ hoa, dấu; thẻ chỉ cần chứa cụm chữ này.</div>
+  <details style="margin-top:8px"><summary id="pkpsum">Page</summary><div style="margin:6px 0;font-size:13px"><a id="pkall" style="color:var(--acc);cursor:pointer">Chọn hết</a> · <a id="pknone" style="color:var(--acc);cursor:pointer">Bỏ hết</a></div><div id="pkpages" style="max-height:220px;overflow:auto"></div></details>
+  <div class="frow"><button id="pkgo" style="width:auto;margin:0;padding:9px 22px">Lọc khách</button><button id="pkstop" class="ghost hide" style="width:auto;margin:0;padding:9px 16px">Dừng</button>
+   <a id="pkxl" class="hide" href="/api/pancake/export" style="font-size:14px">⬇ Tải Excel (đủ danh sách)</a></div>
+  <div id="pkmsg" style="margin-top:8px"></div>
+ </section>
+ <section class="card" style="margin-top:16px"><div id="pkrep"></div><div id="pkrows" style="margin-top:12px"></div>
+  <div class="note" style="margin-top:12px">Facebook chỉ cho Page nhắn quảng cáo trong 24 giờ kể từ tin cuối của khách. Khách cũ hơn thì dùng quảng cáo tin nhắn, hoặc gọi nếu khách đã để lại số và đồng ý nhận tư vấn. Gửi loạt tin cho khách cũ dễ bị khoá Page.</div></section>
 </div>
 <div id="v_adlib" class="hide">
  <section class="card">
@@ -2703,7 +2761,7 @@ const $=id=>document.getElementById(id);
 const AUTH={st:null};
 (()=>{const _f=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _f(...a);
   if(r.status===401){try{const j=await r.clone().json();if(j.auth==="login"&&AUTH.st){AUTH.st.need_login=true;AUTH.st.user=null;authApply()}}catch(e){}}return r}})();
-const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",adlib:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",khach:"users",tg:"post",ai:"ai",inbox:"inbox"};
+const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",adlib:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",khach:"users",tg:"post",ai:"ai",inbox:"inbox",pancake:"inbox"};
 function authCan(key){const st=AUTH.st;if(!st||!st.enabled)return key!=="users"||true;if(!st.user)return false;return (st.user.perms||[]).includes(NAVPERM[key]||"")}
 function authFirst(){return [...document.querySelectorAll("[data-nav]")].map(a=>a.dataset.nav).find(k=>authCan(k))}
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -2729,7 +2787,7 @@ const NAV={
  groups:{t:"Nhóm trang",v:"fb",subs:[["Nhóm trang",["fb_groups"]]]},
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
- vid:{t:"Tìm video",v:"vid"},adlib:{t:"Tìm quảng cáo Facebook theo từ khóa",v:"adlib"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
+ vid:{t:"Tìm video",v:"vid"},adlib:{t:"Tìm quảng cáo Facebook theo từ khóa",v:"adlib"},pancake:{t:"Khách Pancake – lọc hội thoại theo thẻ",v:"pancake"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
  s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},khach:{t:"Bán app cho khách",v:"khach"},imged:{t:"Chỉnh ảnh bằng AI Muse",v:"imged"},
  ai:{t:"Trợ lý AI",v:"ai"},inbox:{t:"Tin nhắn khách trên Page",v:"inbox"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
@@ -2739,8 +2797,8 @@ function nav(key,sub){if(key==="tg"){nav("post",3);document.querySelectorAll(".s
   const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
   if(AUTH.st&&AUTH.st.enabled&&AUTH.st.user&&!authCan(key)){const f=authFirst();if(f&&f!==key)return nav(f);}
-  for(const v of ["vid","adlib","run","set","fb","ag","ads","dl","s1688","imged","users","khach","ai","inbox"])$("v_"+v).classList.toggle("hide",v!==n.v);
-  if(n.v==="adlib")lbLoad();if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
+  for(const v of ["vid","adlib","run","set","fb","ag","ads","dl","s1688","imged","users","khach","ai","inbox","pancake"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  if(n.v==="adlib")lbLoad();if(n.v==="pancake")pkLoad();if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
   if(n.v==="users")usersLoad();if(n.v==="khach")khLoad();
   if(n.v==="imged")imgLoad();
   if(n.v==="dl"){DL.site=n.site;dlOpen()}
@@ -2989,6 +3047,33 @@ for(const [g,k] of [["lbsort","sort"],["lbmin","min"]]){const box=document.query
 $("lbgo").onclick=async()=>{const kw=$("lbkw").value.trim();if(!kw){alert("Nhập từ khóa trước đã");return}
   $("lbgo").disabled=true;LB.q=null;const r=await post("/api/adlib/search",{keyword:kw,source:$("lbsrc").value,country:$("lbct").value,media:$("lbmd").value,active:$("lbac").value,limit:+$("lblm").value});
   if(!r.ok){$("lbgo").disabled=false;alert((await r.json()).error);return}lbLoad()};
+const pkN=n=>Number(n||0).toLocaleString("vi-VN");
+const PK={timer:null,edit:false,off:new Set()};
+async function pkLoad(){let r;try{const x=await fetch("/api/pancake");if(!x.ok)return;r=await x.json()}catch(e){return}
+  PK.r=r;const has=r.saved.length>0;$("pkst").textContent=has?`đã lưu, ${r.saved.length} Page`:"chưa có";
+  $("pkbox").classList.toggle("hide",has&&!PK.edit);$("pkedit").classList.toggle("hide",!has);$("pkclr").classList.toggle("hide",!has);$("pkedit").textContent=PK.edit?"Thôi":"Thêm / đổi khoá";
+  pkPages();$("pkgo").disabled=r.running;$("pkgo").textContent=r.running?"Đang lọc…":"Lọc khách";$("pkstop").classList.toggle("hide",!r.running);
+  $("pkxl").classList.toggle("hide",r.running||!r.total);
+  const bad=r.pages.filter(p=>p.error).length,uns=r.pages.reduce((a,p)=>a+p.unsure,0),q=r.query;
+  $("pkmsg").innerHTML=r.running?`<b>Đang đọc Pancake…</b> đã đọc ${pkN(r.pages.reduce((a,p)=>a+p.read,0))} hội thoại, lọc được ${pkN(r.pages.reduce((a,p)=>a+p.found,0))} khách`:
+    !r.done_at?'<span class="muted">Chưa lọc lần nào.</span>':`${r.stopped?'<span class="LỖI">Đã dừng giữa chừng, danh sách chưa đủ.</span> ':""}<b>${pkN(r.total)} khách</b>, ${pkN(r.with_phone)} khách có số điện thoại · nhắn lần cuối từ ${esc(q.until)} trở về trước`+
+    (bad?`<br><span class="LỖI">${bad} Page chưa đọc xong, danh sách còn thiếu. Xem bảng dưới.</span>`:"")+(uns?`<br><span class="muted">${pkN(uns)} hội thoại Pancake không cho biết ngày khách nhắn cuối, app không đưa vào danh sách.</span>`:"")+(r.error?`<br><span class="LỖI">${esc(r.error)}</span>`:"");
+  $("pkrep").innerHTML=r.pages.length?`<div class="tbl"><table><tr><th>Page</th><th>Đã đọc</th><th>Lọc được</th><th>Thẻ khớp</th><th>Thẻ loại trừ</th><th>Ghi chú</th></tr>`+r.pages.map(p=>`<tr><td>${esc(p.page)}</td><td>${pkN(p.read)}</td><td><b>${pkN(p.found)}</b></td><td>${esc(p.tags.join(", ")||"–")}</td><td>${esc(p.tags_out.join(", ")||"–")}</td><td>${p.error?`<span class="LỖI">${esc(p.error)}</span>`:esc(p.note)}</td></tr>`).join("")+"</table></div>":"";
+  $("pkrows").innerHTML=r.rows.length?(r.total>r.rows.length?`<div class="muted" style="margin-bottom:6px">Hiện ${r.rows.length} khách gần nhất, tải Excel để xem đủ ${pkN(r.total)}.</div>`:"")+`<div class="tbl"><table><tr><th>Khách</th><th>Page</th><th>Số điện thoại</th><th>Nhắn lần cuối</th><th>Thẻ</th><th>Tin cuối</th></tr>`+r.rows.map(x=>`<tr><td><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a></td><td>${esc(x.page)}</td><td>${esc(x.phones.join(", "))}</td><td>${esc(x.last)}${x.approx?' <span class="muted">(ước tính)</span>':""}<div class="muted">${x.days} ngày trước</div></td><td>${esc(x.tags.join(", "))}</td><td>${esc(x.snippet)}</td></tr>`).join("")+"</table></div>":"";
+  if(r.running&&!PK.timer)PK.timer=setInterval(pkLoad,2000);if(!r.running){clearInterval(PK.timer);PK.timer=null}}
+function pkPages(){const s=PK.r.saved,k=s.map(p=>p.id).join()+[...PK.off].join();$("pkpsum").textContent=`Page: chọn ${s.filter(p=>!PK.off.has(p.id)).length}/${s.length}`;if(k===PK.k)return;PK.k=k;
+  $("pkpages").innerHTML=s.map(p=>`<label class="chk" style="display:block"><input type="checkbox" data-id="${esc(p.id)}" ${PK.off.has(p.id)?"":"checked"}> ${esc(p.name)}</label>`).join("")}
+$("pkpages").addEventListener("change",e=>{const i=e.target.dataset.id;if(!i)return;e.target.checked?PK.off.delete(i):PK.off.add(i);pkPages()});
+$("pkall").onclick=()=>{PK.off.clear();pkPages()};$("pknone").onclick=()=>{PK.r.saved.forEach(p=>PK.off.add(p.id));pkPages()};
+$("pkday").oninput=()=>{const [y,m,d]=$("pkday").value.split("-");$("pkdayt").textContent=y?`= đến hết ngày ${+d} tháng ${+m} năm ${y}`:""};
+$("pkedit").onclick=()=>{PK.edit=!PK.edit;$("pkkey").value="";pkLoad()};
+$("pkclr").onclick=async()=>{if(!confirm("Xoá khoá Pancake đã lưu trên máy này?"))return;const r=await post("/api/pancake/clear");if(!r.ok){alert((await r.json()).error);return}PK.edit=false;pkLoad()};
+$("pksave").onclick=async()=>{const t=$("pkkey").value.trim();if(!t){alert("Dán khoá vào ô trước đã");return}
+  $("pksave").disabled=true;$("pksave").textContent="Đang kiểm tra…";let j,ok;try{const r=await post("/api/pancake/key",{text:t});ok=r.ok;j=await r.json()}catch(e){alert("Không lưu được, thử lại");return}finally{$("pksave").disabled=false;$("pksave").textContent="Kiểm tra và lưu khoá"}
+  if(!ok){alert(j.error);return}$("pkkey").value="";PK.edit=false;await pkLoad();alert(`Đã lưu, đọc được ${j.added} Page.`+(j.errors.length?"\n\nCòn lỗi:\n"+j.errors.join("\n"):""))};
+$("pkgo").onclick=async()=>{const pages=(PK.r?PK.r.saved:[]).filter(p=>!PK.off.has(p.id)).map(p=>p.id);$("pkgo").disabled=true;
+  const r=await post("/api/pancake/start",{include:$("pkinc").value,exclude:$("pkexc").value,until:$("pkday").value,pages});if(!r.ok){$("pkgo").disabled=false;alert((await r.json()).error);return}pkLoad()};
+$("pkstop").onclick=async()=>{await post("/api/pancake/cancel");$("pkmsg").textContent="Đang dừng…"};
 const lbLimits=()=>{const sp=$("lbsrc").value==="serpapi";$("lblm").innerHTML=(sp?[[30,"30 (1 lượt)"],[60,"60 (2 lượt)"],[90,"90 (3 lượt)"]]:[[20,"20"],[50,"50"],[100,"100"]]).map(([v,t])=>`<option value="${v}">${t}</option>`).join("")};
 try{$("lbsrc").value=localStorage.getItem("lb_src")==="apify"?"apify":"serpapi"}catch(e){}lbLimits();
 $("lbsrc").onchange=()=>{try{localStorage.setItem("lb_src",$("lbsrc").value)}catch(e){}lbLimits();lbLoad()};

@@ -640,3 +640,10 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Mở lại cùng một bảng trong 5 phút thì dùng số vừa đọc; số liệu được lưu trên máy nên mở lại app vẫn còn.
 - Bị giới hạn: vẫn hiện số gần nhất kèm giờ đọc, app tự đọc lại khi hết nghỉ (5 phút, bị tiếp thì nghỉ lâu hơn, tối đa 40 phút).
 - Cảnh báo/tự tắt quảng cáo không bao giờ dùng số cũ.
+
+## v1.3.121 – Xoay vòng không bỏ sót Page
+- Bài hẹn cũ trên Facebook đã qua giờ không còn chặn Page đăng video đó. Page nào bị bỏ qua thì bảng xoay vòng hiện rõ lý do.
+
+## v1.3.122 – Khách Pancake: lọc hội thoại theo thẻ
+- Menu **🥞 Khách Pancake**: dán khoá Pancake, chọn thẻ cần có, thẻ loại trừ và ngày khách nhắn cuối → ra danh sách khách kèm số điện thoại, tải Excel.
+- App chỉ đọc, không gửi tin. Page nào đọc lỗi hoặc thiếu thẻ thì ghi rõ trong bảng.

@@ -69,6 +69,10 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   The station needs its own bot: a webhook breaks machines still polling the same bot with getUpdates.
 - Rotation skips (`plan.py`): an old "Đã hẹn trên Facebook" item keeps that status after Facebook posts it, so once `scheduled_at` has
   passed it no longer blocks the Page. A real skip logs an event, sets `skip` on the assignment (shown in the table), and stays out of `cycle`.
+- Khách Pancake (v1.3.122, `scout/pancake.py`, perm `inbox`): READ-ONLY filter of Pancake inbox conversations by tag names (include/exclude) and
+  last customer message date, Excel export. Tokens (account or per-page) encrypted in `pancake.json`, never in the exported config. Tag ids differ
+  per Page → match by name. API facts come from other open-source clients (official docs host was unreachable); not yet run with a real token.
+  No bulk sending: Facebook forbids promotional messages outside 24 hours.
 
 ## Rules
 - Repo is **public**: never commit secrets, `.env`, tokens, real data. Keys are entered by the user in the app's Settings.

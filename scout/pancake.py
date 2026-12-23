@@ -1,0 +1,431 @@
+"""Mục "Khách Pancake": đọc hội thoại inbox của các Page trên Pancake, lọc theo thẻ + ngày khách nhắn cuối, xuất Excel.
+
+CHỈ ĐỌC – không gửi tin, không gắn thẻ. Hai loại khoá (tự nhận ra khi dán):
+- khoá tài khoản (access_token, tối đa ~90 ngày): đọc mọi Page tài khoản đó quản lý, đi API pages.fm/api/v1;
+- khoá Page (page_access_token, mỗi Page một khoá): API công khai pages.fm/api/public_api.
+Lưu ý API: lỗi thường trả HTTP 200 kèm success=false; giờ là UTC không ghi múi giờ; tối đa 5 lần gọi/giây/Page;
+mỗi Page có bộ mã thẻ riêng nên phải so theo TÊN thẻ. Khoá lưu mã hoá ở <dữ liệu>/pancake.json, không nằm trong file
+cấu hình xuất cho nhân viên. Danh sách khách chỉ giữ trong bộ nhớ, muốn giữ lại thì xuất Excel.
+"""
+from __future__ import annotations
+
+import base64
+import http.client
+import io
+import json
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+from .paths import data_dir
+from .secretstore import protect, unprotect
+from .util import VN_TZ, fmt_vn, now_vn, strip_accents
+
+BASE = "https://pages.fm/api"
+GAP_S = 0.25                 # dưới 5 lần/giây/Page
+WORKERS = 4
+MAX_CALLS = 3000             # chặn lặp vô hạn: 3000 × 60 hội thoại mỗi Page
+TOKEN_RE = re.compile(r"[A-Za-z0-9_\-.=]{20,4000}")
+LOCK = threading.RLock()
+
+
+class PancakeError(RuntimeError):
+    pass
+
+
+class BadToken(PancakeError):
+    pass
+
+
+class Stopped(Exception):
+    pass
+
+
+# ------------------------------------------------------------ gọi API
+def _get(path: str, _sleep=time.sleep, **params) -> dict:
+    url = f"{BASE}/{path}?" + urllib.parse.urlencode({k: v for k, v in params.items() if v not in (None, "")})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"Accept": "application/json"}), timeout=30) as r:
+                raw = r.read().decode("utf-8", "replace")
+            break
+        except urllib.error.HTTPError as e:                     # không bao giờ đưa địa chỉ gọi (có khoá) vào lỗi
+            if e.code in (429, 500, 502, 503, 504) and attempt < 3:
+                _sleep(2 ** attempt)
+                continue
+            if e.code in (401, 403):
+                raise BadToken("Pancake từ chối khoá (sai, hết hạn hoặc đã bị tạo lại)") from None
+            raise PancakeError(f"Pancake báo lỗi {e.code}") from None
+        except (OSError, http.client.HTTPException):
+            if attempt < 3:
+                _sleep(2 ** attempt)
+                continue
+            raise PancakeError("Không kết nối được Pancake – kiểm tra mạng rồi thử lại") from None
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        raise PancakeError("Pancake không trả dữ liệu cho loại khoá này – thử dùng khoá của từng Page") from None
+    if not isinstance(d, dict):
+        raise PancakeError("Pancake trả dữ liệu lạ")
+    if d.get("success") is False:
+        msg = str(d.get("message") or d.get("error_code") or "không rõ")[:200]
+        if d.get("error_code") in (101, 102) or "access_token" in msg.lower():
+            raise BadToken("Pancake báo khoá không đúng hoặc đã hết hạn")
+        raise PancakeError(f"Pancake báo lỗi: {msg}")
+    return d
+
+
+def parse_time(s) -> datetime | None:
+    """Giờ Pancake (UTC, thường không ghi múi giờ) → giờ Việt Nam."""
+    try:
+        t = datetime.fromisoformat(str(s).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(VN_TZ)
+
+
+def norm(s) -> str:
+    return " ".join(strip_accents(str(s or "")).lower().split())
+
+
+# ------------------------------------------------------------ khoá đã lưu
+def _file():
+    return data_dir() / "pancake.json"
+
+
+def _load() -> dict:
+    try:
+        d = json.loads(_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    return {"account": d.get("account") or "", "pages": d.get("pages") or {}}
+
+
+def _save(d: dict):
+    tmp = _file().with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(_file())
+
+
+def _account_pages(token: str) -> dict:
+    d = _get("v1/pages", access_token=token)
+    g = d.get("categorized") or d.get("pages") or {}
+    rows = g if isinstance(g, list) else (g.get("activated") or [])
+    return {str(p["id"]): {"name": str(p.get("name") or p["id"])} for p in rows if isinstance(p, dict) and p.get("id")}
+
+
+def _token_page(token: str) -> str:
+    """Mã Page nằm trong phần giữa của khoá (JWT)."""
+    try:
+        part = token.split(".")[1]
+        d = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return str(d.get("page_id") or d.get("id") or "")
+    except (IndexError, ValueError, AttributeError):
+        return ""
+
+
+def add_tokens(text: str, names: dict | None = None) -> dict:
+    """Dán 1 hay nhiều khoá, mỗi dòng 1 khoá (khoá Page có thể ghi "mã_Page khoá"). Thử từng khoá trước khi lưu."""
+    added, errors = 0, []
+    for n, line in enumerate([x.split() for x in str(text or "").splitlines() if x.strip()], 1):
+        tok, pid = line[-1], (line[0] if len(line) > 1 else "")
+        if not TOKEN_RE.fullmatch(tok):
+            errors.append(f"Dòng {n}: khoá chưa đủ hoặc có ký tự lạ")
+            continue
+        try:
+            if not pid:
+                try:
+                    pages = _account_pages(tok)
+                except BadToken:
+                    pages = None                                 # không phải khoá tài khoản → thử như khoá Page
+                if pages is not None:
+                    if not pages:
+                        errors.append(f"Dòng {n}: khoá đúng nhưng tài khoản chưa có Page nào đang bật trên Pancake")
+                        continue
+                    with LOCK:
+                        d = _load()
+                        d["account"] = protect(tok)
+                        d["pages"] = {k: v for k, v in d["pages"].items() if v.get("token")}
+                        for k, v in pages.items():
+                            d["pages"].setdefault(k, {}).update(v)
+                        _save(d)
+                    added += len(pages)
+                    continue
+                pid = _token_page(tok)
+            if not re.fullmatch(r"[A-Za-z0-9_\-]{1,80}", pid):
+                errors.append(f"Dòng {n}: khoá sai, hoặc không đọc được mã Page – ghi mã Page trước khoá, cách nhau 1 dấu cách")
+                continue
+            _tags(pid, {"token": tok})
+            with LOCK:
+                d = _load()
+                old = d["pages"].get(pid) or {}
+                d["pages"][pid] = {"name": old.get("name") or (names or {}).get(pid) or pid, "token": protect(tok)}
+                _save(d)
+            added += 1
+        except PancakeError as e:
+            errors.append(f"Dòng {n}: {e}")
+    return {"added": added, "errors": errors}
+
+
+def clear_tokens():
+    with LOCK:
+        _file().unlink(missing_ok=True)
+        STATE.update(rows=[], pages=[], done_at="", query=None)
+
+
+# ------------------------------------------------------------ đọc 1 Page
+def _call(pid: str, auth: dict, what: str, **params) -> dict:
+    q = urllib.parse.quote(pid, safe="")
+    if auth.get("token"):
+        ver = "v2" if what == "conversations" else "v1"
+        return _get(f"public_api/{ver}/pages/{q}/{what}", page_access_token=auth["token"], **params)
+    return _get(f"v1/pages/{q}/{'settings' if what == 'tags' else what}", access_token=auth["account"], **params)
+
+
+def _tags(pid: str, auth: dict) -> dict:
+    d = _call(pid, auth, "tags")
+    rows = d.get("tags") if auth.get("token") else (d.get("settings") or {}).get("tags")
+    return {str(t["id"]): str(t.get("text") or t.get("name") or "").strip() for t in rows or []
+            if isinstance(t, dict) and t.get("id") is not None}
+
+
+def _conv_tags(c: dict) -> list[str]:
+    return [str(t.get("id") if isinstance(t, dict) else t) for t in c.get("tags") or [] if t is not None]
+
+
+def _pages_of(pid: str, auth: dict, tag: str, cancel, sleep):
+    """Lần lượt từng loạt hội thoại inbox; tag = nhờ Pancake lọc sẵn 1 mã thẻ ("" = lấy hết)."""
+    seen: set[str] = set()
+    cursor, got = "", 0
+    for _ in range(MAX_CALLS):
+        if cancel.is_set():
+            raise Stopped
+        p = {"type": "INBOX", "tags": tag}
+        if auth.get("token"):
+            p.update(order_by="updated_at", last_conversation_id=cursor)
+        else:
+            p.update(current_count=got or None)
+        rows = _call(pid, auth, "conversations", **p).get("conversations")
+        if not isinstance(rows, list):
+            raise PancakeError("Pancake không trả danh sách hội thoại")
+        rows = [c for c in rows if isinstance(c, dict) and c.get("id")]
+        new = [c for c in rows if str(c["id"]) not in seen]
+        if not new:
+            return
+        seen.update(str(c["id"]) for c in new)
+        got += len(rows)
+        cursor = str(rows[-1]["id"])
+        yield new
+        sleep(GAP_S)
+    raise PancakeError("quá nhiều hội thoại, chưa đọc hết")
+
+
+def _phones(c: dict) -> list[str]:
+    out = []
+    for p in c.get("recent_phone_numbers") or []:
+        v = str((p.get("phone_number") or p.get("captured") or "") if isinstance(p, dict) else p).strip()
+        if v and v not in out:
+            out.append(v)
+    return out
+
+
+def _wanted(names: dict, words: list[str]) -> set[str]:
+    return {i for i, n in names.items() if any(w in norm(n) for w in words)}
+
+
+def scan_page(pid: str, name: str, auth: dict, q: dict, cancel, on_count=None, sleep=time.sleep, now=None) -> dict:
+    """q: include/exclude = danh sách tên thẻ đã chuẩn hoá, until = hết ngày này (giờ VN)."""
+    now = now or now_vn()
+    st = {"page_id": pid, "page": name, "read": 0, "found": 0, "unsure": 0, "note": "", "error": "", "tags": [], "tags_out": []}
+    rows: dict[str, dict] = {}
+    try:
+        tags = _tags(pid, auth)
+        inc, exc = _wanted(tags, q["include"]), _wanted(tags, q["exclude"])
+        inc -= exc
+        st.update(tags=sorted(tags[i] for i in inc), tags_out=sorted(tags[i] for i in exc))
+        if q["include"] and not inc:
+            st["note"] = "Page không có thẻ cần lọc"
+            return {"st": st, "rows": []}
+        if q["exclude"] and not exc:
+            st["note"] = "Page không có thẻ loại trừ"
+        seen: set[str] = set()
+
+        def take(batch):
+            for c in batch:
+                cid = str(c["id"])
+                if cid in seen or str(c.get("type") or "INBOX") != "INBOX":
+                    continue
+                seen.add(cid)
+                st["read"] += 1
+                mine = _conv_tags(c)
+                if (q["include"] and not inc & set(mine)) or exc & set(mine):
+                    continue
+                exact = parse_time(c.get("last_customer_interactive_at"))
+                last = exact or parse_time(c.get("updated_at"))
+                if last is None or last > q["until"]:
+                    if exact is None:            # không biết khách nhắn lúc nào, chỉ biết hội thoại mới có động tĩnh
+                        st["unsure"] += 1
+                    continue
+                cus = next((x for x in c.get("customers") or [] if isinstance(x, dict)), {})
+                rows[cid] = {"page": name, "name": str((c.get("from") or {}).get("name") or cus.get("name") or "(không rõ tên)"),
+                             "phones": _phones(c), "last": f"{last:%Y-%m-%d %H:%M}", "days": max(0, (now - last).days),
+                             "approx": exact is None, "tags": [tags.get(i, f"#{i}") for i in mine],
+                             "snippet": re.sub(r"<[^>]+>", " ", str(c.get("snippet") or "")).strip()[:300],
+                             "url": "https://pancake.vn/" + urllib.parse.quote(pid, safe="") + "?c_id=" + urllib.parse.quote(cid, safe="")}
+                st["found"] = len(rows)
+            if on_count:
+                on_count(st)
+
+        full = not inc
+        for tag in sorted(inc):
+            first = True
+            for batch in _pages_of(pid, auth, tag, cancel, sleep):
+                # Pancake có thật sự lọc theo thẻ không? Loạt đầu lẫn hội thoại không có thẻ → đọc hết cho chắc
+                if first and any(tag not in _conv_tags(c) for c in batch):
+                    full = True
+                    break
+                first = False
+                take(batch)
+            if first:
+                full = True
+            if full:
+                break
+        if full:
+            for batch in _pages_of(pid, auth, "", cancel, sleep):
+                take(batch)
+    except PancakeError as e:
+        st["error"] = str(e)
+    return {"st": st, "rows": list(rows.values())}
+
+
+# ------------------------------------------------------------ lần quét
+STATE = {"running": False, "error": "", "pages": [], "rows": [], "done_at": "", "query": None, "stopped": False}
+CANCEL = threading.Event()
+
+
+def words(text) -> list[str]:
+    out = []
+    for w in re.split(r"[,;\n]+", str(text or "")):
+        w = norm(w)
+        if w and w not in out:
+            out.append(w)
+    return out[:20]
+
+
+def start(body: dict) -> None:
+    """Kiểm tra yêu cầu rồi chạy nền. Sai → PancakeError."""
+    try:
+        day = datetime.strptime(str(body.get("until") or ""), "%Y-%m-%d").replace(tzinfo=VN_TZ)
+    except ValueError:
+        raise PancakeError("Chọn ngày trước đã") from None
+    d = _load()
+    want = {str(x) for x in body.get("pages") or []}
+    pages = {k: v for k, v in d["pages"].items() if k in want}
+    if not d["pages"]:
+        raise PancakeError("Chưa có khoá Pancake – dán khoá vào ô phía trên trước đã")
+    if not pages:
+        raise PancakeError("Chọn ít nhất 1 Page")
+    q = {"include": words(body.get("include")), "exclude": words(body.get("exclude")),
+         "until": day + timedelta(days=1) - timedelta(microseconds=1)}
+    try:
+        account = unprotect(d["account"])
+        jobs = [(k, v.get("name") or k, {"token": unprotect(v.get("token")), "account": account}) for k, v in pages.items()]
+    except (OSError, ValueError):
+        raise PancakeError("Không mở được khoá Pancake đã lưu trên máy này – bấm Xoá khoá rồi dán lại") from None
+    with LOCK:
+        if STATE["running"]:
+            raise PancakeError("Đang lọc, chờ xong đã")
+        CANCEL.clear()
+        STATE.update(running=True, error="", stopped=False, rows=[], done_at="", pages=[],
+                     query={"include": str(body.get("include") or ""), "exclude": str(body.get("exclude") or ""),
+                            "until": f"{day:%d/%m/%Y}"})
+    threading.Thread(target=_run, args=(jobs, q), daemon=True, name="pancake").start()
+
+
+def _run(jobs: list, q: dict):
+    live = {pid: {"page_id": pid, "page": name, "read": 0, "found": 0, "unsure": 0, "note": "đang chờ", "error": "", "tags": [],
+                  "tags_out": [], "wait": True} for pid, name, _ in jobs}
+
+    def show():
+        with LOCK:
+            STATE["pages"] = [dict(x) for x in live.values()]
+
+    def one(job):
+        pid, name, auth = job
+        if CANCEL.is_set():
+            raise Stopped
+
+        def count(st):
+            live[pid] = {**st, "wait": True}
+            show()
+        r = scan_page(pid, name, auth, q, CANCEL, count)
+        live[pid] = r["st"]
+        with LOCK:
+            STATE["rows"] = sorted(STATE["rows"] + r["rows"], key=lambda x: x["last"], reverse=True)
+        show()
+
+    show()
+    err, stopped = "", False
+    try:
+        with ThreadPoolExecutor(WORKERS) as ex:
+            for f in [ex.submit(one, j) for j in jobs]:
+                try:
+                    f.result()
+                except Stopped:
+                    stopped = True
+                except Exception as e:  # noqa: BLE001 – 1 Page lỗi không làm hỏng Page khác
+                    err = f"Lỗi khi lọc: {type(e).__name__}"
+    finally:
+        for x in live.values():
+            if x.pop("wait", None):
+                x["note"], x["error"] = "", "chưa đọc xong"
+        show()
+        with LOCK:
+            STATE.update(running=False, error=err, stopped=stopped, done_at=fmt_vn(now_vn()))
+
+
+def public(limit: int = 300) -> dict:
+    d = _load()
+    with LOCK:
+        st = dict(STATE, rows=STATE["rows"][:limit], total=len(STATE["rows"]),
+                  with_phone=sum(1 for r in STATE["rows"] if r["phones"]))
+    st["saved"] = [{"id": k, "name": v.get("name") or k} for k, v in sorted(d["pages"].items(), key=lambda x: norm(x[1].get("name")))]
+    return st
+
+
+def export_xlsx() -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    with LOCK:
+        rows, pages = list(STATE["rows"]), [dict(p) for p in STATE["pages"]]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Khach"
+    head = ["Page", "Khách", "Số điện thoại", "Khách nhắn lần cuối", "Số ngày trước", "Thẻ", "Tin cuối", "Mở trên Pancake"]
+    for sheet, header, data in (
+            (ws, head, [[r["page"], r["name"], ", ".join(r["phones"]), r["last"] + (" (ước tính)" if r["approx"] else ""), r["days"],
+                         ", ".join(r["tags"]), r["snippet"], r["url"]] for r in rows]),
+            (wb.create_sheet("Theo Page"), ["Page", "Đã đọc", "Lọc được", "Không rõ ngày khách nhắn", "Thẻ đã lọc", "Thẻ loại trừ", "Ghi chú"],
+             [[p["page"], p["read"], p["found"], p["unsure"], ", ".join(p["tags"]), ", ".join(p["tags_out"]),
+               ("LỖI: " + p["error"]) if p["error"] else p["note"]] for p in pages])):
+        for r_i, vals in enumerate([header, *data], 1):
+            for c_i, v in enumerate(vals, 1):
+                c = sheet.cell(row=r_i, column=c_i)
+                if isinstance(v, str):
+                    c.value = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", v)
+                    c.data_type = "s"         # tên/tin của khách bắt đầu bằng "=" không bị hiểu là công thức
+                else:
+                    c.value = v
+        for c in sheet[1]:
+            c.font = Font(bold=True)
+        sheet.freeze_panes = "A2"
+        for col, w in zip("ABCDEFGH", (30, 26, 18, 24, 14, 30, 60, 50)):
+            sheet.column_dimensions[col].width = w
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()

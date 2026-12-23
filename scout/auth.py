@@ -38,7 +38,7 @@ FEATURES = [
     ("s1688", "Tìm 1688 bằng ảnh"),
     ("imged", "Chỉnh ảnh AI"),
     ("ai", "Trợ lý AI (hỏi đáp, viết content, tra dữ liệu)"),
-    ("inbox", "Tin nhắn khách trên Page"),
+    ("inbox", "Tin nhắn khách trên Page · Khách Pancake"),
     ("dl", "Tải TikTok / Douyin"),
     ("set", "Cài đặt (khóa API, Google Sheet…)"),
 ]
@@ -396,7 +396,7 @@ def perm_for(path: str) -> str | None:
     table = [("/api/fb", "post"), ("/api/ads", "ads"), ("/api/videos", "vid"), ("/api/adlib", "vid"), ("/api/run", "run"),
              ("/api/history", "run"), ("/api/1688", "s1688"), ("/api/img", "imged"), ("/api/dl", "dl"),
              ("/api/settings", "set"), ("/api/export-config", "set"), ("/api/import-config", "set"), ("/api/team", "set"),
-             ("/api/agents", "set"), ("/api/assistant", "ai"), ("/api/inbox", "inbox")]
+             ("/api/agents", "set"), ("/api/assistant", "ai"), ("/api/inbox", "inbox"), ("/api/pancake", "inbox")]
     for pre, perm in table:
         if p == pre or p.startswith(pre + "/") or p.startswith(pre + "?"):
             return perm
