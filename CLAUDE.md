@@ -73,6 +73,11 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   last customer message date, Excel export. Tokens (account or per-page) encrypted in `pancake.json`, never in the exported config. Tag ids differ
   per Page → match by name. API facts come from other open-source clients (official docs host was unreachable); not yet run with a real token.
   No bulk sending: Facebook forbids promotional messages outside 24 hours.
+- Shopee (v1.3.124, `scout/shopee.py` logic + `scout/shopee_ui.py` HTML/JS spliced into `PAGE`, perm `shopee`): merges the owner's Claude skills. Works only on
+  files the seller exports (column guess → user confirms mapping), stores `shopee.json` locally, never touches Shopee. Listing export fills the shop's own
+  mass-upload template by hidden row-1 keys (`ps_*`), data from row 7. Images come from the Muse studio. File layouts other than that template are assumed from
+  column names, not yet checked on real exports. Next step if the owner gets Shopee Open Platform keys: read/write through the official API (never the
+  seller-centre internal API used by the old skill).
 
 ## Rules
 - Repo is **public**: never commit secrets, `.env`, tokens, real data. Keys are entered by the user in the app's Settings.

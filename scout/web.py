@@ -20,7 +20,7 @@ from .history import FILE_NAME as HISTORY_FILE
 from .paths import data_dir, ensure_user_files
 from .history import History
 from .pipeline import RunLog, safe_run, with_retry
-from . import adlibrary, edition, videosearch
+from . import adlibrary, edition, shopee_ui, videosearch
 from . import license as lic
 from . import updates
 from .providers.apify import Cancelled
@@ -662,6 +662,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dict(STATE))
         if self.path == "/api/issuer":
             return self._issuer_api("", None)
+        if self.path.split("?", 1)[0] in ("/api/shopee", "/api/shopee/export"):
+            return self._shopee_get()
         if self.path == "/api/pancake":
             from . import pancake
             return self._send(200, pancake.public())
@@ -705,7 +707,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self):
         n = int(self.headers.get("Content-Length", 0))
-        if n > (90_000_000 if self.path.startswith(("/api/1688/", "/api/img/")) else 2_000_000):
+        if n > (90_000_000 if self.path.startswith(("/api/1688/", "/api/img/", "/api/shopee/")) else 2_000_000):
             raise ValueError("Dữ liệu quá lớn")
         return json.loads(self.rfile.read(n) or b"{}")
 
@@ -753,6 +755,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._issuer_api(self.path.rsplit("/", 1)[1], body)
         if self.path == "/api/settings":
             return self._save_settings(body)
+        if self.path.startswith("/api/shopee/"):
+            from . import shopee
+            try:
+                return self._send(200, shopee.handle(self.path.rsplit("/", 1)[1], body, load_config(CFG_PATH)))
+            except shopee.ShopeeError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001 – lỗi AI/mạng/ổ đĩa: báo ra màn hình
+                return self._send(500, {"error": f"Không làm được: {str(e)[:300]}"})
         if self.path.startswith("/api/pancake/"):
             return self._pancake_api(self.path.rsplit("/", 1)[1], body)
         if self.path == "/api/adlib/search":
@@ -1632,6 +1642,25 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _shopee_get(self):
+        from urllib.parse import parse_qs, urlparse
+        from . import shopee
+        from .util import now_vn
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/api/shopee":
+            return self._send(200, shopee.public(q.get("part", "")))
+        k, day = q.get("kind", ""), f"{now_vn():%Y%m%d_%H%M}"
+        xl = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        try:
+            if k == "listing":
+                return self._send(200, shopee.export_listing(), xl, filename=f"dang_shopee_{day}.xlsx")
+            if k == "images":
+                return self._send(200, shopee.export_images(), "application/zip", filename=f"anh_shopee_{day}.zip")
+            return self._send(200, shopee.export_xlsx(k), xl, filename=f"shopee_{k}_{day}.xlsx")
+        except shopee.ShopeeError as e:
+            return self._send(400, {"error": str(e)})
+
     def _pancake_api(self, act, body):
         from . import pancake
         if act == "key":
@@ -2045,6 +2074,8 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <a data-nav="post"><i>➤</i>Post bài</a><a data-nav="prog"><i>〰</i>Tiến trình <span id="nprog" class="cnt"></span></a><a data-nav="review"><i>✎</i>Duyệt nội dung <span id="qcount" class="cnt"></span></a>
   <div class="sec">Quảng cáo</div>
   <a data-nav="ads"><i>📊</i>Trình quản lý QC</a>
+  <div class="sec">Sàn</div>
+  <a data-nav="shopee"><i>🛒</i>Shopee</a>
   <div class="sec">AI</div>
   <a data-nav="ai"><i>🤖</i>Trợ lý AI</a><a data-nav="inbox"><i>💬</i>Tin nhắn khách <span id="ninbox" class="cnt"></span></a><a data-nav="pancake"><i>🥞</i>Khách Pancake</a>
   <div class="sec">Video & sản phẩm</div>
@@ -2096,6 +2127,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  </section>
  <div class="vbar"><span id="vsel">0 video đã chọn</span><span><button class="ghost" id="vdl" style="width:auto;margin:0 8px 0 0;padding:9px 16px">⬇ Tải video đã chọn (không logo)</button><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></span></div>
 </div>
+<!--SHOPEE_HTML-->
 <div id="v_pancake" class="hide">
  <section class="card">
   <div class="frow" style="margin-top:0"><b>Khoá Pancake</b><span class="muted" id="pkst" style="font-size:13px"></span>
@@ -2761,7 +2793,7 @@ const $=id=>document.getElementById(id);
 const AUTH={st:null};
 (()=>{const _f=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _f(...a);
   if(r.status===401){try{const j=await r.clone().json();if(j.auth==="login"&&AUTH.st){AUTH.st.need_login=true;AUTH.st.user=null;authApply()}}catch(e){}}return r}})();
-const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",adlib:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",khach:"users",tg:"post",ai:"ai",inbox:"inbox",pancake:"inbox"};
+const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",adlib:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",khach:"users",tg:"post",ai:"ai",inbox:"inbox",pancake:"inbox",shopee:"shopee"};
 function authCan(key){const st=AUTH.st;if(!st||!st.enabled)return key!=="users"||true;if(!st.user)return false;return (st.user.perms||[]).includes(NAVPERM[key]||"")}
 function authFirst(){return [...document.querySelectorAll("[data-nav]")].map(a=>a.dataset.nav).find(k=>authCan(k))}
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -2789,6 +2821,7 @@ const NAV={
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
  vid:{t:"Tìm video",v:"vid"},adlib:{t:"Tìm quảng cáo Facebook theo từ khóa",v:"adlib"},pancake:{t:"Khách Pancake – lọc hội thoại theo thẻ",v:"pancake"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
  s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},khach:{t:"Bán app cho khách",v:"khach"},imged:{t:"Chỉnh ảnh bằng AI Muse",v:"imged"},
+ shopee:{t:"Shopee",v:"shopee",subs:[["Soát giá",["sp_price"],"price"],["Đăng sản phẩm",["sp_list"],"list"],["Khuyến mãi",["sp_promo"],"promo"],["Đơn hoàn & đền bù",["sp_returns"],"returns"],["Quảng cáo",["sp_ads"],"ads"],["Lịch video",["sp_video"],"video"],["Trả lời khách",["sp_chat"],"chat"]]},
  ai:{t:"Trợ lý AI",v:"ai"},inbox:{t:"Tin nhắn khách trên Page",v:"inbox"}};
 const vis=id=>!$(id).classList.contains("hide")&&!$("v_fb").classList.contains("hide");
 let CUR="vid",CURSUB=0;
@@ -2797,8 +2830,8 @@ function nav(key,sub){if(key==="tg"){nav("post",3);document.querySelectorAll(".s
   const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
   if(AUTH.st&&AUTH.st.enabled&&AUTH.st.user&&!authCan(key)){const f=authFirst();if(f&&f!==key)return nav(f);}
-  for(const v of ["vid","adlib","run","set","fb","ag","ads","dl","s1688","imged","users","khach","ai","inbox","pancake"])$("v_"+v).classList.toggle("hide",v!==n.v);
-  if(n.v==="adlib")lbLoad();if(n.v==="pancake")pkLoad();if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
+  for(const v of ["vid","adlib","run","set","fb","ag","ads","dl","s1688","imged","users","khach","ai","inbox","pancake","shopee"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  if(n.v==="adlib")lbLoad();if(n.v==="pancake")pkLoad();if(n.v==="shopee")spOpen(n.subs[CURSUB][2]);if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
   if(n.v==="users")usersLoad();if(n.v==="khach")khLoad();
   if(n.v==="imged")imgLoad();
   if(n.v==="dl"){DL.site=n.site;dlOpen()}
@@ -3047,6 +3080,7 @@ for(const [g,k] of [["lbsort","sort"],["lbmin","min"]]){const box=document.query
 $("lbgo").onclick=async()=>{const kw=$("lbkw").value.trim();if(!kw){alert("Nhập từ khóa trước đã");return}
   $("lbgo").disabled=true;LB.q=null;const r=await post("/api/adlib/search",{keyword:kw,source:$("lbsrc").value,country:$("lbct").value,media:$("lbmd").value,active:$("lbac").value,limit:+$("lblm").value});
   if(!r.ok){$("lbgo").disabled=false;alert((await r.json()).error);return}lbLoad()};
+/*SHOPEE_JS*/
 const pkN=n=>Number(n||0).toLocaleString("vi-VN");
 const PK={timer:null,edit:false,off:new Set()};
 async function pkLoad(){let r;try{const x=await fetch("/api/pancake");if(!x.ok)return;r=await x.json()}catch(e){return}
@@ -4397,3 +4431,4 @@ loadV();fetch("/api/videos").then(r=>r.json()).then(r=>{if(r.running)V.timer=set
 nav(A.popped?"ads":(()=>{try{return localStorage.getItem("scout_nav")}catch(e){return ""}})()||"vid");
 if(CUR!=="acc"&&NAV[CUR].v!=="fb")fetch("/api/fb").then(r=>r.json()).then(r=>{F.data=r;renderFb()});
 </script></body></html>"""
+PAGE = PAGE.replace("<!--SHOPEE_HTML-->", shopee_ui.HTML).replace("/*SHOPEE_JS*/", shopee_ui.JS)

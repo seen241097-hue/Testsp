@@ -650,3 +650,10 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.123 – Sửa lỗi "Pancake báo lỗi 500" khi lọc khách
 - Gửi mã thẻ đúng kiểu web Pancake dùng. Nếu Pancake vẫn lỗi khi lọc theo thẻ, app tự đọc hết hội thoại rồi lọc trên máy.
+
+## v1.3.124 – Mục Shopee
+
+- Mục mới **🛒 Shopee**, gồm 7 phần: Soát giá (kèm tư vấn lời mời sale), Đăng sản phẩm, Khuyến mãi, Đơn hoàn & đền bù, Quảng cáo, Lịch video, Trả lời khách.
+- App làm việc với file Excel/CSV tải từ Kênh Người bán. Khi nhập file, app đoán sẵn cột và cho xem lại trước khi nhập. App không đăng nhập Shopee, không tự sửa giá, đăng bài, đổi quảng cáo hay gửi tin.
+- Đăng sản phẩm: AI viết tên và mô tả, app soát lỗi theo giới hạn trong file mẫu của Shopee, duyệt xong thì điền vào file mẫu đăng hàng loạt. Ảnh lấy từ mục **Chỉnh ảnh AI Muse**.
+- Dữ liệu (giá nhập, đơn hoàn…) lưu trên từng máy, không nằm trong file cấu hình gửi nhân viên. Nhân viên cần được chủ cấp quyền **Shopee** mới thấy mục này.
