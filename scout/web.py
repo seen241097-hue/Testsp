@@ -2085,7 +2085,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <a data-nav="dltt"><i>⬇</i>Tải TikTok <span id="ndltt" class="cnt"></span></a><a data-nav="dldy"><i>⬇</i>Tải Douyin <span id="ndldy" class="cnt"></span></a>
  </nav>
  <div class="sidefoot"><a data-nav="tg"><i>📨</i>Thông báo Telegram</a><a data-nav="set"><i>⚙</i>Cài đặt</a>
-  <div class="me"><span class="av" id="meav">?</span><div><b id="who">Chưa đặt tên</b><div class="muted" style="font-size:11px" id="mesub">MKT-TALLC · <span id="chname2" style="color:var(--acc);cursor:pointer">đổi tên</span></div>
+  <div class="me"><span class="av" id="meav">?</span><div><b id="who">Chưa đặt tên</b><div class="muted" style="font-size:11px" id="mesub">MKT-TALLC · <span id="chname2" style="color:var(--acc);cursor:pointer">đổi tên</span></div><div class="muted" style="font-size:11px" id="appver"></div>
    <div class="muted hide" style="font-size:11px" id="meauth"><span id="merole"></span> · <span id="mepw" style="color:var(--acc);cursor:pointer">đổi mật khẩu</span> · <span id="meout" style="color:#ff8a80;cursor:pointer">đăng xuất</span></div>
    <div class="hide" style="font-size:11px;margin-top:2px" id="melic"></div></div></div></div>
 </aside>
@@ -3637,6 +3637,7 @@ const UP={};
 async function upInit(){let j;try{j=await (await fetch("/api/update")).json()}catch(e){return}
   if(UP.version&&UP.version!==j.version){location.reload();return}
   const was=UP.required;Object.assign(UP,j);$("upov").classList.toggle("hide",!j.required);if(was&&!j.required)location.reload();
+  $("appver").textContent=`Phiên bản ${j.version}`;
   $("up_sub").textContent=`Bản đang dùng ${j.version}. Bản mới nhất ${j.latest}${j.date?" ("+j.date+")":""}. Cần cập nhật để dùng tiếp.`;
   $("up_notes").innerHTML=j.notes.length?`<ul style="margin:0;padding-left:18px">${j.notes.map(n=>`<li>${esc(n)}</li>`).join("")}</ul>`:"";
   $("uptip").classList.toggle("hide",!j.available||j.required);$("uptip").textContent=`⬆ Có bản mới ${j.latest}`}

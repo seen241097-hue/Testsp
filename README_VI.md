@@ -663,3 +663,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.126 – Tự đưa bản nội bộ lên Google Drive
 - Mỗi bản mới tự thay file `MKT-TALLC.exe` trên Google Drive, link tải của nhân viên giữ nguyên. Tính năng trong app không đổi.
+
+## v1.3.127 – Hiện số phiên bản
+- Góc dưới menu bên trái, dưới tên người dùng, ghi **Phiên bản 1.3.x** đang chạy.
