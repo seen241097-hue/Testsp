@@ -2,6 +2,7 @@
 
   python scripts/up_trang_tai.py 1.3.120 --ghi-chu "Sửa lỗi A" --ghi-chu "Thêm B"      # bắt buộc cập nhật
   python scripts/up_trang_tai.py 1.3.120 --khong-bat-buoc --ghi-chu "…"                  # chỉ nhắc
+TRƯỚC KHI CHẠY: chủ app phải thay MKT-TALLC.exe trên Google Drive (Quản lý phiên bản) – nhân viên tải bản nội bộ từ đó.
 Cần gh đã đăng nhập và có quyền ghi kho mkt-tallc. Chỉ đưa file bản KHÁCH lên kho công khai này.
 """
 import argparse

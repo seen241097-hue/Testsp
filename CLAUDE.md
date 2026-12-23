@@ -13,8 +13,12 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   release **`v1.3.<run_number>`**. If tests fail, no release. Check with `gh run list -L 1` / `gh api repos/seen241097-hue/Testsp/releases/latest -q .tag_name`.
 - After each change: run `python -m pytest tests -q` (≈2.5 min, 175 tests), validate the JS
   (`python -c "import re,scout.web as w;open('p.js','w').write('\n'.join(re.findall(r'<script>(.*?)</script>',w.PAGE,re.S)))" && node --check p.js`),
-  append a `## v1.3.N – …` section to `README_VI.md`, commit, push, wait for the release, then give the user the download link
-  `https://github.com/seen241097-hue/Testsp/releases/download/v1.3.N/MKT-TALLC.exe`.
+  append a `## v1.3.N – …` section to `README_VI.md`, commit, push, wait for the release (it must hold both `MKT-TALLC.exe` and `MKT-TALLC-Khach.exe`),
+  then give the owner `https://github.com/seen241097-hue/Testsp/releases/download/v1.3.N/MKT-TALLC.exe` (once the repo is private it opens only when signed in to GitHub with access).
+- **Staff download from Google Drive** (`url` in `noi-bo.json`), not from GitHub. Order after every release:
+  1. Remind the owner to replace the file on Drive: right-click `MKT-TALLC.exe` → Quản lý phiên bản (Manage versions) → upload the new exe. Never a second copy next to it: the link must stay the same.
+  2. Wait until the owner says the Drive file is replaced.
+  3. Only then run `up_trang_tai.py`. Running it earlier tells staff there is a new version while Drive still has the old one.
 - Timing-sensitive tests must use `wait(lambda: …)`, not immediate asserts (Windows CI is slower).
 
 ## Map
@@ -56,11 +60,11 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   DPAPI-encrypted on the owner's PC). Customer edition: every `/api/*` answers 402 without a valid code and background
   loops stop (`license.active()`). CI builds `MKT-TALLC-Khach.exe` only when `PUBLIC_KEYS` is filled. The owner creates the
   signing key in the app and gives us only the public hex (embedded since v1.3.116, do not change it: old customers would lock); **never** ask for, read or commit `khoa_ky.json` or its backup.
-  Before selling: move the source to a private repo (the internal exe has no licence check and is on the public releases page).
+  Before selling: the owner switches this repo to private (the internal exe has no licence check and sits on the releases page).
 
 - Updates (v1.3.117): `updates.py` reads `khach.json` / `noi-bo.json` from the public repo `seen241097-hue/mkt-tallc` (GitHub Pages);
   running version < `min` → every `/api/*` answers 426 and overlay `#upov`, background posting goes on. CI writes the real version into
-  `scout/__init__.py`. After a release, when the owner wants it on the site: `python scripts/up_trang_tai.py <version> --ghi-chu "…"`
+  `scout/__init__.py`. After a release, once the owner confirms the Drive file is replaced (see Release flow): `python scripts/up_trang_tai.py <version> --ghi-chu "…"`
   (`--khong-bat-buoc` = reminder only; it commits the exe into that repo, cloud sessions may not create releases there). Page source is `site/`. Only the customer exe goes to that repo, never the internal one.
 
 - Telegram station (v1.3.118): `site/tram` = Cloudflare Worker + one SQLite Durable Object (secret `TG_TOKEN`, never in the repo), deployed by the

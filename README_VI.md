@@ -12,7 +12,7 @@ Quy trình gồm 4 bước:
 
 **Tạo file .exe (chỉ cần làm một lần), chọn một trong hai cách:**
 - **Cách A – trên máy bạn:** bấm đúp `build_exe.bat`. Nếu máy chưa có Python 3.11 trở lên, script sẽ thử cài bằng winget. Sau khoảng 3–5 phút, file `MKT-TALLC.exe` xuất hiện ngay trong thư mục.
-- **Cách B – không cần cài gì:** đẩy thư mục này lên một repo GitHub (để chế độ riêng tư), vào tab **Actions**, chọn **Build MKT-TALLC.exe**, bấm **Run workflow**, rồi tải `MKT-TALLC-windows` ở mục Artifacts.
+- **Cách B – không cần cài gì:** đẩy thư mục này lên một repo GitHub (để chế độ riêng tư), vào tab **Actions**, chọn **Build MKT-TALLC.exe**, bấm **Run workflow**, rồi tải `MKT-TALLC.exe` ở mục **Releases**.
 
 **Dùng hằng ngày:**
 1. Bấm đúp `MKT-TALLC.exe`. Một cửa sổ đen hiện ra (đóng cửa sổ này là thoát app) và trình duyệt tự mở giao diện.
@@ -657,3 +657,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - App làm việc với file Excel/CSV tải từ Kênh Người bán. Khi nhập file, app đoán sẵn cột và cho xem lại trước khi nhập. App không đăng nhập Shopee, không tự sửa giá, đăng bài, đổi quảng cáo hay gửi tin.
 - Đăng sản phẩm: AI viết tên và mô tả, app soát lỗi theo giới hạn trong file mẫu của Shopee, duyệt xong thì điền vào file mẫu đăng hàng loạt. Ảnh lấy từ mục **Chỉnh ảnh AI Muse**.
 - Dữ liệu (giá nhập, đơn hoàn…) lưu trên từng máy, không nằm trong file cấu hình gửi nhân viên. Nhân viên cần được chủ cấp quyền **Shopee** mới thấy mục này.
+
+## v1.3.125 – Link tải bản nội bộ chuyển sang Google Drive
+- Nút tải bản mới của nhân viên mở thư mục Google Drive thay cho trang phát hành trên GitHub. Tính năng trong app không đổi.

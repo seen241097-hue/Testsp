@@ -1,6 +1,7 @@
 # Tự động đóng gói MKT-TALLC.exe trên máy Windows của GitHub (không cần cài Python trên máy bạn).
 # Tự chạy mỗi khi đẩy mã lên nhánh main (hoặc bấm Run workflow ở tab Actions).
-# Tải file: tab Actions → lần chạy mới nhất → mục Artifacts → "MKT-TALLC-windows".
+# Tải file: mục Releases của kho → bản mới nhất → MKT-TALLC.exe (nội bộ), MKT-TALLC-Khach.exe (bản khách).
+# Chỉ nhánh main mới đăng bản phát hành; không lưu file vào kho chứa tạm (Artifacts) của Actions.
 name: Build MKT-TALLC.exe
 on:
   workflow_dispatch:
@@ -67,10 +68,6 @@ jobs:
           $r = Get-Content "$env:RUNNER_TEMP\scout-gui\smoke_ok.txt" -ErrorAction SilentlyContinue
           Write-Host "Kết quả: $r"
           if ("$r" -notlike "chrome:*") { throw "Cửa sổ Google Chrome không mở được" }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MKT-TALLC-windows
-          path: dist/*.exe
       - name: Đăng bản phát hành (mỗi lần cập nhật nhánh main)
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
