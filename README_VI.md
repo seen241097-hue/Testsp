@@ -666,3 +666,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.127 – Hiện số phiên bản
 - Góc dưới menu bên trái, dưới tên người dùng, ghi **Phiên bản 1.3.x** đang chạy.
+
+## v1.3.128 – Xoay vòng: huỷ bài hôm nay, bỏ hẳn video khỏi Page, đủ vòng thì dừng
+- Bảng "Hôm nay mỗi Page đăng video nào" có nút **Huỷ hôm nay** (video quay lại ngày khác) và **Bỏ hẳn khỏi Page** (Page đó không đăng video này nữa, Page khác vẫn đăng).
+- **Danh sách video** của từng Page: xem video nào đã đăng, chưa đăng, đã bỏ; bỏ trước hoặc cho đăng lại.
+- Ô **Chạy đủ một vòng thì dừng**: Page đăng hết video của mình thì nghỉ, không lặp lại.

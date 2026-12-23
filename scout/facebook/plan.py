@@ -8,6 +8,8 @@ rot_per_page video, chọn ngẫu nhiên sao cho: trong 1 ngày không có 2 bà
 lặp ở lượt khác, cách nhau nhiều giờ), và mỗi Page không đăng lại video đã đăng cho tới khi đăng hết cả thư mục (hết
 vòng thì bắt đầu vòng mới). Giờ đăng ngẫu nhiên trong khoảng rot_from–rot_to: chia khoảng thành rot_per_page phần
 (lượt 1 ở phần đầu, lượt 2 ở phần sau…), trong mỗi phần các Page được rải đều nhưng giờ cụ thể ngẫu nhiên mỗi ngày.
+Người dùng có thể huỷ một bài của riêng hôm nay (e["off"], Page nghỉ lượt đó, video quay lại hôm khác) hoặc bỏ hẳn một video
+khỏi một Page (rot["ban"], không tính vào vòng nữa). rot_stop: Page đăng đủ vòng thì dừng, không lặp lại video.
 """
 from __future__ import annotations
 
@@ -18,13 +20,13 @@ import threading
 from pathlib import Path
 
 from ..util import fmt_vn, now_vn
-from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_FBSCHED, ST_REVIEW, VIDEO_EXT, fingerprint
+from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_FBSCHED, ST_POSTING, ST_REVIEW, ST_WRITING, VIDEO_EXT, fingerprint
 
 DEFAULT_PLAN = {"enabled": False, "times": ["08:00", "11:00", "14:00", "17:00", "20:00"],
                 "targets": {"all": True, "groups": [], "page_ids": []}, "post_type": "", "date": "", "videos": [],
                 "runs": {}, "mode": "daily", "rot_folder": "", "rot_from": "08:00", "rot_to": "21:00", "rot_per_page": 1,
-                "rot_time_mode": "random",
-                "rot": {"cycle": {}, "day": "", "assign": {}, "queued": {}, "fixed": {}, "manual": []}}
+                "rot_time_mode": "random", "rot_stop": False,
+                "rot": {"cycle": {}, "day": "", "assign": {}, "queued": {}, "fixed": {}, "manual": [], "ban": {}}}
 ROT_MAX_PER_PAGE = 5
 
 
@@ -211,6 +213,13 @@ class DailyPlan:
             if tm in ("random", "fixed") and tm != d["rot_time_mode"]:
                 d["rot_time_mode"], retime = tm, tm == "fixed"
                 changed = changed or tm == "random"
+            if "rot_stop" in kw and bool(kw["rot_stop"]) != d["rot_stop"]:
+                d["rot_stop"], k = bool(kw["rot_stop"]), int(d.get("rot_per_page") or 1)
+                # chỉ xếp lại hôm nay khi cần: có bài sắp lặp video cũ, hoặc có Page đang nghỉ vì đã đủ vòng
+                changed = changed or any(
+                    any(e["fp"] in r["cycle"].get(pid, []) and self._qkey(pid, e["j"]) not in r["queued"] and not e.get("off") for e in es)
+                    if d["rot_stop"] else len(es) < k
+                    for pid, es in ((p["id"], r["assign"].get(p["id"]) or []) for p in self.target_pages()) if isinstance(es, list))
             if kw.get("rot_fixed_reset"):
                 r["fixed"], r["manual"], retime = {}, [], True
             if window:                                    # đổi khoảng giờ: chia lại, giữ giờ người dùng tự đặt
@@ -338,6 +347,69 @@ class DailyPlan:
                 old = e.get("time") if before is None else before.get(q)
                 e["time"] = old if self.data.get("enabled") and old and fixed[q] <= hm < old else fixed[q]
 
+    def banned(self, pid: str) -> set:
+        """Video đã bỏ hẳn khỏi Page: theo nội dung file, hoặc cùng tên (file được xuất lại)."""
+        b = self._rot()["ban"].get(pid) or {}
+        names = {n.lower() for n in b.values()}
+        return {v["fp"] for v in self.data["videos"] if v["fp"] in b or v["file"].lower() in names} if b else set()
+
+    def _pull(self, pid: str, fp: str) -> str:
+        """Rút bài hôm nay khỏi hàng đăng nếu chưa đăng. Trả về lý do nếu không rút được nữa."""
+        today = f"{now_vn():%Y-%m-%d}"
+        mine = [q for q in self.st.data["queue"] if q["page_id"] == pid and q["fingerprint"] == fp and (q.get("created") or "")[:10] == today]
+        for s, why in ((ST_POSTING, "đang đăng"), (ST_WRITING, "đang viết mô tả"), (ST_DONE, "đã đăng rồi"), (ST_FBSCHED, "đã hẹn trên Facebook")):
+            if any(q["status"] == s for q in mine):
+                return why
+        for q in mine:
+            if q["status"] in (ST_APPROVED, ST_REVIEW):
+                self.st.remove_item(q["id"])
+        return ""
+
+    def choose(self, page_id: str, fp: str, op: str) -> str:
+        """skip: huỷ bài của riêng hôm nay · unskip: đăng lại hôm nay · ban: bỏ hẳn video khỏi Page · unban: cho đăng lại.
+        Trả về ghi chú cho người dùng ("" = xong trọn vẹn)."""
+        self.refresh()
+        with self.st.lock:
+            page = self.st.data["pages"].get(page_id)
+            if not page or op not in ("skip", "unskip", "ban", "unban"):
+                raise ValueError("Không tìm thấy Page hoặc thao tác này")
+            r, note = self._rot(), ""
+            file = next((v["file"] for v in self.data["videos"] if v["fp"] == fp), "")
+            if op == "unban":
+                b = r["ban"].get(page_id) or {}
+                name = (file or b.get(fp) or "").lower()
+                r["ban"][page_id] = {f: n for f, n in b.items() if f != fp and n.lower() != name}
+                if not r["ban"][page_id]:
+                    del r["ban"][page_id]
+                self.st.save()
+                return ""
+            if not file:
+                raise ValueError("Không còn video này trong thư mục")
+            e = next((e for e in self.rotation().get(page_id) or [] if e["fp"] == fp), None)
+            if op == "ban":
+                r["ban"].setdefault(page_id, {})[fp] = file
+            elif e is None:
+                raise ValueError("Hôm nay Page này không có bài đó")
+            if op == "unskip":
+                if fp in self.banned(page_id):
+                    raise ValueError("Video này đã bỏ hẳn khỏi Page – mở Danh sách video để cho đăng lại trước")
+                e.pop("off", None)
+                e.pop("skip", None)
+            elif e is not None and not e.get("off"):
+                why = self._pull(page_id, fp)
+                if why and op == "skip":
+                    raise ValueError(f"Không huỷ được: bài này {why}")
+                if why:
+                    note = f"Bài hôm nay {why} nên không rút lại được. Từ mai Page này không đăng video đó nữa."
+                else:
+                    e["off"] = True
+                    if r["queued"].pop(self._qkey(page_id, e["j"]), None) and not e.pop("skip", "") and fp in r["cycle"].get(page_id, []):
+                        r["cycle"][page_id].remove(fp)       # chưa đăng nên không tính vào vòng
+            self.st.save()
+        self.p._event(f"Xoay vòng: {page.get('name', page_id)} – " + {
+            "skip": "huỷ bài hôm nay", "unskip": "đăng lại hôm nay", "ban": "bỏ hẳn video"}[op] + f" {file}")
+        return note
+
     def rotation(self, day=None) -> dict:
         """Phân công hôm nay {page_id: [{"j", "fp", "time"}, …]} – tính 1 lần/ngày; khi đổi cài đặt giữa ngày thì
         giữ các bài đã vào hàng đăng, xếp lại phần còn lại."""
@@ -356,7 +428,7 @@ class DailyPlan:
             keep: dict[str, list] = {}
             for pid, a in old.items():
                 for e in (a if isinstance(a, list) else [{"j": 0, "fp": a.get("fp"), "time": a.get("slot", "")}]):
-                    if self._qkey(pid, e["j"]) in queued:
+                    if self._qkey(pid, e["j"]) in queued or e.get("off"):    # bài đã huỷ: giữ chỗ, không xếp video khác vào
                         keep.setdefault(pid, []).append(e)
             fps = [v["fp"] for v in d["videos"]]
             k = int(d.get("rot_per_page") or 1)
@@ -366,9 +438,13 @@ class DailyPlan:
             missing = {pid: [j for j in range(k) if not any(e["j"] == j for e in assign.get(pid, []))] for pid in targets}
             mine = {pid: [e["fp"] for e in assign.get(pid, [])] for pid in targets}
             fixed = {f for es in assign.values() for e in es for f in [e["fp"]]}
+            no = {pid: self.banned(pid) | (set(r["cycle"].get(pid, [])) if d["rot_stop"] else set()) for pid in targets}
+
+            def forbid():
+                return {pid: no[pid] | set(mine[pid]) for pid in targets}
             # 1) cả ngày không trùng video nào (đủ video)
             got = match_capacity({pid: len(js) for pid, js in missing.items() if js},
-                                 [f for f in fps if f not in fixed], r["cycle"], forbid=mine)
+                                 [f for f in fps if f not in fixed], r["cycle"], forbid=forbid())
             new: list[tuple] = []                        # (pid, j, fp)
             for pid, vs in got.items():
                 js = list(missing[pid])
@@ -381,7 +457,7 @@ class DailyPlan:
                 in_round = {e["fp"] for es in assign.values() for e in es if e["j"] == j} | {f for _, jj, f in new if jj == j}
                 rest = [pid for pid in targets if j in missing[pid] and not any(pp == pid and jj == j for pp, jj, _ in new)]
                 if rest:
-                    m = match_rotation(rest, [f for f in fps if f not in in_round], r["cycle"], forbid=mine)
+                    m = match_rotation(rest, [f for f in fps if f not in in_round], r["cycle"], forbid=forbid())
                     for pid, fp in m.items():
                         new.append((pid, j, fp))
                         mine[pid].append(fp)
@@ -410,7 +486,8 @@ class DailyPlan:
         for pid, es in sorted(assign.items()):
             for e in es:
                 qk = self._qkey(pid, e["j"])
-                if (e.get("time") or "") > cutoff or qk in r["queued"] or pid not in pages or e["fp"] not in vids:
+                if (e.get("time") or "") > cutoff or qk in r["queued"] or pid not in pages or e["fp"] not in vids \
+                        or e.get("off") or e["fp"] in self.banned(pid):
                     continue
                 v = vids[e["fp"]]
                 if not v.get("caption") and self.p.writer:
@@ -418,7 +495,15 @@ class DailyPlan:
                         self.write_one(v)
                     except Exception as ex:  # noqa: BLE001
                         self.p._event(f"ChatGPT chưa viết được {v['file']}: {ex} – dùng mô tả gốc", "LỖI")
+                if e.get("off"):                         # vừa bị huỷ trong lúc ChatGPT viết
+                    continue
                 added = self._queue([v], [pages[pid]], repeat_ok=True, now=now)
+                with self.st.lock:
+                    if e.get("off"):
+                        self._pull(pid, e["fp"])
+                        continue
+                    if added:
+                        r["queued"][qk] = e["fp"]
                 n += added
                 if not added:                            # không im lặng bỏ qua: báo rõ Page nào, vì sao
                     why = "bài cũ của video này trên Page còn đang chờ" if self.st.rights_ok(pages[pid]) else \
@@ -431,8 +516,10 @@ class DailyPlan:
                     continue
                 with self.st.lock:
                     r["queued"][qk] = e["fp"]
+                    if e.get("off"):
+                        continue
                     cyc = r["cycle"].setdefault(pid, [])
-                    if e["fp"] in cyc or not set(vids) - set(cyc):
+                    if e["fp"] in cyc or not set(vids) - self.banned(pid) - set(cyc):
                         cyc.clear()                                     # đã đăng hết thư mục → vòng mới
                     cyc.append(e["fp"])
                     self.st.save()
@@ -587,7 +674,7 @@ class DailyPlan:
             want = set(page_ids)
             pages = [p for p in self.st.data["pages"].values() if p["id"] in want and not self.st.excluded(p["id"])]
         else:
-            pages = self.target_pages()
+            pages = [p for p in self.target_pages() if not self.rotating() or fp not in self.banned(p["id"])]
         n = self._queue([v], pages, approve)
         self.p._event(f"Đăng ngay {v['file']}: {len(pages)} Page → {n} bài vào hàng chờ")
         return n
@@ -631,19 +718,24 @@ class DailyPlan:
         if self.rotating():
             assign, r = (self.rotation() if d["videos"] else {}), self._rot()
             names = {fp: v["file"] for fp, v in ((v["fp"], v) for v in d["videos"])}
-            n = len(d["videos"])
             rows = []
             k = int(d.get("rot_per_page") or 1)
             fixed = self.fixed_times() if d["rot_time_mode"] == "fixed" else {}
             for p in sorted(pages, key=_nat):
                 cyc = [f for f in r["cycle"].get(p["id"], []) if f in names]
-                items = [{"file": names.get(e["fp"], ""), "time": e.get("time", ""),
+                ban = self.banned(p["id"])
+                left = [f for f in names if f not in ban]
+                done = [f for f in cyc if f not in ban]
+                items = [{"fp": e["fp"], "off": bool(e.get("off")), "ban": e["fp"] in ban, "file": names.get(e["fp"], ""), "time": e.get("time", ""),
                           "queued": self._qkey(p["id"], e["j"]) in r["queued"], "skip": e.get("skip", "")} for e in assign.get(p["id"], [])]
                 fx = [{"key": q, "time": fixed[q]} for q in (self._qkey(p["id"], j) for j in range(k)) if q in fixed]
                 rows.append({"fixed": fx, "page_id": p["id"], "page": p.get("name", p["id"]), "items": items, "need": k,
-                             "round": f"{len(cyc)}/{n}"})
-            uses = [e["fp"] for es in assign.values() for e in es]
-            out.update(rotation=rows, posts_per_day=sum(len(r_["items"]) for r_ in rows),
+                             "round": f"{len(done)}/{len(left)}", "full": bool(left) and len(done) >= len(left), "done": done,
+                             "ban": [{"fp": f, "file": names[f]} for f in names if f in ban]
+                             + [{"fp": f, "file": x} for f, x in (r["ban"].get(p["id"]) or {}).items()
+                                if f not in names and x.lower() not in {y.lower() for y in names.values()}]})
+            uses = [e["fp"] for es in assign.values() for e in es if not e.get("off")]
+            out.update(rotation=rows, posts_per_day=sum(not i["off"] for r_ in rows for i in r_["items"]), rot_stop=d["rot_stop"],
                        rot_from=d.get("rot_from", "08:00"), rot_to=d.get("rot_to", "21:00"), rot_per_page=k,
                        rot_time_mode=d["rot_time_mode"], rot_need=len(pages) * k, rot_dup=len(uses) - len(set(uses)))
         return out

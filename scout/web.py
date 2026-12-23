@@ -1202,6 +1202,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._bg_reply(ok)
             if action == "plan/save":
                 return self._send(200, {"ok": True, "plan": (fbs.poster().plan.update(**body), fbs.poster().plan.summary())[1]})
+            if action == "plan/choose":                      # huỷ bài hôm nay / bỏ hẳn video khỏi Page
+                pl = fbs.poster().plan
+                note = pl.choose(str(body.get("page_id") or ""), str(body.get("fp") or ""), str(body.get("op") or ""))
+                return self._send(200, {"ok": True, "note": note, "plan": pl.summary()})
             if action == "plan/caption":
                 fbs.poster().plan.set_caption(str(body.get("fp")), str(body.get("caption", "")), idx=int(body.get("idx") or 0))
                 return self._send(200, {"ok": True})
@@ -2340,6 +2344,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
     <div class="pl_rot hide"><label>Số video mỗi Page mỗi ngày</label><input id="pl_rper" type="number" min="1" max="5" style="width:90px"></div>
     <div class="pl_daily"><label id="pl_tlab">Khung giờ đăng (video 1 → giờ 1, video 2 → giờ 2…)</label><input id="pl_times" placeholder="08:00, 11:00, 14:00, 17:00, 20:00"></div>
     <div><label>Loại bài</label><select id="pl_type"><option value="">Theo cài đặt từng Page</option><option value="reel">Reels</option><option value="video">Video dạng bài viết</option></select><div class="muted ctanote" style="font-size:12px"></div></div></div>
+   <label class="chk pl_rot hide" style="margin:10px 0 0"><input type="checkbox" id="pl_rstop"> <span>Chạy đủ một vòng thì <b>dừng</b>: Page nào đăng hết video của mình thì nghỉ, không đăng lặp lại từ đầu</span></label>
    <label style="margin-top:8px">Đăng lên</label>
    <div class="frow" style="margin-top:4px"><label class="chk" style="margin:0"><input type="checkbox" id="pl_all"> Tất cả Page</label><span class="flab">hoặc các nhóm:</span><span id="pl_groups"></span></div>
    <div id="pl_est" class="note" style="margin-top:10px"></div>
@@ -2348,8 +2353,9 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
     <button class="ghost" id="pl_rewrite" style="width:auto;margin:0;padding:9px 16px">Viết lại tất cả</button>
     <button class="ghost" id="pl_now" style="width:auto;margin:0 0 0 auto;padding:9px 16px">Đăng ngay khung giờ đã tới</button></div>
   </div>
-  <div class="card pl_rot hide" style="margin-top:14px"><div class="frow" style="margin-top:0"><h2 style="margin:0">Hôm nay mỗi Page đăng video nào</h2><button class="ghost sm hide" id="pl_rspread" style="width:auto;margin:0 0 0 auto;padding:6px 12px">Chia đều lại giờ</button></div><div class="muted hide" id="pl_rfixnote" style="margin:4px 0 8px">Giờ cố định của từng Page: bấm vào ô giờ để sửa, app tự lưu. Khi đang bật tự đăng mà giờ mới đã qua trong hôm nay thì hôm nay vẫn theo giờ cũ, từ mai theo giờ mới.</div><div id="pl_rtable" class="muted"></div></div>
+  <div class="card pl_rot hide" style="margin-top:14px"><div class="frow" style="margin-top:0"><h2 style="margin:0">Hôm nay mỗi Page đăng video nào</h2><button class="ghost sm hide" id="pl_rspread" style="width:auto;margin:0 0 0 auto;padding:6px 12px">Chia đều lại giờ</button></div><div class="muted hide" id="pl_rfixnote" style="margin:4px 0 8px">Giờ cố định của từng Page: bấm vào ô giờ để sửa, app tự lưu. Khi đang bật tự đăng mà giờ mới đã qua trong hôm nay thì hôm nay vẫn theo giờ cũ, từ mai theo giờ mới.</div><div class="muted" style="margin:4px 0 8px"><b>Huỷ hôm nay</b>: Page nghỉ bài đó hôm nay, video quay lại ngày khác. <b>Bỏ hẳn khỏi Page</b>: Page này không bao giờ đăng video đó nữa, vòng chạy tiếp với các video còn lại.</div><div id="pl_rtable" class="muted"></div></div>
   <div class="card" style="margin-top:14px"><h2><span id="pl_vtitle">Video hôm nay</span> <span class="muted" id="pl_vcount"></span></h2><div id="pl_videos" class="muted">Chưa có video.</div></div>
+  <div id="pl_list" style="position:fixed;inset:0;z-index:800;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center"><div class="card" id="pl_listin" style="width:min(720px,94vw);max-height:88vh;overflow:auto"></div></div>
  </section>
  <section id="fb_sched" class="card fbsec hide">
   <div class="frow" style="margin-top:0"><h2 style="margin:0">Quản lý bài</h2><span class="muted">Xem, lọc và xuất danh sách bài đăng.</span>
@@ -4328,7 +4334,7 @@ F.plan=null;
 async function loadPlan(){const r=await (await fetch("/api/fb/plan")).json();F.plan=r;renderPlan()}
 function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.settings;
   const busy=document.activeElement&&document.activeElement.closest("#fb_plan");
-  if(!busy&&!F.plDirty){$("pl_on").checked=P.enabled;$("pl_times").value=P.times.join(", ");$("pl_type").value=P.post_type||"";$("pl_all").checked=P.targets.all;$("pl_mode").value=P.mode||"daily";$("pl_rfolder").value=P.rot_folder||"";$("pl_rfrom").value=P.rot_from||"08:00";$("pl_rto").value=P.rot_to||"21:00";$("pl_rper").value=P.rot_per_page||1;$("pl_rtm").value=P.rot_time_mode||"random"}
+  if(!busy&&!F.plDirty){$("pl_on").checked=P.enabled;$("pl_times").value=P.times.join(", ");$("pl_type").value=P.post_type||"";$("pl_all").checked=P.targets.all;$("pl_mode").value=P.mode||"daily";$("pl_rfolder").value=P.rot_folder||"";$("pl_rfrom").value=P.rot_from||"08:00";$("pl_rto").value=P.rot_to||"21:00";$("pl_rper").value=P.rot_per_page||1;$("pl_rtm").value=P.rot_time_mode||"random";$("pl_rstop").checked=!!P.rot_stop}
   const ROT=(F.plDirty?$("pl_mode").value:P.mode)==="rotate";
   document.querySelectorAll(".pl_rot").forEach(x=>x.classList.toggle("hide",!ROT));document.querySelectorAll(".pl_daily").forEach(x=>x.classList.toggle("hide",ROT));
   $("pl_vtitle").textContent=ROT?"Video trong thư mục xoay vòng":"Video hôm nay";
@@ -4336,12 +4342,13 @@ function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.setting
   if(!F.plDirty)$("pl_groups").innerHTML=d.groups.map(g=>`<label class="chk" style="display:inline-flex;margin:0 12px 0 0"><input type="checkbox" class="pl_g" value="${esc(g)}" ${P.targets.groups.includes(g)?"checked":""}> ${esc(g)} (${d.pages.filter(p=>p.group===g).length})</label>`).join("")||'<span class="muted">chưa có nhóm</span>';
   if(ROT){$("pl_folder").innerHTML=!P.rot_folder?`<span class="LỖI">⚠ Chưa chọn thư mục video xoay vòng.</span>`:P.folder?`✅ Thư mục: <b>${esc(P.folder)}</b>`:`<span class="LỖI">⚠ Không mở được thư mục ${esc(P.rot_folder)}</span>`;
    const FIX=P.rot_time_mode==="fixed",nv=P.videos.length,k=P.rot_per_page||1,need=P.rot_need||P.pages*k;
-   $("pl_est").innerHTML=`<b>${nv} video · ${P.pages} Page × ${k} video = ${P.posts_per_day} bài/ngày</b>, ${FIX?"mỗi Page một giờ cố định,":"giờ đăng ngẫu nhiên"} từ ${esc(P.rot_from)} đến ${esc(P.rot_to)}`+(k>1?` (lượt 1 ở đầu khoảng giờ, lượt ${k} ở cuối)`:"")+`.`+
+   $("pl_est").innerHTML=`<b>${nv} video · ${P.pages} Page × ${k} video = ${need} bài/ngày</b>${P.posts_per_day<need?` (hôm nay ${P.posts_per_day} bài)`:""}, ${FIX?"mỗi Page một giờ cố định,":"giờ đăng ngẫu nhiên"} từ ${esc(P.rot_from)} đến ${esc(P.rot_to)}`+(k>1?` (lượt 1 ở đầu khoảng giờ, lượt ${k} ở cuối)`:"")+`.`+
     (nv>=need?`<br>✅ Đủ ${need} video – trong ngày <b>không bài nào trùng video</b>.`:nv?`<br><span class="LỖI">⚠ Cần ${need} video để trong ngày không bài nào trùng (đang có ${nv}).</span> `+(nv>=P.pages?`Hiện mỗi video có thể được đăng ở ${Math.ceil(need/nv)} lượt khác nhau trong ngày (cách nhau nhiều giờ, khác Page).`:`Mỗi lượt ${P.pages-nv} Page sẽ nghỉ.`):"")+
-    (nv?`<br>Mỗi Page đăng hết ${nv} video sau khoảng ${Math.ceil(nv/k)} ngày, rồi bắt đầu vòng mới.`:"")+
+    (nv?`<br>Mỗi Page đăng hết ${nv} video sau khoảng ${Math.ceil(nv/k)} ngày, ${P.rot_stop?"rồi <b>dừng</b>":"rồi bắt đầu vòng mới"}.`:"")+
+    (P.rot_stop&&(P.rotation||[]).length&&P.rotation.every(r=>r.full)?`<br>✅ <b>Tất cả Page đã đăng đủ vòng, lịch đã dừng.</b> Muốn chạy tiếp: thêm video mới vào thư mục, hoặc bỏ tick "Chạy đủ một vòng thì dừng".`:"")+
     (P.cap&&P.cap<k?`<br><span class="LỖI">⚠ Giới hạn hiện là ${P.cap} bài/Page/ngày &lt; ${k} – tăng ở tab Giới hạn đăng bài.</span>`:"");
    $("pl_rspread").classList.toggle("hide",!FIX);$("pl_rfixnote").classList.toggle("hide",!FIX);
-   if(!(document.activeElement&&document.activeElement.matches("#pl_rtable input")))$("pl_rtable").innerHTML=(P.rotation||[]).length?`<div class="tbl"><table><tr><th>Page</th>${FIX?"<th>Giờ cố định</th>":""}<th>Video hôm nay (giờ đăng)</th><th>Vòng này đã đăng</th></tr>`+P.rotation.map(r=>`<tr><td>${esc(r.page)}</td>${FIX?`<td>${r.fixed.map(f=>`<input type="time" class="pl_fx" data-k="${esc(f.key)}" data-v="${esc(f.time)}" value="${esc(f.time)}" style="width:auto;margin:2px 0;display:block">`).join("")}</td>`:""}<td>${r.items.map(it=>`<div>🕒 <b>${esc(it.time)}</b> · ${esc(it.file)}${it.skip?` <span class="LỖI">✗ bỏ qua: ${esc(it.skip)}</span>`:it.queued?' <span class="muted">✓ đã vào hàng đăng</span>':""}</div>`).join("")}${r.items.length<r.need?'<div class="muted">nghỉ '+(r.need-r.items.length)+' bài (thiếu video)</div>':""}</td><td>${esc(r.round)}</td></tr>`).join("")+"</table></div>":"Chưa có Page hoặc video.";}
+   if(!(document.activeElement&&document.activeElement.matches("#pl_rtable input")))$("pl_rtable").innerHTML=(P.rotation||[]).length?`<div class="tbl"><table><tr><th>Page</th>${FIX?"<th>Giờ cố định</th>":""}<th>Video hôm nay (giờ đăng)</th><th>Vòng này đã đăng</th></tr>`+P.rotation.map(r=>`<tr><td>${esc(r.page)}</td>${FIX?`<td>${r.fixed.map(f=>`<input type="time" class="pl_fx" data-k="${esc(f.key)}" data-v="${esc(f.time)}" value="${esc(f.time)}" style="width:auto;margin:2px 0;display:block">`).join("")}</td>`:""}<td>${r.items.map(it=>`<div>🕒 <b>${esc(it.time)}</b> · ${esc(it.file)}${it.ban&&it.off?' <span class="tag">đã bỏ hẳn khỏi Page</span>':it.off?` <span class="tag">đã huỷ hôm nay</span> ${plB(r,it,"unskip","Đăng lại hôm nay")} ${plB(r,it,"ban","Bỏ hẳn khỏi Page")}`:(it.skip?` <span class="LỖI">✗ bỏ qua: ${esc(it.skip)}</span>`:it.queued?' <span class="muted">✓ đã vào hàng đăng</span>':"")+(it.ban?"":` ${plB(r,it,"skip","Huỷ hôm nay")} ${plB(r,it,"ban","Bỏ hẳn khỏi Page")}`)}</div>`).join("")}${r.items.length<r.need?'<div class="muted">'+(P.rot_stop&&r.full?"✅ đã đăng đủ vòng, dừng":"nghỉ "+(r.need-r.items.length)+" bài (thiếu video)")+'</div>':""}</td><td>${esc(r.round)}${r.ban.length?` <span class="muted">· bỏ ${r.ban.length}</span>`:""}<br><button class="ghost sm" style="width:auto;margin:4px 0 0;padding:4px 10px" data-plist="${esc(r.page_id)}">Danh sách video</button></td></tr>`).join("")+"</table></div>":"Chưa có Page hoặc video.";}
   else $("pl_folder").innerHTML=!S.daily_on||!(S.daily_root||S.root_folder)?`<span class="LỖI">⚠ Chưa bật "Lấy video theo thư mục ngày" – vào tab Tạo bài đăng, chọn thư mục tổng và tick xác nhận quyền.</span>`:
    P.folder?`✅ Thư mục hôm nay: <b>${esc(P.folder)}</b>`:`<span class="LỖI">⚠ Chưa có thư mục ${esc(P.date||d.daily.today)} trong thư mục tổng.</span>`;
   const mins=Math.round(P.posts_per_day*1.5),hrs=(mins/60).toFixed(1);
@@ -4368,12 +4375,27 @@ window.plOne=async(fp,file,pub)=>{await plSaveCfg();const P=F.plan;
   await fbpost("plan/post_one",{fp,publish:!!pub});alert(pub?"Đang đăng – theo dõi ở Tiến trình.":"Đang tạo bài – xem ở Duyệt nội dung.");nav(pub?"prog":"review")};
 window.plSave=async(i,fp)=>{await fbpost("plan/caption",{fp,caption:$("plc_"+i).value});document.activeElement.blur();loadPlan()};
 async function plSaveCfg(){const groups=[...document.querySelectorAll(".pl_g:checked")].map(x=>x.value);
-  const r=await fbpost("plan/save",{enabled:$("pl_on").checked,times:$("pl_times").value,post_type:$("pl_type").value,targets:{all:$("pl_all").checked,groups,page_ids:[]},mode:$("pl_mode").value,rot_folder:$("pl_rfolder").value,rot_from:$("pl_rfrom").value,rot_to:$("pl_rto").value,rot_per_page:+$("pl_rper").value||1,rot_time_mode:$("pl_rtm").value});
+  const r=await fbpost("plan/save",{enabled:$("pl_on").checked,times:$("pl_times").value,post_type:$("pl_type").value,targets:{all:$("pl_all").checked,groups,page_ids:[]},mode:$("pl_mode").value,rot_folder:$("pl_rfolder").value,rot_from:$("pl_rfrom").value,rot_to:$("pl_rto").value,rot_per_page:+$("pl_rper").value||1,rot_time_mode:$("pl_rtm").value,rot_stop:$("pl_rstop").checked});
   F.plDirty=false;document.activeElement.blur();F.plan=r.plan;renderPlan()}
-$("fb_plan").addEventListener("change",e=>{if(e.target.matches(".pl_g,#pl_all,#pl_times,#pl_type,#pl_mode,#pl_rfolder,#pl_rfrom,#pl_rto,#pl_rper,#pl_rtm"))F.plDirty=true;if(e.target.id==="pl_mode")renderPlan()});
+$("fb_plan").addEventListener("change",e=>{if(e.target.matches(".pl_g,#pl_all,#pl_times,#pl_type,#pl_mode,#pl_rfolder,#pl_rfrom,#pl_rto,#pl_rper,#pl_rtm,#pl_rstop"))F.plDirty=true;if(e.target.id==="pl_mode")renderPlan()});
 $("pl_rtable").addEventListener("focusout",async e=>{const i=e.target;if(!i.matches(".pl_fx"))return;if(!i.value){i.value=i.dataset.v;return}
   if(i.value===i.dataset.v)return;i.dataset.v=i.value;const r=await fbpost("plan/save",{rot_fixed:{[i.dataset.k]:i.value}});F.plan=r.plan;renderPlan()});
 $("pl_rtable").addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches(".pl_fx"))e.target.blur()});
+const plB=(r,it,op,t)=>`<button class="ghost sm" style="width:auto;margin:2px 0 0 4px;padding:3px 9px;font-size:12px" data-plop="${op}" data-p="${esc(r.page_id)}" data-fp="${esc(it.fp)}">${t}</button>`;
+function plList(pid){const P=F.plan,r=(P.rotation||[]).find(x=>x.page_id===pid),b=$("pl_list");if(!r){b.style.display="none";return}
+  b.dataset.p=pid;b.style.display="flex";const today=new Map(r.items.map(i=>[i.fp,i])),bn=new Set(r.ban.map(x=>x.fp));
+  $("pl_listin").innerHTML=`<div class="frow" style="margin-top:0"><h2 style="margin:0">${esc(r.page)}</h2><button class="ghost sm" id="pl_listx" style="width:auto;margin:0 0 0 auto;padding:6px 14px">Đóng</button></div>
+   <div class="muted" style="margin:6px 0 10px">Vòng này đã đăng ${esc(r.round)} video. Video "bỏ hẳn" sẽ không bao giờ được xoay vòng đăng lên Page này, các Page khác vẫn đăng bình thường.</div>
+   <div class="tbl"><table><tr><th>Video</th><th>Trạng thái</th><th></th></tr>`+[...P.videos.filter(v=>!bn.has(v.fp)),...r.ban].map(v=>{const t=today.get(v.fp),x=bn.has(v.fp);
+    return `<tr><td>${esc(v.file)}</td><td>${x?'<span class="LỖI">đã bỏ hẳn</span>':t&&t.off?"đã huỷ hôm nay, đăng ngày khác":t&&t.queued&&!t.skip?"hôm nay, đã vào hàng đăng":t?`hôm nay ${esc(t.time)}`:r.done.includes(v.fp)?"✓ đã đăng vòng này":"chưa đăng"}</td><td>${x?plB(r,v,"unban","Cho đăng lại"):plB(r,v,"ban","Bỏ hẳn khỏi Page")}</td></tr>`}).join("")+"</table></div>"}
+$("fb_plan").addEventListener("click",async e=>{const L=e.target.closest("[data-plist]"),b=e.target.closest("[data-plop]");
+  if(L){plList(L.dataset.plist);return}
+  if(e.target.id==="pl_list"||e.target.id==="pl_listx"){$("pl_list").style.display="none";return}
+  if(!b)return;const {p,fp,plop:op}=b.dataset,r=F.plan.rotation.find(x=>x.page_id===p),it=r.items.find(x=>x.fp===fp),file=(it||[...F.plan.videos,...r.ban].find(x=>x.fp===fp)||{}).file||"";
+  if(op==="ban"&&!confirm(`Bỏ hẳn "${file}" khỏi Page ${r.page}?\nXoay vòng sẽ không đăng video này lên Page này nữa${it&&!it.off?", kể cả hôm nay (nếu bài chưa đăng)":""}. Các Page khác vẫn đăng bình thường.`))return;
+  const n=new Date(),hm=String(n.getHours()).padStart(2,"0")+":"+String(n.getMinutes()).padStart(2,"0");
+  if(op==="unskip"&&F.plan.enabled&&it&&it.time<=hm&&!confirm(`Giờ đăng ${it.time} đã qua, bài sẽ được đăng ngay. Tiếp tục?`))return;
+  b.disabled=true;try{const j=await fbpost("plan/choose",{page_id:p,fp,op});F.plan=j.plan;document.activeElement.blur();renderPlan();if($("pl_list").style.display!=="none")plList(p);if(j.note)alert(j.note)}catch(x){b.disabled=false}});
 $("pl_rspread").onclick=async()=>{if(!confirm("Chia lại giờ đều cho tất cả Page trong khoảng giờ đã đặt? Các giờ bạn tự sửa sẽ bị thay."))return;
   if(F.plDirty)await plSaveCfg();const r=await fbpost("plan/save",{rot_fixed_reset:true});F.plan=r.plan;renderPlan()};
 $("pl_rpick").onclick=async()=>{const j=await fbpost("pick-folder",{initial:$("pl_rfolder").value});if(j.folder){$("pl_rfolder").value=j.folder;F.plDirty=true;await plSaveCfg()}};

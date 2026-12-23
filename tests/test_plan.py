@@ -4,14 +4,14 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scout.facebook.poster import Poster  # noqa: E402
-from scout.facebook.store import ST_APPROVED, ST_DONE, ST_FBSCHED, Store  # noqa: E402
+from scout.facebook.store import ST_APPROVED, ST_DONE, ST_FBSCHED, ST_POSTING, Store  # noqa: E402
 from scout.util import VN_TZ  # noqa: E402
 
 from tests.test_facebook import make_video  # noqa: E402
@@ -254,6 +254,110 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(sum("KHÔNG đăng" in e["text"] for e in self.poster.events), 1)     # báo đúng 1 lần
         self.assertNotIn(fp, pl._rot()["cycle"].get("P0", []))                                # video không bị tính là đã đăng
         self.assertTrue(pl._rot()["assign"]["P0"][0]["skip"])
+
+    # ---- huỷ hôm nay / bỏ hẳn video khỏi Page / đủ vòng thì dừng
+    def _rot3(self, **kw):
+        rot = self.tmp / "Xoay"
+        rot.mkdir()
+        for i in range(4):
+            make_video(rot, f"TT0{i}.mp4", f"t{i}".encode() * 900)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), rot_from="08:00", rot_to="20:00", rot_per_page=1,
+                  targets={"all": False, "groups": ["chạy ads"]}, enabled=True, **kw)
+        self._at(7)
+        pl.refresh()
+        return pl
+
+    def _day(self, pl, i):
+        """Chạy trọn ngày thứ i, trả về {page: tên video đã đăng}."""
+        t = self.day.replace(hour=23, minute=50) + timedelta(days=i)
+        with mock.patch("scout.facebook.plan.now_vn", lambda: t):
+            n0 = len(self.st.data["queue"])
+            pl._queue_rotation("23:59", t)
+        new = self.st.data["queue"][n0:]
+        for q in new:
+            q["status"] = ST_DONE
+        return {q["page_id"]: q["file"] for q in new}
+
+    def test_skip_today_only(self):
+        pl = self._rot3()
+        before = {p: e[0]["fp"] for p, e in pl.rotation().items()}
+        fp = before["P0"]
+        pl.choose("P0", fp, "skip")
+        pl.update(rot_from="09:00")                                     # xếp lại giữa ngày: không nhét video khác vào chỗ đã huỷ
+        self.assertTrue(pl.rotation()["P0"][0]["off"])
+        self.assertEqual(sum(not i["off"] for r in pl.summary()["rotation"] for i in r["items"]), 2)
+        self.assertEqual(set(self._day(pl, 0)), {"P1", "P2"})
+        got = [self._day(pl, i)["P0"] for i in range(1, 5)]
+        self.assertEqual(len(set(got)), 4)                              # các ngày sau vẫn đủ 4 video, có cả video đã huỷ
+
+    def test_unskip_and_pull_from_queue(self):
+        pl = self._rot3()
+        fp = pl.rotation()["P0"][0]["fp"]
+        late = self._at(22)
+        pl._queue_rotation("23:59", late)
+        pl.choose("P0", fp, "skip")                                     # đã vào hàng nhưng chưa đăng → rút ra được
+        self.assertFalse([q for q in self.st.data["queue"] if q["page_id"] == "P0"])
+        self.assertNotIn(fp, pl._rot()["cycle"]["P0"])
+        self.assertEqual(pl._queue_rotation("23:59", late), 0)
+        pl.choose("P0", fp, "unskip")
+        self.assertEqual(pl._queue_rotation("23:59", late), 1)
+        q = next(q for q in self.st.data["queue"] if q["page_id"] == "P0")
+        for st in (ST_DONE, ST_FBSCHED, ST_POSTING):
+            q["status"] = st
+            with self.assertRaisesRegex(ValueError, "Không huỷ được"):
+                pl.choose("P0", fp, "skip")
+        self.assertIn("không rút lại được", pl.choose("P0", fp, "ban"))  # đã đăng: vẫn bỏ được cho các ngày sau
+        self.assertIn(fp, pl.banned("P0"))
+
+    def test_ban_forever_and_stop_after_cycle(self):
+        pl = self._rot3(rot_stop=True)
+        fp = pl.rotation()["P0"][0]["fp"]
+        file = next(v["file"] for v in pl.data["videos"] if v["fp"] == fp)
+        pl.choose("P0", fp, "ban")
+        with self.assertRaises(ValueError):
+            pl.choose("P0", fp, "unskip")
+        got = [self._day(pl, i) for i in range(12)]
+        per = {p: [d[p] for d in got if p in d] for p in ("P0", "P1", "P2")}
+        self.assertEqual({p: (len(v), len(set(v))) for p, v in per.items()}, {"P0": (3, 3), "P1": (4, 4), "P2": (4, 4)})
+        self.assertNotIn(file, per["P0"])
+        t = self.day + timedelta(days=12)
+        with mock.patch("scout.facebook.plan.now_vn", lambda: t):
+            pl.refresh()
+            rows = {r["page_id"]: r for r in pl.summary()["rotation"]}
+            self.assertEqual([(r["round"], r["full"]) for r in rows.values()], [("3/3", True), ("4/4", True), ("4/4", True)])
+            self.assertEqual([x["file"] for x in rows["P0"]["ban"]], [file])
+            make_video(self.tmp / "Xoay", file, b"xuat lai" * 900)      # xuất lại file cùng tên: Page đó vẫn không đăng
+            make_video(self.tmp / "Xoay", "moi.mp4", b"moi" * 900)
+        more = [self._day(pl, i).get("P0") for i in range(13, 19)]
+        self.assertEqual([x for x in more if x], ["moi.mp4"])           # thêm video mới → đăng đúng video mới rồi lại dừng
+        pl.update(rot_stop=False)
+        again = [self._day(pl, i).get("P0") for i in range(19, 27)]
+        self.assertTrue(all(again) and file not in again)               # lặp vòng mới nhưng vẫn không có video đã bỏ
+        pl.choose("P0", fp if fp in {v["fp"] for v in pl.data["videos"]} else next(v["fp"] for v in pl.data["videos"] if v["file"] == file), "unban")
+        self.assertFalse(pl.banned("P0"))
+
+    def test_toggle_stop_keeps_today(self):
+        pl = self._rot3()
+        a = {p: e[0]["fp"] for p, e in pl.rotation().items()}
+        pl.update(rot_stop=True)
+        pl.update(rot_stop=False)
+        self.assertEqual({p: e[0]["fp"] for p, e in pl.rotation().items()}, a)
+
+    def test_cancel_while_writing(self):
+        pl = self._rot3()
+        fp = pl.rotation()["P0"][0]["fp"]
+        orig = pl._queue
+
+        def slow(vids, pages, **kw):
+            n = orig(vids, pages, **kw)
+            if pages[0]["id"] == "P0":
+                pl.choose("P0", fp, "ban")                              # bấm bỏ đúng lúc bài đang được tạo
+            return n
+        late = self._at(22)
+        with mock.patch.object(pl, "_queue", slow):
+            self.assertEqual(pl._queue_rotation("23:59", late), 2)
+        self.assertFalse([q for q in self.st.data["queue"] if q["page_id"] == "P0"])
 
     def _at(self, h, m=0):
         """Giả lập đồng hồ của app."""
