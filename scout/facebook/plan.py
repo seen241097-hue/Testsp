@@ -597,6 +597,8 @@ class DailyPlan:
         self.writing = True
         try:
             todo = [v for v in list(self.data["videos"]) if force or not v.get("caption")]
+            for v in todo:
+                v["error"] = ""                          # đang viết lại: bỏ dòng báo lỗi của lần trước
 
             def one(v):
                 try:
@@ -610,7 +612,7 @@ class DailyPlan:
                     return 1
                 except Exception as e:  # noqa: BLE001
                     with self.st.lock:
-                        v["error"] = f"{type(e).__name__}: {e}"[:300]
+                        v["error"] = (str(e) if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}")[:300]
                         self.st.save()
                     self.p._event(f"ChatGPT chưa viết được {v['file']}: {e}", "LỖI")
                     return 0

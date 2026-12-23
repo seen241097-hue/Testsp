@@ -151,6 +151,29 @@ class SpeedTest(unittest.TestCase):
         self.assertEqual(len(reqs), 1)                                   # không tải lên, không chờ xử lý
         self.assertIn(":generateContent", reqs[0][1])
 
+    def test_gemini_timeout_retries_then_clear_message(self):
+        urls, fail = [], [2]
+
+        def t(method, url, data=None, headers=None, timeout=300, want_headers=False):
+            urls.append(url)
+            if fail[0]:
+                fail[0] -= 1
+                raise TimeoutError("The read operation timed out")
+            return {"candidates": [{"content": {"parts": [{"text": json.dumps({"caption": "ok"})}]}}]}
+        g = GeminiVideo(key="g", transport=t, sleep=lambda s: None)
+        self.assertEqual(g.write(self.vid, {"name": "Shop"})["caption"], "ok")
+        self.assertEqual(len(set(urls)), 3)                              # mỗi lần chậm thì đổi sang mẫu khác
+        urls.clear()
+        fail[0] = 99
+        with self.assertRaisesRegex(RuntimeError, "quá lâu"):
+            g.write(self.vid, {"name": "Shop"})
+        self.assertEqual(len(urls), 3)                                   # có giới hạn, không chờ mãi
+        g.INLINE_MAX = 0                                                 # video lớn: bước tải lên cũng thử lại
+        urls.clear()
+        with self.assertRaisesRegex(RuntimeError, "quá lâu"):
+            g.write(self.vid, {"name": "Shop"})
+        self.assertEqual(len(urls), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

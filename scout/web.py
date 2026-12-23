@@ -4367,7 +4367,7 @@ function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.setting
   if(!ROT)F.pmk="";$("pl_vmk").innerHTML=ROT?[["",["Tất cả",P.videos.length]],...Object.entries(MK)].map(([k,[t,n]])=>`<b data-mk="${k}" class="${k===(F.pmk||"")?"on":""}">${t} ${n}</b>`).join(""):"";
   $("pl_videos").innerHTML=P.videos.map((v,i)=>`<div class="qi${F.pmk&&v.mark!==F.pmk?" hide":""}"><div><div class="frow" style="margin-top:0"><b>${i+1}. ${esc(v.file)}</b><span class="tag">${ROT?(MK[v.mark]||[""])[0]:"🕒 "+esc(v.slot)}</span>
      <span class="muted">${esc(v.writer||"")}</span></div>
-    <textarea id="plc_${i}" style="margin-top:6px;min-height:170px" placeholder="${P.writing?"ChatGPT đang viết…":"Chưa có mô tả – bấm ✍ ChatGPT viết mô tả AIDA"}">${esc(v.caption||"")}</textarea>
+    <textarea id="plc_${i}" style="margin-top:6px;min-height:170px" placeholder="${P.writing?"AI đang viết…":"Chưa có mô tả – bấm ✍ ChatGPT viết mô tả AIDA"}">${esc(v.caption||"")}</textarea>
     ${v.hashtags&&v.hashtags.length?`<div class="muted" style="font-size:13px">${esc(v.hashtags.join(" "))}</div>`:""}
     ${v.error?`<div class="LỖI" style="font-size:12px">${esc(v.error)}</div>`:""}
     ${(v.variants||[]).length?`<details><summary>✍ ${v.variants.length} phiên bản mô tả khác – mỗi Page nhận 1 bản (kể cả bản chính)</summary>${v.variants.map((t,k)=>`<textarea id="plv_${i}_${k}" style="margin-top:6px;min-height:120px">${esc(t)}</textarea><button class="ghost sm" style="width:auto;padding:5px 12px" onclick="plSaveV(${i},'${v.fp}',${k})">Lưu phiên bản ${k+2}</button>`).join("")}</details>`:""}

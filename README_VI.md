@@ -677,3 +677,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Mỗi video có nhãn **Mới / Đang chạy / Đã đăng đủ**, bấm để lọc.
 - File trùng nằm sẵn trong thư mục được báo và chỉ dùng 1 bản.
 - Khi bật "Chạy đủ một vòng thì dừng", video Page đã đăng từ trước không bị đăng lại.
+
+## v1.3.130 – Viết mô tả không bỏ cuộc khi mạng chậm
+- Gemini trả lời quá lâu hoặc rớt mạng: app tự thử lại (tối đa 3 lần, đổi mẫu AI) thay vì báo "TimeoutError" và bỏ video.
+- Báo lỗi bằng tiếng Việt, và xoá dòng lỗi cũ khi đang viết lại.

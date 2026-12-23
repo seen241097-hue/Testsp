@@ -21,6 +21,9 @@ API = "https://generativelanguage.googleapis.com/v1beta"
 VIDEO_MODELS = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
 
 
+SLOW_MSG = "Gemini trả lời quá lâu hoặc mạng chậm, đã thử lại 3 lần – bấm \"ChatGPT viết mô tả AIDA\" để viết lại video này"
+
+
 def _req(method, url, data=None, headers=None, timeout=300, want_headers=False):
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -28,7 +31,14 @@ def _req(method, url, data=None, headers=None, timeout=300, want_headers=False):
         return (json.loads(body), r.headers) if want_headers else json.loads(body)
 
 
+class GeminiSlow(RuntimeError):
+    """Gemini trả lời quá lâu / mạng chập chờn, đã thử lại mà chưa được."""
+
+
 class GeminiVideo:
+    NET_TRIES = 3                        # số lần gửi khi mạng chậm / Gemini không trả lời
+    WRITE_TIMEOUT = 180
+
     def __init__(self, key: str | None = None, model: str | None = None, transport=None, sleep=time.sleep):
         self.key = key or os.environ.get("GEMINI_API_KEY", "")
         self.model = model or os.environ.get("SCOUT_GEMINI_VIDEO_MODEL", "gemini-3.5-flash")
@@ -73,19 +83,29 @@ class GeminiVideo:
             file = None                       # video nhỏ: gửi thẳng, không phải tải lên rồi chờ Gemini xử lý
             vpart = {"inline_data": {"mime_type": video_mime(path), "data": base64.b64encode(path.read_bytes()).decode()}}
         else:
-            file = self.upload(path)
+            for i in range(self.NET_TRIES):
+                try:
+                    file = self.upload(path)
+                    break
+                except urllib.error.HTTPError:
+                    raise
+                except OSError as e:
+                    if i == self.NET_TRIES - 1:
+                        raise GeminiSlow(SLOW_MSG) from e
+                    self.sleep(3 * (i + 1))
             vpart = {"file_data": {"mime_type": file.get("mimeType") or "video/mp4", "file_uri": file["uri"]}}
         try:
             body = {"contents": [{"role": "user", "parts": [
                 vpart,
                 {"text": prompt(page, product_hint)}]}],
                     "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7}}
-            res, last = None, None
+            res, last, slow = None, None, 0
             for model in [self.model] + [m for m in VIDEO_MODELS if m != self.model]:
                 for attempt in range(3):
                     try:
                         res = self.t("POST", f"{API}/models/{model}:generateContent", data=json.dumps(body).encode(),
-                                     headers={"x-goog-api-key": self.key, "Content-Type": "application/json"})
+                                     headers={"x-goog-api-key": self.key, "Content-Type": "application/json"},
+                                     timeout=self.WRITE_TIMEOUT)
                         break
                     except urllib.error.HTTPError as e:
                         last = e
@@ -93,6 +113,12 @@ class GeminiVideo:
                             self.sleep(20 * (attempt + 1))
                             continue
                         break                               # 404: mẫu không dùng được → thử mẫu khác
+                    except OSError as e:                    # hết giờ chờ / rớt mạng → gửi lại bằng mẫu kế tiếp
+                        slow += 1
+                        if slow >= self.NET_TRIES:
+                            raise GeminiSlow(SLOW_MSG) from e
+                        self.sleep(3 * slow)
+                        break
                 if res is not None:
                     break
             if res is None:
