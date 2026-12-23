@@ -23,6 +23,7 @@ from pathlib import Path
 from ..util import fmt_vn, now_vn
 from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_FBSCHED, ST_POSTING, ST_REVIEW, ST_WRITING, VIDEO_EXT, fingerprint
 
+NO_RIGHTS = "chưa xác nhận quyền dùng video cho Page"
 DEFAULT_PLAN = {"enabled": False, "times": ["08:00", "11:00", "14:00", "17:00", "20:00"],
                 "targets": {"all": True, "groups": [], "page_ids": []}, "post_type": "", "date": "", "videos": [],
                 "runs": {}, "mode": "daily", "rot_folder": "", "rot_from": "08:00", "rot_to": "21:00", "rot_per_page": 1,
@@ -421,6 +422,23 @@ class DailyPlan:
                 self.st.remove_item(q["id"])
         return ""
 
+    def confirm_rights(self) -> int:
+        """Người dùng tự xác nhận có quyền đăng video của lịch lên các Page của lịch; bài hôm nay bị bỏ qua vì lý do này được chạy lại."""
+        with self.st.lock:
+            need = [p for p in self.target_pages() if not self.st.rights_ok(p)]
+            for p in need:
+                p["rights_ok"] = True
+            if self.rotating():
+                r = self._rot()
+                for pid, es in r["assign"].items():
+                    for e in es:
+                        if e.get("skip") == NO_RIGHTS and self.st.rights_ok(self.st.data["pages"].get(pid) or {}):
+                            e.pop("skip")
+                            r["queued"].pop(self._qkey(pid, e["j"]), None)
+            self.st.save()
+        self.p._event(f"Lịch theo ngày: {self.p.user or 'người dùng'} đã xác nhận quyền đăng video cho {len(need)} Page")
+        return len(need)
+
     def choose(self, page_id: str, fp: str, op: str) -> str:
         """skip: huỷ bài của riêng hôm nay · unskip: đăng lại hôm nay · ban: bỏ hẳn video khỏi Page · unban: cho đăng lại.
         Trả về ghi chú cho người dùng ("" = xong trọn vẹn)."""
@@ -568,7 +586,7 @@ class DailyPlan:
                 n += added
                 if not added:                            # không im lặng bỏ qua: báo rõ Page nào, vì sao
                     why = "bài cũ của video này trên Page còn đang chờ" if self.st.rights_ok(pages[pid]) else \
-                        "chưa xác nhận quyền dùng video cho Page"
+                        NO_RIGHTS
                     self.p._event(f"Xoay vòng: {pages[pid].get('name', pid)} hôm nay KHÔNG đăng {v['file']} – {why}", "LỖI")
                     with self.st.lock:
                         r["queued"][qk] = e["fp"]
@@ -777,6 +795,7 @@ class DailyPlan:
         cap = int(self.st.data["settings"].get("max_per_page_day") or 0)
         out = {**{k: d[k] for k in ("enabled", "times", "targets", "post_type", "date")}, "folder": d.get("folder", ""),
                "videos": stats, "pages": len(pages), "posts_per_day": len(pages) * len(d["videos"]),
+               "no_rights": [p.get("name") or p["id"] for p in pages if not self.st.rights_ok(p)],
                "cap": cap, "writing": self.writing, "mode": d.get("mode", "daily"), "rot_folder": d.get("rot_folder", "")}
         if self.rotating():
             assign, r = (self.rotation() if d["videos"] else {}), self._rot()

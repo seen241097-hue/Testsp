@@ -405,6 +405,22 @@ class TestPlan(unittest.TestCase):
         self.st.data["posted"][fps[3]] = [{"page_id": "P0"}]             # vừa đăng tay đúng video của hôm nay
         self.assertNotIn("P0", self._day(pl, 0))
 
+    def test_confirm_rights_reruns_skipped_today(self):
+        pl = self._rot3()
+        self.st.data["settings"]["daily_rights_ok"] = False
+        for pid, p in self.st.data["pages"].items():
+            p["rights_ok"] = pid != "P0"
+        late = self._at(22)
+        self.assertEqual(len(pl.summary()["no_rights"]), 1)
+        self.assertEqual(pl._queue_rotation("23:59", late), 2)
+        self.assertIn("quyền", pl.rotation()["P0"][0]["skip"])
+        self.assertEqual(pl._queue_rotation("23:59", late), 0)           # chưa xác nhận thì không tự đăng
+        self.assertEqual(pl.confirm_rights(), 1)
+        self.assertEqual(pl.summary()["no_rights"], [])
+        self.assertEqual(pl._queue_rotation("23:59", late), 1)           # chỉ chạy lại bài bị bỏ qua
+        self.assertEqual({q["page_id"] for q in self.st.data["queue"]}, {"P0", "P1", "P2"})
+        self.assertEqual(len(self.st.data["queue"]), 3)
+
     def _at(self, h, m=0):
         """Giả lập đồng hồ của app."""
         t = self.day.replace(hour=h, minute=m)

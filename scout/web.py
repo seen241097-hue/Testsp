@@ -1206,6 +1206,10 @@ class Handler(BaseHTTPRequestHandler):
                 pl = fbs.poster().plan
                 res = pl.add_videos(str(body.get("src") or ""), bool(body.get("go")))
                 return self._send(200, {"ok": True, **res, "plan": pl.summary()})
+            if action == "plan/rights":                      # người dùng xác nhận quyền đăng video cho các Page của lịch
+                pl = fbs.poster().plan
+                n = pl.confirm_rights()
+                return self._send(200, {"ok": True, "pages": n, "plan": pl.summary()})
             if action == "plan/choose":                      # huỷ bài hôm nay / bỏ hẳn video khỏi Page
                 pl = fbs.poster().plan
                 note = pl.choose(str(body.get("page_id") or ""), str(body.get("fp") or ""), str(body.get("op") or ""))
@@ -2333,6 +2337,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
    <button class="hide" id="rp_go" style="width:auto;margin:0;padding:9px 22px">Xếp lịch</button></span></div>
  </section>
  <section id="fb_plan" class="fbsec hide">
+  <div class="card hide" id="pl_right" style="border-color:#b45309;margin-bottom:14px"></div>
   <div class="card"><div class="frow" style="margin-top:0"><h2 style="margin:0">📅 Lịch đăng theo ngày</h2>
    <label class="chk" style="margin:0 0 0 auto"><input type="checkbox" id="pl_on"> <b>Bật tự đăng mỗi ngày</b></label></div>
    <div class="frow" style="margin-top:8px"><span class="flab">Kiểu lịch</span><select id="pl_mode" style="width:auto">
@@ -4363,6 +4368,8 @@ function renderPlan(){const P=F.plan,d=F.data;if(!P||!d)return;const S=d.setting
    (P.pages>40?`<br>⚠ Đăng cùng một video lên rất nhiều Page dễ bị Facebook coi là spam (giảm tiếp cận, hạn chế Page). Nên chia nhóm Page và giãn khung giờ.`:"");
   $("pl_vcount").textContent=P.videos.length?`(${P.videos.length} video · ${P.date})`:"";
   if(busy&&document.activeElement.closest("#pl_videos"))return;
+  const NR=P.no_rights||[];$("pl_right").classList.toggle("hide",!NR.length);
+  if(NR.length)$("pl_right").innerHTML=`<b>⚠ ${NR.length} Page chưa xác nhận quyền dùng video, app sẽ KHÔNG đăng lên các Page này</b><div class="muted" style="margin:6px 0 10px">${NR.slice(0,20).map(esc).join(" · ")}${NR.length>20?` … và ${NR.length-20} Page nữa`:""}</div><button id="pl_rightok" style="width:auto;padding:8px 18px">Tôi có quyền đăng các video này</button>`;
   const MK={new:["🆕 Mới",0],run:["🔄 Đang chạy",0],full:["✅ Đã đăng đủ",0]};if(ROT)P.videos.forEach(v=>MK[v.mark]&&MK[v.mark][1]++);
   if(!ROT)F.pmk="";$("pl_vmk").innerHTML=ROT?[["",["Tất cả",P.videos.length]],...Object.entries(MK)].map(([k,[t,n]])=>`<b data-mk="${k}" class="${k===(F.pmk||"")?"on":""}">${t} ${n}</b>`).join(""):"";
   $("pl_videos").innerHTML=P.videos.map((v,i)=>`<div class="qi${F.pmk&&v.mark!==F.pmk?" hide":""}"><div><div class="frow" style="margin-top:0"><b>${i+1}. ${esc(v.file)}</b><span class="tag">${ROT?(MK[v.mark]||[""])[0]:"🕒 "+esc(v.slot)}</span>
@@ -4398,6 +4405,8 @@ function plList(pid){const P=F.plan,r=(P.rotation||[]).find(x=>x.page_id===pid),
 $("fb_plan").addEventListener("click",async e=>{const L=e.target.closest("[data-plist]"),b=e.target.closest("[data-plop]");
   if(L){plList(L.dataset.plist);return}
   if(e.target.id==="pl_list"||e.target.id==="pl_listx"){$("pl_list").style.display="none";return}
+  if(e.target.id==="pl_rightok"){const P=F.plan;if(!confirm(`Xác nhận bạn có quyền đăng các video trong lịch này lên ${P.no_rights.length} Page (video tự quay, hoặc được chủ sở hữu cho phép)?${P.enabled?"\n\nBài hôm nay đã quá giờ sẽ được đăng ngay, lần lượt theo giãn cách.":""}`))return;
+    e.target.disabled=true;try{F.plan=(await fbpost("plan/rights")).plan;document.activeElement.blur();renderPlan()}catch(x){e.target.disabled=false}return}
   const mk=e.target.closest("[data-mk]");if(mk){F.pmk=mk.dataset.mk;renderPlan();return}
   if(!b)return;const {p,fp,plop:op}=b.dataset,r=F.plan.rotation.find(x=>x.page_id===p),it=r.items.find(x=>x.fp===fp),file=(it||[...F.plan.videos,...r.ban].find(x=>x.fp===fp)||{}).file||"";
   if(op==="ban"&&!confirm(`Bỏ hẳn "${file}" khỏi Page ${r.page}?\nXoay vòng sẽ không đăng video này lên Page này nữa${it&&!it.off?", kể cả hôm nay (nếu bài chưa đăng)":""}. Các Page khác vẫn đăng bình thường.`))return;

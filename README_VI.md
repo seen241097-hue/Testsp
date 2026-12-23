@@ -681,3 +681,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.130 – Viết mô tả không bỏ cuộc khi mạng chậm
 - Gemini trả lời quá lâu hoặc rớt mạng: app tự thử lại (tối đa 3 lần, đổi mẫu AI) thay vì báo "TimeoutError" và bỏ video.
 - Báo lỗi bằng tiếng Việt, và xoá dòng lỗi cũ khi đang viết lại.
+
+## v1.3.131 – Nhắc xác nhận quyền dùng video ngay ở Lịch theo ngày
+- Page chưa xác nhận quyền dùng video được báo ở đầu trang, trước giờ đăng, kèm nút xác nhận cho tất cả Page của lịch.
+- Xác nhận xong, bài hôm nay bị bỏ qua vì lý do này được đăng lại.
