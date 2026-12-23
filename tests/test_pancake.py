@@ -50,6 +50,7 @@ class FakePancake:
                      "P2": [{"id": 7, "text": "CHƯA CHỐT ĐƠN"}, {"id": 1, "text": "Khác"}]}
         self.convs = {"P1": [conv(1, [1]), conv(2, [1, 2]), conv(3, [3])], "P2": [conv(20, [7]), conv(21, [1])]}
         self.filter_tags = True
+        self.tag_500 = False
         self.fail = {}
         self.calls = []
 
@@ -73,7 +74,17 @@ class FakePancake:
             return self._r({"tags": self.tags[pid]})
         if what == "settings":
             return self._r({"settings": {"tags": self.tags[pid]}})
-        rows = [c for c in self.convs[pid] if not (self.filter_tags and q.get("tags")) or int(q["tags"]) in c["tags"]]
+        tag = q.get("tags")
+        if not public:                                  # API web: tags phải là JSON ("ALL" hoặc [mã số]), sai kiểu → 500 như thật
+            try:
+                tag = json.loads(tag)
+                assert tag == "ALL" or isinstance(tag, list) and all(isinstance(x, int) for x in tag)
+            except (AssertionError, TypeError, ValueError):
+                raise urllib.error.HTTPError(req.full_url, 500, "x", {}, io.BytesIO(b"")) from None
+            tag = "" if tag == "ALL" else tag[0]
+        if tag and self.tag_500:
+            raise urllib.error.HTTPError(req.full_url, 500, "x", {}, io.BytesIO(b""))
+        rows = [c for c in self.convs[pid] if not (self.filter_tags and tag) or int(tag) in c["tags"]]
         ids = [c["id"] for c in rows]
         at = ids.index(q["last_conversation_id"]) + 1 if q.get("last_conversation_id") else int(q.get("current_count") or 0)
         return self._r({"success": True, "conversations": rows[at:at + 60]})
@@ -139,6 +150,13 @@ class TestPancake(Base):
         self.api.convs["P1"] += [conv(i, [1]) for i in range(100, 200)]
         pk.add_tokens(ACC)
         self.assertEqual(len(self.run_scan(["P1"])), 101)
+
+    def test_tag_query_failing_falls_back_to_full_read(self):
+        self.api.tag_500 = True
+        pk.add_tokens(ACC)
+        with mock.patch.object(pk._get, "__defaults__", (lambda s: None,)):
+            self.assertEqual(self.run_scan(), ["Khách 1", "Khách 20"])
+        self.assertEqual([p["error"] for p in pk.STATE["pages"]], ["", ""])
 
     def test_cutoff_is_vietnam_end_of_day_and_uses_customer_time(self):
         self.api.convs["P1"] = [

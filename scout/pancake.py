@@ -205,11 +205,12 @@ def _pages_of(pid: str, auth: dict, tag: str, cancel, sleep):
     for _ in range(MAX_CALLS):
         if cancel.is_set():
             raise Stopped
-        p = {"type": "INBOX", "tags": tag}
         if auth.get("token"):
-            p.update(order_by="updated_at", last_conversation_id=cursor)
-        else:
-            p.update(current_count=got or None)
+            p = {"type": "INBOX", "tags": tag, "order_by": "updated_at", "last_conversation_id": cursor}
+        else:                                                    # đúng kiểu web Pancake gửi: tags là JSON, mã thẻ dạng số
+            ids = [int(tag) if re.fullmatch(r"-?\d+", tag) else tag] if tag else "ALL"
+            p = {"unread_first": "false", "mode": "OR", "tags": json.dumps(ids), "except_tags": "[]", "from_platform": "web",
+                 "current_count": got}
         rows = _call(pid, auth, "conversations", **p).get("conversations")
         if not isinstance(rows, list):
             raise PancakeError("Pancake không trả danh sách hội thoại")
@@ -284,13 +285,18 @@ def scan_page(pid: str, name: str, auth: dict, q: dict, cancel, on_count=None, s
         full = not inc
         for tag in sorted(inc):
             first = True
-            for batch in _pages_of(pid, auth, tag, cancel, sleep):
-                # Pancake có thật sự lọc theo thẻ không? Loạt đầu lẫn hội thoại không có thẻ → đọc hết cho chắc
-                if first and any(tag not in _conv_tags(c) for c in batch):
-                    full = True
-                    break
-                first = False
-                take(batch)
+            try:
+                for batch in _pages_of(pid, auth, tag, cancel, sleep):
+                    # Pancake có thật sự lọc theo thẻ không? Loạt đầu lẫn hội thoại không có thẻ → đọc hết cho chắc
+                    if first and any(tag not in _conv_tags(c) for c in batch):
+                        full = True
+                        break
+                    first = False
+                    take(batch)
+            except BadToken:
+                raise
+            except PancakeError:                                 # nhờ Pancake lọc bị lỗi → đọc hết rồi tự lọc
+                full = True
             if first:
                 full = True
             if full:

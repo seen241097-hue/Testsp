@@ -647,3 +647,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.122 – Khách Pancake: lọc hội thoại theo thẻ
 - Menu **🥞 Khách Pancake**: dán khoá Pancake, chọn thẻ cần có, thẻ loại trừ và ngày khách nhắn cuối → ra danh sách khách kèm số điện thoại, tải Excel.
 - App chỉ đọc, không gửi tin. Page nào đọc lỗi hoặc thiếu thẻ thì ghi rõ trong bảng.
+
+## v1.3.123 – Sửa lỗi "Pancake báo lỗi 500" khi lọc khách
+- Gửi mã thẻ đúng kiểu web Pancake dùng. Nếu Pancake vẫn lỗi khi lọc theo thẻ, app tự đọc hết hội thoại rồi lọc trên máy.
