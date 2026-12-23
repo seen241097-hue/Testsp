@@ -140,8 +140,8 @@ class Telegram:
                 if r.get("linked") and not was:
                     self._save(tg_chat=str(r.get("chat") or ""), tg_name=str(r.get("name") or ""), tg_code="")
                 elif was and not r.get("linked"):      # người dùng gõ /huy hoặc chặn bot
-                    self._save(tg_chat="", tg_name="", tg_code="")
                     self.last_error = "Đã ngừng kết nối từ phía Telegram – bấm Kết nối lại nếu muốn nhận thông báo"
+                    self._save(tg_chat="", tg_name="", tg_code="")
                     return
                 elif r.get("gone"):                    # mã kết nối hết hạn mà chưa bấm Start
                     self._save(tg_code="")
