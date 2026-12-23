@@ -359,6 +359,52 @@ class TestPlan(unittest.TestCase):
             self.assertEqual(pl._queue_rotation("23:59", late), 2)
         self.assertFalse([q for q in self.st.data["queue"] if q["page_id"] == "P0"])
 
+    def test_add_only_new_videos_and_no_repeat(self):
+        pl = self._rot3(rot_stop=True)
+        rot, src = self.tmp / "Xoay", self.tmp / "Tai ve"
+        for i in range(8):
+            self._day(pl, i)
+        first = pl.data["videos"][0]["file"]
+        (rot / first).unlink()                                          # video đã đăng đợt trước, đã xoá khỏi thư mục
+        src.mkdir()
+        make_video(src, "TT99.mp4", b"moi" * 900)
+        make_video(src, "TT99 (1).mp4", b"moi" * 900)                   # chép 2 lần ngay trong nguồn
+        make_video(src, "ten khac.mp4", b"t3" * 900 if first != "TT03.mp4" else b"t2" * 900)
+        make_video(src, "da dang.mp4", f"t{first[3]}".encode() * 900)
+        other = "TT03.mp4" if first != "TT03.mp4" else "TT02.mp4"
+        make_video(src, other, b"khac noi dung" * 900)
+        (src / "ghi chu.txt").write_text("x")
+        a = pl.add_videos(str(src))
+        got = {k: [x["file"] for x in a[k]] for k in ("old", "name")}
+        self.assertEqual(got, {"old": ["da dang.mp4"], "name": [other]})
+        self.assertEqual((len(a["new"]), len(a["have"]), a["copied"]), (1, 2, 0))
+        self.assertEqual(len(list(rot.iterdir())), 3)                   # mới kiểm tra, chưa chép
+        self.assertEqual(pl.add_videos(str(src), go=True)["copied"], 1)
+        self.assertEqual(pl.add_videos(str(src), go=True)["copied"], 0)
+        self.assertEqual(len(list(rot.iterdir())), 4)
+        self.assertEqual(len(list(src.iterdir())), 6)                   # file nguồn giữ nguyên
+        marks = [v["mark"] for v in pl.summary()["videos"]]
+        self.assertEqual(sorted(marks), ["full", "full", "full", "new"])
+        posts = [x for i in range(9, 15) for x in self._day(pl, i).values()]
+        self.assertEqual(len(posts), 3)                                 # 3 Page, mỗi Page đúng 1 video mới
+        self.assertEqual(len(set(posts)), 1)
+        for bad in ("", str(self.tmp / "khong co"), str(rot)):
+            with self.assertRaises(ValueError):
+                pl.add_videos(bad)
+
+    def test_duplicate_file_used_once_and_history_counts_when_stop(self):
+        pl = self._rot3()
+        make_video(self.tmp / "Xoay", "TT00 - Copy.mp4", b"t0" * 900)
+        pl.refresh()
+        self.assertEqual((len(pl.data["videos"]), len(pl.summary()["dups"])), (4, 1))
+        fps = [v["fp"] for v in pl.data["videos"]]
+        for fp in fps[:3]:                                              # Page 0 đã đăng 3 video từ trước (không nằm trong vòng)
+            self.st.data["posted"][fp] = [{"page_id": "P0"}]
+        pl.update(rot_stop=True)
+        self.assertEqual(pl.rotation()["P0"][0]["fp"], fps[3])
+        self.st.data["posted"][fps[3]] = [{"page_id": "P0"}]             # vừa đăng tay đúng video của hôm nay
+        self.assertNotIn("P0", self._day(pl, 0))
+
     def _at(self, h, m=0):
         """Giả lập đồng hồ của app."""
         t = self.day.replace(hour=h, minute=m)

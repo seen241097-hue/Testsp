@@ -671,3 +671,9 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Bảng "Hôm nay mỗi Page đăng video nào" có nút **Huỷ hôm nay** (video quay lại ngày khác) và **Bỏ hẳn khỏi Page** (Page đó không đăng video này nữa, Page khác vẫn đăng).
 - **Danh sách video** của từng Page: xem video nào đã đăng, chưa đăng, đã bỏ; bỏ trước hoặc cho đăng lại.
 - Ô **Chạy đủ một vòng thì dừng**: Page đăng hết video của mình thì nghỉ, không lặp lại.
+
+## v1.3.129 – Xoay vòng: thêm video mới không lo trùng
+- Nút **➕ Thêm video mới**: chọn thư mục chứa video, app so nội dung (đổi tên vẫn nhận ra), chỉ chép video chưa có và chưa từng đăng.
+- Mỗi video có nhãn **Mới / Đang chạy / Đã đăng đủ**, bấm để lọc.
+- File trùng nằm sẵn trong thư mục được báo và chỉ dùng 1 bản.
+- Khi bật "Chạy đủ một vòng thì dừng", video Page đã đăng từ trước không bị đăng lại.

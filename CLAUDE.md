@@ -77,6 +77,9 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - Rotation choices (v1.3.128, `DailyPlan.choose`, `/api/fb/plan/choose`): `skip` = entry flag `off`, today only, slot stays empty and the video comes back;
   `ban` = `rot["ban"][page][fp]=file`, permanent for that Page (also matches a re-exported file with the same name), left out of the cycle count.
   `rot_stop` = a Page that posted its whole cycle rests; new files in the folder make it go on with those only.
+- Adding videos to the rotation folder (v1.3.129, `DailyPlan.add_videos`, `/api/fb/plan/add`): check first, then copy only videos whose fingerprint is
+  neither in the folder nor in the posting history; source files are never touched. Same video twice in the folder = used once (`plan["dups"]`).
+  With `rot_stop` on, `done()` also counts the whole posting history of the Page, not only the current cycle.
 - Khách Pancake (v1.3.122, `scout/pancake.py`, perm `inbox`): READ-ONLY filter of Pancake inbox conversations by tag names (include/exclude) and
   last customer message date, Excel export. Tokens (account or per-page) encrypted in `pancake.json`, never in the exported config. Tag ids differ
   per Page → match by name. API facts come from other open-source clients (official docs host was unreachable); not yet run with a real token.

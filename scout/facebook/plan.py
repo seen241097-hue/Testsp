@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import random
 import re
+import shutil
 import threading
 from pathlib import Path
 
@@ -217,7 +218,7 @@ class DailyPlan:
                 d["rot_stop"], k = bool(kw["rot_stop"]), int(d.get("rot_per_page") or 1)
                 # chỉ xếp lại hôm nay khi cần: có bài sắp lặp video cũ, hoặc có Page đang nghỉ vì đã đủ vòng
                 changed = changed or any(
-                    any(e["fp"] in r["cycle"].get(pid, []) and self._qkey(pid, e["j"]) not in r["queued"] and not e.get("off") for e in es)
+                    any(e["fp"] in self.done(pid) and self._qkey(pid, e["j"]) not in r["queued"] and not e.get("off") for e in es)
                     if d["rot_stop"] else len(es) < k
                     for pid, es in ((p["id"], r["assign"].get(p["id"]) or []) for p in self.target_pages()) if isinstance(es, list))
             if kw.get("rot_fixed_reset"):
@@ -285,7 +286,7 @@ class DailyPlan:
                 if not self.rotating():                 # thư mục xoay vòng cố định → giữ danh sách + mô tả
                     d["videos"] = []
             old = {v["fp"]: v for v in d["videos"]}
-            vids = []
+            vids, first, dups = [], {}, []
             if folder:
                 files = sorted((f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXT),
                                key=lambda f: (f.stat().st_mtime, f.name))
@@ -294,11 +295,16 @@ class DailyPlan:
                         fp = fingerprint(f)
                     except OSError:
                         continue
+                    if self.rotating():
+                        if fp in first:                  # cùng một video chép 2 lần (dù khác tên) → chỉ dùng 1 bản
+                            dups.append({"file": f.name, "same": first[fp]})
+                            continue
+                        first[fp] = f.name
                     v = old.get(fp) or {"fp": fp, "title": "", "caption": "", "hashtags": [], "script": "",
                                         "writer": "", "error": ""}
                     v.update(path=str(f), file=f.name)
                     vids.append(v)
-            d["videos"] = vids
+            d["videos"], d["dups"] = vids, dups
             d["folder"] = str(folder or "")
             self._assign_slots()
             self.st.save()
@@ -352,6 +358,56 @@ class DailyPlan:
         b = self._rot()["ban"].get(pid) or {}
         names = {n.lower() for n in b.values()}
         return {v["fp"] for v in self.data["videos"] if v["fp"] in b or v["file"].lower() in names} if b else set()
+
+    def done(self, pid: str) -> set:
+        """Video Page đã đăng: trong vòng này; ở chế độ dừng khi đủ vòng thì tính cả mọi lần đăng trước đây."""
+        out = set(self._rot()["cycle"].get(pid, []))
+        if self.data["rot_stop"]:
+            out |= {fp for fp, es in self.st.data["posted"].items() if any(e.get("page_id") == pid for e in es)}
+        return out
+
+    def add_videos(self, src: str, go: bool = False) -> dict:
+        """So thư mục nguồn với thư mục xoay vòng và lịch sử đăng (theo nội dung, không theo tên). go=True: chép video mới."""
+        dest, src = self._folder(now_vn()), Path(str(src or "").strip() or "?")
+        if not self.rotating() or dest is None:
+            raise ValueError("Chọn thư mục video xoay vòng trước")
+        if not src.is_dir():
+            raise ValueError("Không mở được thư mục nguồn")
+        if src.resolve() == dest.resolve():
+            raise ValueError("Thư mục nguồn chính là thư mục xoay vòng – chọn thư mục chứa video mới tải về")
+        self.refresh()
+        with self.st.lock:
+            have = {v["fp"]: v["file"] for v in self.data["videos"]}
+            used = {f for f, es in self.st.data["posted"].items() if es} | {f for c in self._rot()["cycle"].values() for f in c}
+        names = {f.name.lower() for f in dest.iterdir()}
+        out: dict = {"src": str(src), "new": [], "have": [], "old": [], "name": [], "copied": 0, "rot_stop": self.data["rot_stop"]}
+        try:
+            for f in sorted((f for f in src.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXT), key=lambda f: f.name.lower()):
+                fp = fingerprint(f)
+                if fp in have:
+                    out["have"].append({"file": f.name, "same": have[fp]})
+                elif fp in used:
+                    out["old"].append({"file": f.name})
+                elif f.name.lower() in names:
+                    out["name"].append({"file": f.name})
+                else:
+                    out["new"].append({"file": f.name})
+                    have[fp] = f.name
+                    names.add(f.name.lower())
+                    if go:
+                        tmp = dest / (f.name + ".part")      # chưa chép xong thì lịch không thấy file
+                        try:
+                            shutil.copy2(f, tmp)
+                            tmp.rename(dest / f.name)
+                        finally:
+                            tmp.unlink(missing_ok=True)
+                        out["copied"] += 1
+        except OSError as e:
+            raise ValueError(f"Không chép được (đã chép {out['copied']} video): {e.strerror or e}") from e
+        if go:
+            self.refresh()
+            self.p._event(f"Xoay vòng: thêm {out['copied']} video mới vào thư mục")
+        return out
 
     def _pull(self, pid: str, fp: str) -> str:
         """Rút bài hôm nay khỏi hàng đăng nếu chưa đăng. Trả về lý do nếu không rút được nữa."""
@@ -438,7 +494,7 @@ class DailyPlan:
             missing = {pid: [j for j in range(k) if not any(e["j"] == j for e in assign.get(pid, []))] for pid in targets}
             mine = {pid: [e["fp"] for e in assign.get(pid, [])] for pid in targets}
             fixed = {f for es in assign.values() for e in es for f in [e["fp"]]}
-            no = {pid: self.banned(pid) | (set(r["cycle"].get(pid, [])) if d["rot_stop"] else set()) for pid in targets}
+            no = {pid: self.banned(pid) | (self.done(pid) if d["rot_stop"] else set()) for pid in targets}
 
             def forbid():
                 return {pid: no[pid] | set(mine[pid]) for pid in targets}
@@ -490,6 +546,11 @@ class DailyPlan:
                         or e.get("off") or e["fp"] in self.banned(pid):
                     continue
                 v = vids[e["fp"]]
+                if self.data["rot_stop"] and e["fp"] in self.done(pid):   # vừa được đăng tay lên Page này
+                    with self.st.lock:
+                        r["queued"][qk], e["skip"] = e["fp"], "Page đã đăng video này rồi"
+                        self.st.save()
+                    continue
                 if not v.get("caption") and self.p.writer:
                     try:
                         self.write_one(v)
@@ -722,10 +783,10 @@ class DailyPlan:
             k = int(d.get("rot_per_page") or 1)
             fixed = self.fixed_times() if d["rot_time_mode"] == "fixed" else {}
             for p in sorted(pages, key=_nat):
-                cyc = [f for f in r["cycle"].get(p["id"], []) if f in names]
                 ban = self.banned(p["id"])
                 left = [f for f in names if f not in ban]
-                done = [f for f in cyc if f not in ban]
+                did = self.done(p["id"])
+                done = [f for f in left if f in did]
                 items = [{"fp": e["fp"], "off": bool(e.get("off")), "ban": e["fp"] in ban, "file": names.get(e["fp"], ""), "time": e.get("time", ""),
                           "queued": self._qkey(p["id"], e["j"]) in r["queued"], "skip": e.get("skip", "")} for e in assign.get(p["id"], [])]
                 fx = [{"key": q, "time": fixed[q]} for q in (self._qkey(p["id"], j) for j in range(k)) if q in fixed]
@@ -734,6 +795,13 @@ class DailyPlan:
                              "ban": [{"fp": f, "file": names[f]} for f in names if f in ban]
                              + [{"fp": f, "file": x} for f, x in (r["ban"].get(p["id"]) or {}).items()
                                 if f not in names and x.lower() not in {y.lower() for y in names.values()}]})
+            ids = {p["id"] for p in pages}
+            for v in stats:                              # đánh dấu video: mới / đang chạy / đã đăng đủ các Page
+                on = {e["page_id"] for e in self.st.data["posted"].get(v["fp"], [])} | {q for q, c in r["cycle"].items() if v["fp"] in c}
+                need = {q["page_id"] for q in rows if v["fp"] not in {b["fp"] for b in q["ban"]}}
+                v["posted"] = len(on & ids)
+                v["mark"] = "full" if need and need <= on else "run" if on & ids else "new"
+            out["dups"] = d.get("dups") or []
             uses = [e["fp"] for es in assign.values() for e in es if not e.get("off")]
             out.update(rotation=rows, posts_per_day=sum(not i["off"] for r_ in rows for i in r_["items"]), rot_stop=d["rot_stop"],
                        rot_from=d.get("rot_from", "08:00"), rot_to=d.get("rot_to", "21:00"), rot_per_page=k,
