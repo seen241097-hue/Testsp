@@ -660,3 +660,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.125 – Link tải bản nội bộ chuyển sang Google Drive
 - Nút tải bản mới của nhân viên mở thư mục Google Drive thay cho trang phát hành trên GitHub. Tính năng trong app không đổi.
+
+## v1.3.126 – Tự đưa bản nội bộ lên Google Drive
+- Mỗi bản mới tự thay file `MKT-TALLC.exe` trên Google Drive, link tải của nhân viên giữ nguyên. Tính năng trong app không đổi.
