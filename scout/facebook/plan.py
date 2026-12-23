@@ -18,7 +18,7 @@ import threading
 from pathlib import Path
 
 from ..util import fmt_vn, now_vn
-from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_REVIEW, VIDEO_EXT, fingerprint
+from .store import ST_APPROVED, ST_DONE, ST_ERROR, ST_FBSCHED, ST_REVIEW, VIDEO_EXT, fingerprint
 
 DEFAULT_PLAN = {"enabled": False, "times": ["08:00", "11:00", "14:00", "17:00", "20:00"],
                 "targets": {"all": True, "groups": [], "page_ids": []}, "post_type": "", "date": "", "videos": [],
@@ -418,7 +418,17 @@ class DailyPlan:
                         self.write_one(v)
                     except Exception as ex:  # noqa: BLE001
                         self.p._event(f"ChatGPT chưa viết được {v['file']}: {ex} – dùng mô tả gốc", "LỖI")
-                n += self._queue([v], [pages[pid]], repeat_ok=True)
+                added = self._queue([v], [pages[pid]], repeat_ok=True, now=now)
+                n += added
+                if not added:                            # không im lặng bỏ qua: báo rõ Page nào, vì sao
+                    why = "bài cũ của video này trên Page còn đang chờ" if self.st.rights_ok(pages[pid]) else \
+                        "chưa xác nhận quyền dùng video cho Page"
+                    self.p._event(f"Xoay vòng: {pages[pid].get('name', pid)} hôm nay KHÔNG đăng {v['file']} – {why}", "LỖI")
+                    with self.st.lock:
+                        r["queued"][qk] = e["fp"]
+                        e["skip"] = why                  # không tính vào vòng → hôm khác vẫn đăng video này
+                        self.st.save()
+                    continue
                 with self.st.lock:
                     r["queued"][qk] = e["fp"]
                     cyc = r["cycle"].setdefault(pid, [])
@@ -520,20 +530,24 @@ class DailyPlan:
         self.p._event(f"Lịch theo ngày {slot}: {len(vids)} video × {len(pages)} Page → {n} bài vào hàng chờ")
         return n
 
-    def _queue(self, vids: list[dict], pages: list[dict], approve: bool = True, repeat_ok: bool = False) -> int:
+    def _queue(self, vids: list[dict], pages: list[dict], approve: bool = True, repeat_ok: bool = False,
+               now=None) -> int:
         """Đưa từng video vào hàng chờ cho từng Page (bỏ Page đã đăng/đang chờ video đó).
         repeat_ok: xoay vòng sang vòng mới – Page được đăng lại video đã đăng ở vòng trước."""
         from . import content as content_mod
         from .graph import messenger_link
         from .poster import pick_variant
         d = self.data
+        hm = f"{now or now_vn():%Y-%m-%d %H:%M}"
         if self.st.data["settings"].get("shuffle_pages", True):
             random.shuffle(pages)                    # mỗi khung giờ đăng các Page theo thứ tự khác nhau
         n = 0
         for v in vids:
             done_pages = set() if repeat_ok else {e["page_id"] for e in self.st.data["posted"].get(v["fp"], [])}
             skip = (ST_ERROR, ST_DONE) if repeat_ok else (ST_ERROR,)
-            pending = {q["page_id"] for q in self.st.data["queue"] if q["fingerprint"] == v["fp"] and q["status"] not in skip}
+            pending = {q["page_id"] for q in self.st.data["queue"] if q["fingerprint"] == v["fp"] and q["status"] not in skip
+                       # bài hẹn trên Facebook đã qua giờ = Facebook đã tự đăng, trạng thái không đổi → không phải đang chờ
+                       and not (repeat_ok and q["status"] == ST_FBSCHED and (q.get("scheduled_at") or "") <= hm)}
             for page in pages:
                 if page["id"] in done_pages or page["id"] in pending or not self.st.rights_ok(page):
                     continue
@@ -624,7 +638,7 @@ class DailyPlan:
             for p in sorted(pages, key=_nat):
                 cyc = [f for f in r["cycle"].get(p["id"], []) if f in names]
                 items = [{"file": names.get(e["fp"], ""), "time": e.get("time", ""),
-                          "queued": self._qkey(p["id"], e["j"]) in r["queued"]} for e in assign.get(p["id"], [])]
+                          "queued": self._qkey(p["id"], e["j"]) in r["queued"], "skip": e.get("skip", "")} for e in assign.get(p["id"], [])]
                 fx = [{"key": q, "time": fixed[q]} for q in (self._qkey(p["id"], j) for j in range(k)) if q in fixed]
                 rows.append({"fixed": fx, "page_id": p["id"], "page": p.get("name", p["id"]), "items": items, "need": k,
                              "round": f"{len(cyc)}/{n}"})

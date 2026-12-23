@@ -67,6 +67,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   owner with the "Deploy to Cloudflare" button from `mkt-tallc/tram`. Its URL goes into `tg_relay` of `khach.json` + `noi-bo.json` in the
   `mkt-tallc` repo (kept by `up_trang_tai.py`); without it the app shows the old own-bot flow. App side: `telegram.py` `tg_mode="relay"`.
   The station needs its own bot: a webhook breaks machines still polling the same bot with getUpdates.
+- Rotation skips (`plan.py`): an old "Đã hẹn trên Facebook" item keeps that status after Facebook posts it, so once `scheduled_at` has
+  passed it no longer blocks the Page. A real skip logs an event, sets `skip` on the assignment (shown in the table), and stays out of `cycle`.
 
 ## Rules
 - Repo is **public**: never commit secrets, `.env`, tokens, real data. Keys are entered by the user in the app's Settings.

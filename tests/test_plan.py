@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scout.facebook.poster import Poster  # noqa: E402
-from scout.facebook.store import ST_APPROVED, ST_DONE, Store  # noqa: E402
+from scout.facebook.store import ST_APPROVED, ST_DONE, ST_FBSCHED, Store  # noqa: E402
 from scout.util import VN_TZ  # noqa: E402
 
 from tests.test_facebook import make_video  # noqa: E402
@@ -224,6 +224,36 @@ class TestPlan(unittest.TestCase):
         q = self.st.data["queue"]
         self.assertEqual(sorted(x["page_id"] for x in q), ["P0", "P0", "P1", "P1", "P2", "P2", "P3", "P3"])
         self.assertEqual(len({x["fingerprint"] for x in q}), 8)
+
+    def _one_video(self, when):
+        """Xoay vòng 1 Page 1 video, Page còn 1 bài 'Đã hẹn trên Facebook' của chính video đó."""
+        rot = self.tmp / "Xoay"
+        rot.mkdir()
+        make_video(rot, "r_0.mp4", b"r0" * 900)
+        pl = self.poster.plan
+        pl.update(mode="rotate", rot_folder=str(rot), rot_from="08:00", rot_to="20:00", rot_per_page=1,
+                  targets={"all": False, "groups": [], "page_ids": ["P0"]}, enabled=True)
+        pl.refresh(self.day)
+        v = pl.data["videos"][0]
+        it = self.st.add_queue("P0", Path(v["path"]), v["fp"], "Lan")
+        self.st.update_item(it["id"], status=ST_FBSCHED, scheduled_at=when)
+        return pl, v["fp"]
+
+    def test_rotation_not_blocked_by_past_facebook_schedule(self):
+        pl, fp = self._one_video("2020-12-12 17:00")
+        self.assertEqual(pl._queue_rotation("23:59", self.day.replace(hour=23, minute=59)), 1)
+        self.assertEqual([q["status"] for q in self.st.data["queue"] if q["fingerprint"] == fp].count(ST_APPROVED), 1)
+        self.poster.publish_approved()
+        self.assertEqual([q["status"] for q in self.st.data["queue"] if q["fingerprint"] == fp].count(ST_DONE), 1)
+
+    def test_rotation_skip_is_reported_and_not_counted(self):
+        pl, fp = self._one_video(f"{self.day.replace(year=self.day.year + 1, day=1):%Y-%m-%d %H:%M}")   # thật sự còn chờ
+        late = self.day.replace(hour=23, minute=59)
+        self.assertEqual(pl._queue_rotation("23:59", late), 0)
+        self.assertEqual(pl._queue_rotation("23:59", late), 0)
+        self.assertEqual(sum("KHÔNG đăng" in e["text"] for e in self.poster.events), 1)     # báo đúng 1 lần
+        self.assertNotIn(fp, pl._rot()["cycle"].get("P0", []))                                # video không bị tính là đã đăng
+        self.assertTrue(pl._rot()["assign"]["P0"][0]["skip"])
 
     def _at(self, h, m=0):
         """Giả lập đồng hồ của app."""
