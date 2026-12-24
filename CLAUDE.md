@@ -80,6 +80,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - Adding videos to the rotation folder (v1.3.129, `DailyPlan.add_videos`, `/api/fb/plan/add`): check first, then copy only videos whose fingerprint is
   neither in the folder nor in the posting history; source files are never touched. Same video twice in the folder = used once (`plan["dups"]`).
   With `rot_stop` on, `done()` also counts the whole posting history of the Page, not only the current cycle.
+- Story (v1.3.132): one try only, any failure stops (`fail`), no automatic retry; account refused by Facebook → next posts get `skip` for 6 h.
+  `Poster.stop_story` (`/api/fb/items/story_stop`) stops waiting/stuck ones at once, a running one before the publish step. Manual repost sets `force`.
 - Khách Pancake (v1.3.122, `scout/pancake.py`, perm `inbox`): READ-ONLY filter of Pancake inbox conversations by tag names (include/exclude) and
   last customer message date, Excel export. Tokens (account or per-page) encrypted in `pancake.json`, never in the exported config. Tag ids differ
   per Page → match by name. API facts come from other open-source clients (official docs host was unreachable); not yet run with a real token.

@@ -372,7 +372,7 @@ tests/                       kiểm thử
 - Cài đặt → **Bắt buộc đăng kèm Story** (mặc định bật): mỗi video đăng lên Page cũng được đăng lên Story của Page.
 - Đăng ngay / app tự đăng đúng giờ: Story lên ngay sau bài. Bước "Đăng Story" hiện trong thanh tiến trình, bảng nổi và lịch theo ngày (S✓ / S⏰ / S⚠).
 - Bài đã **hẹn trên Facebook**: Facebook không cho hẹn giờ Story, nên app tự đăng Story đúng giờ hẹn — cần mở app lúc đó. App tắt thì Story được đăng bù khi mở lại; quá 12 giờ thì bỏ.
-- Story lỗi không ảnh hưởng bài đã đăng; app tự thử lại sau 5 phút (tối đa 3 lần), hoặc bấm **Đăng lại Story**.
+- Story lỗi không ảnh hưởng bài đã đăng; app dừng luôn (từ v1.3.132), muốn đăng lại thì bấm **Đăng lại Story**.
 - Yêu cầu của Facebook cho Story: video 3–90 giây, dọc 9:16, tối thiểu 540×960.
 - Nếu bật "chuyển video đã đăng vào Thùng rác", file chỉ được dọn sau khi Story xong (hoặc đã bỏ).
 
@@ -685,3 +685,9 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.131 – Nhắc xác nhận quyền dùng video ngay ở Lịch theo ngày
 - Page chưa xác nhận quyền dùng video được báo ở đầu trang, trước giờ đăng, kèm nút xác nhận cho tất cả Page của lịch.
 - Xác nhận xong, bài hôm nay bị bỏ qua vì lý do này được đăng lại.
+
+## v1.3.132 – Story lỗi thì dừng luôn, thêm nút Dừng
+- Story không đăng được: app dừng ngay, không tự thử lại. Bài video đã đăng không ảnh hưởng.
+- Bấm vào bài trong Lịch đăng có nút **⏹ Dừng Story** (đang đăng hoặc đang chờ), **⏹ Dừng bài này** (bài chưa đăng) và **Đăng lại Story**.
+- Sửa lỗi đồng hồ "đang chạy" đếm mãi dù Story đã bỏ.
+- Telegram báo được khi Story lỗi (trước đây bị sót).

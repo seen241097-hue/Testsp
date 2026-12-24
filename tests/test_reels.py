@@ -402,18 +402,18 @@ class TestReelsFlow(Base):
         self.assertEqual(fb.stories, [("501", a["file"])])                       # đăng xong bài → lên Story ngay
         self.assertEqual((a["story"]["st"], a["steps"]["story"]["st"]), ("done", "done"))
         self.assertFalse(Path(a["path"]).exists())                                # Story xong mới dọn file
-        # Story lỗi → bài vẫn "Đã đăng", file giữ lại, app tự thử lại sau 5 phút
+        # Story lỗi → dừng luôn, bài vẫn "Đã đăng"; chỉ đăng lại khi người dùng bấm
+        self.st.data["settings"]["trash_posted"] = False
         fb.stories_fail = 1
         poster.batch(["501"], 1, caption_mode="original", publish=True)
-        b = next(q for q in self.st.data["queue"] if q["status"] == ST_DONE and q["story"]["st"] == "error")
+        b = next(q for q in self.st.data["queue"] if q["status"] == ST_DONE and q["story"]["st"] == "fail")
         self.assertEqual(b["steps"]["story"]["st"], "error")
-        self.assertTrue(Path(b["path"]).exists())
-        self.assertEqual(poster.story_pending(), 0)                               # chưa tới lúc thử lại
-        self.st.update_item(b["id"], story={**b["story"], "next": 0})
+        self.assertFalse([e for e in b["log"] if e["st"] == "doing"])             # không còn đồng hồ chạy mãi
+        self.assertEqual(poster.story_pending(), 0)
+        self.assertEqual(len(fb.stories), 1)
+        self.st.update_item(b["id"], story={**b["story"], "st": "wait", "force": True})
         self.assertEqual(poster.story_pending(), 1)
-        b = self.st.get_item(b["id"])
-        self.assertEqual((b["story"]["st"], b["story"]["tries"]), ("done", 2))
-        self.assertFalse(Path(b["path"]).exists())
+        self.assertEqual(self.st.get_item(b["id"])["story"]["st"], "done")
         # Bài hẹn trên Facebook: Story chờ tới giờ hẹn (Facebook không cho hẹn Story)
         class SchedFB(FakeBrowser):
             def post_reel_api(self, key, page_id, video, caption, page_token="", progress=None, schedule_ts=0):
@@ -441,6 +441,55 @@ class TestReelsFlow(Base):
         self.st.data["settings"]["story"] = False
         self.st.update_item(c["id"], story={"st": "wait", "due": c["story"]["due"], "tries": 0})
         self.assertEqual(poster.story_pending(t + timedelta(minutes=2)), 0)
+
+    def test_story_stop_and_denied(self):
+        d1 = self.root / "s"
+        d1.mkdir(parents=True)
+        make_video(d1, "s.mp4", b"s" * 900)
+        self.st.bulk_update(["501"], rights_ok=True, folder=str(d1), post_type="reel")
+        self.st.data["settings"].update(gap_sec=0, msg_link=False, max_per_page_day=9, fb_schedule=False)
+        events = []
+        self.st.hooks.append(lambda ev, q: events.append(ev))
+
+        class FB(FakeBrowser):
+            during, err = None, ""
+
+            def post_story_api(self, key, page_id, video, page_token="", progress=None):
+                progress("story", "doing", "", sub="Story: tải video lên")
+                if self.during:
+                    self.during()
+                if self.err:
+                    raise fbb.BrowserError(self.err)
+                progress("story", "doing", "", sub="Story: đăng lên Story")
+                self.__dict__.setdefault("stories", []).append(page_id)
+                return {"post_id": "S"}
+        fb = FB()
+        poster = Poster(self.st, writer=FakeWriter(), user="Lan", sleep=lambda s: None, browser=fb)
+        fb.during = lambda: self.assertEqual(poster.stop_story([poster.story_now]), {"stopped": 0, "stopping": 1})
+        poster.batch(["501"], 1, caption_mode="original", publish=True)
+        q = self.st.data["queue"][-1]
+        self.assertEqual((q["status"], q["story"]["st"], fb.__dict__.get("stories")), (ST_DONE, "skip", None))   # dừng trước khi Story hiện
+        self.assertNotIn("stopping", q["story"])
+        self.assertFalse([e for e in q["log"] if e["st"] == "doing"])
+        self.assertEqual(poster.story_pending(), 0)
+
+        def again(**kw):
+            self.st.update_item(q["id"], story={"st": "wait", "due": q["posted_at"][:16], "tries": 0, **kw})
+            return poster.story_pending()
+        fb.during, fb.err = None, "Facebook từ chối Story: (#10) Permission Denied"
+        again(force=True)
+        self.assertEqual((q["story"]["st"], events.count("story")), ("fail", 1))
+        fb.err = ""
+        again()                                                                   # tài khoản đang bị từ chối → bỏ ngay, không báo lặp
+        self.assertEqual((q["story"]["st"], events.count("story"), fb.__dict__.get("stories")), ("skip", 1, None))
+        self.assertFalse([e for e in q["log"] if e["st"] == "doing"])
+        self.assertEqual(again(force=True), 1)                                    # người dùng tự bấm đăng lại → thử thật
+        self.assertEqual(poster.stop_story([q["id"], "khong-co"]), {"stopped": 0, "stopping": 0})   # đã lên rồi thì thôi
+        self.st.update_item(q["id"], story={"st": "wait", "due": "2099-01-01 00:00"})
+        self.assertEqual(poster.stop_story([q["id"]])["stopped"], 1)
+        self.st.update_item(q["id"], story={"st": "doing"})                       # kẹt từ lần mở app trước
+        poster.story_pending()
+        self.assertEqual(q["story"]["st"], "skip")
 
     def test_errors_and_missing_account(self):
         d = self.root / "x"

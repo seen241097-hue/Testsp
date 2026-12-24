@@ -1320,6 +1320,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, tg.state())
                 except TgError as e:
                     return self._send(400, {"error": str(e)})
+            if action == "items/story_stop":                 # dừng đăng Story của các bài này
+                return self._send(200, {"ok": True, **fbs.poster().stop_story([str(i) for i in body.get("ids") or []])})
             if action == "items/story":
                 from .util import fmt_vn, now_vn
                 ids = [i for i in (body.get("ids") or []) if st.get_item(i)]
@@ -1330,7 +1332,7 @@ class Handler(BaseHTTPRequestHandler):
                     stv = it.get("story") or {}
                     st.update_item(i, story={"st": "wait", "due": stv.get("due") or (it.get("scheduled_at") if it["status"] == "Đã hẹn trên Facebook" else "")
                                              or (it.get("posted_at") or "")[:16]
-                                             or fmt_vn(now_vn())[:16], "tries": 0})
+                                             or fmt_vn(now_vn())[:16], "tries": 0, "force": True})
                 _fb_bg("Đăng Story", fbs.poster().story_pending)
                 return self._send(200, {"ok": True, "done": len(ids)})
             if action == "items/schedule":
@@ -2396,7 +2398,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <label class="chk"><input type="checkbox" id="lm_trash"><span> Video đã đăng thành công thì chuyển vào Thùng rác</span></label>
   <label class="chk"><input type="checkbox" id="lm_vis"><span> Hiện cửa sổ trình duyệt khi đăng Reels (bỏ tick = chạy ẩn)</span></label>
   <label class="chk"><input type="checkbox" id="lm_msg"><span> Chèn link nhắn tin (m.me/…) vào nội dung bài – <b>nên tắt</b> khi đã có nút Gửi tin nhắn, vì link lặp lại ở nhiều Page dễ bị coi là spam</span></label>
-  <label class="chk"><input type="checkbox" id="lm_story"><span> <b>Bắt buộc đăng kèm Story</b>: mỗi video đăng lên Page cũng được đăng lên <b>Story</b> của Page (cùng lúc với bài). Facebook không cho hẹn giờ Story, nên với bài đã hẹn trên Facebook, app tự đăng Story đúng giờ hẹn – <b>cần mở app lúc đó</b> (app tắt thì Story được đăng bù khi mở lại, quá 12 giờ thì bỏ). Story cần video 3–90 giây, dọc 9:16.</span></label>
+  <label class="chk"><input type="checkbox" id="lm_story"><span> <b>Bắt buộc đăng kèm Story</b>: mỗi video đăng lên Page cũng được đăng lên <b>Story</b> của Page (cùng lúc với bài). Facebook không cho hẹn giờ Story, nên với bài đã hẹn trên Facebook, app tự đăng Story đúng giờ hẹn – <b>cần mở app lúc đó</b> (app tắt thì Story được đăng bù khi mở lại, quá 12 giờ thì bỏ). Story lỗi thì app dừng luôn, không tự thử lại. Story cần video 3–90 giây, dọc 9:16.</span></label>
   <label class="chk"><input type="checkbox" id="lm_fbs"><span> <b>Hẹn giờ thẳng trên Facebook</b>: bài hẹn giờ (Reels và Video dạng bài viết, hẹn ≥ 12 phút nữa) được tải lên ngay và đặt lịch trên Meta – <b>Facebook tự đăng, tắt máy được</b>.</span></label>
   <label class="chk"><input type="checkbox" id="lm_btn"><span> <b>Mọi bài đăng đều có nút Gửi tin nhắn</b> dưới video. Facebook không cho app gắn nút vào Reels, nên khi bật ô này các bài chọn "Reels" cũng được đăng dạng <b>video bài viết</b>. Muốn đăng Reels đúng kiểu thì tắt ô này.</span></label>
   <label class="chk"><input type="checkbox" id="fb_nodup"> Không đăng trùng một video lên nhiều Page</label>
@@ -3182,11 +3184,12 @@ const STEPS=[["chon","Chọn video"],["lich","Lên lịch"],["tai","Tải video 
 function stepsHtml(q){const s=q.steps||{};return `<div class="steps">${STEPS.map(([k,l],i)=>{const x=s[k]||{};
   return `<span class="sp ${esc(x.st||"")}" title="${esc((x.note||"")+(x.at?" · "+x.at:""))}">${x.st==="done"?"✓":x.st==="error"?"✕":x.st==="doing"?"⟳":i+1} ${l}</span>`}).join("")}</div>`}
 const dtl=v=>v?v.replace(" ","T"):"";
-function storyBox(q){const s=q.story||{};if(!s.st)return "";const id=esc(q.id);
+function storyBox(q){const s=q.story||{};if(!s.st)return "";const id=esc(q.id),B=`<button class="ghost sm" style="width:auto;margin:4px 0 0" onclick="fbStoryStop('${id}')">⏹ Dừng Story</button>`;
   const t=s.st==="done"?`<span class="badge">📲 Đã đăng Story${s.at?" · "+esc(s.at.slice(11,16)):""}</span>`
-   :s.st==="wait"?`<span class="badge mid">📲 Story đăng lúc ${esc((s.due||"").slice(11,16))} – cần mở app lúc đó</span>`
-   :s.st==="doing"?`<span class="badge mid">📲 Đang đăng Story…</span>`
-   :`<span class="badge low" title="${esc(s.err||"")}">📲 Story lỗi${s.st==="error"?" – app tự thử lại":""}</span> <button class="ghost sm" style="width:auto;margin:4px 0 0" onclick="fbStory('${id}')">Đăng lại Story</button>`;
+   :s.st==="wait"?`<span class="badge mid">📲 Story đăng lúc ${esc((s.due||"").slice(11,16))} – cần mở app lúc đó</span> ${B}`
+   :s.st==="doing"?(s.stopping?`<span class="badge mid">📲 Đang dừng Story…</span>`:`<span class="badge mid">📲 Đang đăng Story…</span> ${B}`)
+   :s.st==="skip"?`<span class="badge low" title="${esc(s.err||"")}">📲 Đã bỏ Story</span> <button class="ghost sm" style="width:auto;margin:4px 0 0" onclick="fbStory('${id}')">Đăng lại Story</button>`
+   :`<span class="badge low" title="${esc(s.err||"")}">📲 Story lỗi, đã dừng</span> <button class="ghost sm" style="width:auto;margin:4px 0 0" onclick="fbStory('${id}')">Đăng lại Story</button>`;
   return `<div style="margin-top:4px">${t}</div>`}
 async function tgLoad(){const b=$("tg_body");if(!b)return;let d;try{d=await fbpost("telegram/state",{})}catch(e){return}tgRender(d)}
 function tgRender(d){const b=$("tg_body");let h="";
@@ -3244,6 +3247,10 @@ function swRender(d){const now=d.now_full||"";const it=(d.queue||[]).filter(q=>q
   el.innerHTML=`⚠ <b>${it.length} bài KHÔNG hẹn được trên Facebook</b> – app phải tự đăng, <b>cần mở máy + app</b> lúc ${esc(ts.slice(0,6).join(", "))}${ts.length>6?"…":""}.
    <span class="muted">Lý do: ${esc(it[0].fb_sched_fail.slice(0,120))}</span> <a href="#" onclick="sessionStorage.setItem('sw_x','${it.length}');$('swarn').classList.add('hide');return false" style="color:#ffd7d8;margin-left:6px">Ẩn</a>`;
   el.classList.remove("hide")}
+const calRe=id=>{const m=$("calmodal");if(m&&m.innerHTML)calShow(id)};
+window.fbStoryStop=async id=>{const r=await fbpost("items/story_stop",{ids:[id]});await loadFb();calRe(id);
+  if(r.stopping)alert("Đang dừng. Phần đang gửi dở sẽ chạy nốt rồi dừng, thường Story sẽ không hiện lên Page. Nếu Facebook đã nhận xong trước đó thì Story vẫn lên.")};
+window.fbHold=async id=>{if(!confirm("Dừng bài này? Bài chuyển về 'Chờ duyệt' và không tự đăng nữa."))return;await fbpost("items/bulk",{ids:[id],op:"unapprove"});await loadFb();calRe(id)};
 window.fbStory=async id=>{const r=await fbpost("items/story",{ids:[id]});if(r&&r.error)alert(r.error);loadFb()};
 function qItem(q){const id=esc(q.id),locked=q.status==="Đã đăng"||q.status==="Đã hẹn trên Facebook"||q.status==="Đang đăng"||q.status==="Đang viết nội dung";
  return `<div class="qi" data-id="${id}"><div>${locked?"":`<label class="chk" style="margin:0 0 6px;font-size:13px"><input type="checkbox" data-qs="${id}" ${F.qsel.has(q.id)?"checked":""}> Chọn bài này</label>`}<input id="qt_${id}" value="${esc(q.title)}" placeholder="Tiêu đề video" ${locked?"disabled":""}>
@@ -3745,14 +3752,14 @@ upInit().then(licInit).then(authInit);
 const hms=t=>{const d=new Date(t*1000);return d.toTimeString().slice(0,8)};
 const durS=s=>s<60?`${Math.round(s)}s`:`${Math.floor(s/60)}m${String(Math.round(s%60)).padStart(2,"0")}s`;
 function logHtml(x){const L=x.log||[];if(!L.length)return stepsHtml(x);
-  return `<div class="dlog">${L.map(e=>{const ic=e.st==="done"?"✓":e.st==="error"?"✕":e.st==="doing"?'<span class="spin">⟳</span>':e.st==="skip"?"–":"○";
+  return `<div class="dlog">${L.map((e,i)=>{if(e.st==="doing"&&(i<L.length-1||e.k==="story"&&(x.story||{}).st!=="doing"))e={...e,st:"skip"};const ic=e.st==="done"?"✓":e.st==="error"?"✕":e.st==="doing"?'<span class="spin">⟳</span>':e.st==="skip"?"–":"○";
     const d=e.e&&e.s?e.e-e.s:0;const tm=e.st==="doing"?`<span class="live" data-s="${e.s}">đang chạy · ${durS(Date.now()/1000-e.s)}</span>`:e.st==="done"&&d>=5?durS(d):e.e?hms(e.e):e.s?hms(e.s):"";
     return `<div class="r ${e.st}"><span class="ic">${ic}</span><span>${esc(e.l)}${e.d?` <span class="dt">· ${esc(e.d)}</span>`:""}</span><span class="tm">${tm}</span></div>`}).join("")}</div>`}
 setInterval(()=>document.querySelectorAll(".live[data-s]").forEach(el=>{el.textContent="đang chạy · "+durS(Date.now()/1000-(+el.dataset.s))}),1000);
 // ---------- Bảng nổi "Đang đăng x/N"
 const BP={closed:false,doneAt:0,key:""};
 const dotState=(x,k)=>((x.steps||{})[k]||{}).st||"";
-const storyTag=x=>{const s=(x.story||{}).st;return s==="done"?" · S✓":s==="fail"||s==="error"?" · S⚠":s==="wait"?" · S⏰":""};
+const storyTag=x=>{const s=(x.story||{}).st;return s==="done"?" · S✓":s==="fail"||s==="error"?" · S⚠":s==="wait"?" · S⏰":s==="skip"?" · bỏ S":""};
 function bpRender(d){const b=d.batch||{},ids=b.items||[];const P=$("bpanel"),pill=$("bpill");
   const items=ids.map(i=>d.queue.find(q=>q.id===i)).filter(Boolean);const tot=items.length;
   const fin=x=>["Đã đăng","Đã hẹn trên Facebook","Lỗi","Chờ duyệt"].includes(x.status);
@@ -3879,6 +3886,7 @@ window.calShow=id=>{const x=F.data.queue.find(q=>q.id===id);if(!x)return;let m=$
    <div class="card" style="width:560px;max-height:85vh;overflow:auto"><div class="frow" style="margin-top:0"><h2 style="margin:0">${esc(x.file)}</h2><button class="ghost sm" style="width:auto;margin:0 0 0 auto" onclick="$('calmodal').innerHTML=''">✕</button></div>
    <div class="muted">${esc(x.page_name)} · <span class="st2 ${stc(x.status)}">${esc(x.status)}</span>${x.scheduled_at?" · hẹn "+esc(x.scheduled_at):""}${x.url?` · <a href="${esc(x.url)}" target="_blank" rel="noopener">Xem bài ↗</a>`:""}</div>
    <div style="font-weight:600;margin-top:8px">${esc(x.title||"")}</div><div style="white-space:pre-wrap;font-size:13px;margin-top:4px;max-height:160px;overflow:auto">${esc(x.caption||"")}</div>
+   ${storyBox(x)}${x.status.startsWith("Đã duyệt")?`<button class="ghost sm" style="width:auto;margin:6px 0 0" onclick="fbHold('${esc(x.id)}')">⏹ Dừng bài này</button>`:""}
    ${stepsHtml(x)}${logHtml(x)}${x.error?`<div class="LỖI" style="font-size:12.5px">${errHtml(x.error.slice(0,400))}</div>`:""}</div></div>`};
 function renderProg(d){const b=d.batch,tot=b.total||0;$("pg_bar").style.width=tot?Math.round((b.done+b.error)/tot*100)+"%":"0";
   $("pg_sum").innerHTML=tot?`<b>${b.done+b.error}/${tot} bài</b> · <span style="color:var(--acc)">${b.done} đã đăng</span> · <span class="LỖI">${b.error} lỗi</span> · ${b.waiting} đang chờ · bắt đầu ${esc(b.started)}${b.by?" bởi "+esc(b.by):""}`:"Chưa có đợt đăng nào. Vào Post bài → Tạo bài đăng.";

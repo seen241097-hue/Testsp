@@ -472,6 +472,8 @@ class Store:
                     close(open_, "error", note)
                 else:
                     log.append({"l": label, "s": now, "e": now, "st": "error", "k": key, "d": note[:200]})
+            elif st == "skip" and open_ is not None and open_.get("k") == key:
+                close(open_, "skip", note)                 # đang làm dở thì bỏ → đóng lại, không để đồng hồ chạy mãi
             else:                                          # wait / skip
                 log.append({"l": label, "s": now, "st": st, "k": key})
             del log[:-40]

@@ -462,7 +462,7 @@ class Telegram:
             st = it.get("story") or {}
             if st.get("st") == "done":
                 return self._answer(cq, "Story đã đăng rồi")
-            self.st.update_item(iid, story={"st": "wait", "due": st.get("due") or (it.get("posted_at") or "")[:16], "tries": 0})
+            self.st.update_item(iid, story={"st": "wait", "due": st.get("due") or (it.get("posted_at") or "")[:16], "tries": 0, "force": True})
             self._bg(lambda: self.poster_fn().story_pending())
             self._answer(cq, "Đang đăng lại Story…")
             return self._edit(cq, "🔁 <i>Đang đăng lại Story…</i>")

@@ -75,6 +75,13 @@ def spin_ok(base: str, new: str, others: list[str] = ()) -> str:
 
 # lỗi quyền của Facebook khi hẹn Reels qua API → chuyển sang hẹn dạng video bài viết
 # Facebook tạm chặn vì thao tác quá nhanh → chờ rồi hẹn lại (không phải lỗi quyền)
+STOP_MSG = "đã dừng theo yêu cầu"
+
+
+class StoryStopped(RuntimeError):
+    """Người dùng bấm Dừng khi Story đang đăng dở."""
+
+
 RATE_RE = re.compile(r"quá nhanh|tạm thời (đã )?bị chặn|temporarily blocked|going too fast|too fast|rate limit|"
                      r"too many|\(#(4|17|32|368|613)\)|spam", re.I)
 RATE_WAIT_MIN = 45        # chờ sau khi bị chặn
@@ -97,6 +104,8 @@ class Poster:
         self.sleep = sleep
         self.busy = threading.Lock()
         self.events: list[dict] = []
+        self.story_now = ""             # bài đang đăng Story trong tiến trình này
+        self.story_stop: set[str] = set()   # bài người dùng bấm Dừng khi Story đang đăng dở
         self.active: set[str] = set()   # bài đang được xử lý thật trong tiến trình này
 
     def _event(self, text: str, level: str = "OK"):
@@ -620,14 +629,14 @@ class Poster:
             return 0
 
     # ---------------- Story (bắt buộc đăng kèm mỗi video)
-    STORY_TRIES = 3
     STORY_LATE_H = 12
 
     def story_on(self) -> bool:
         return bool(self.store.data["settings"].get("story", True))
 
     def post_story(self, item_id: str) -> bool:
-        """Đăng video của bài lên Story của Page. Lỗi không làm hỏng bài đã đăng – app thử lại sau 5 phút (tối đa 3 lần)."""
+        """Đăng video của bài lên Story của Page. Lỗi thì dừng luôn, không tự thử lại (bài đã đăng không ảnh hưởng);
+        người dùng tự bấm "Đăng lại Story" (story["force"]: bỏ qua khoảng nghỉ 6 giờ của tài khoản bị Facebook từ chối)."""
         if self.paused():
             return False
         item = self.store.get_item(item_id)
@@ -637,19 +646,23 @@ class Poster:
         st = dict(item.get("story") or {})
         if st.get("st") == "done":
             return True
+        force = st.pop("force", False)
         st["tries"] = int(st.get("tries") or 0) + 1
-        st.update(st="doing", err="")
-        self.store.update_item(item_id, story=st)
-        n = f" (lần {st['tries']}/{self.STORY_TRIES})" if st["tries"] > 1 else ""
-        self.store.set_step(item_id, "story", "doing", "Đăng video lên Story" + n, sub="Đăng lên Story" + n)
         acc_id = page.get("browser_account") or page.get("account_id") or ""
         denied = float((self.store.data["settings"].get("story_denied") or {}).get(acc_id) or 0)
-        if time.time() - denied < 6 * 3600:
-            st.update(st="fail", err="Facebook không cho tài khoản này đăng Story qua app ((#10) Permission Denied)", tries=self.STORY_TRIES)
-            self.store.update_item(item_id, story=st)
-            self.store.set_step(item_id, "story", "skip", "Bỏ Story – Facebook không cho tài khoản này đăng Story qua app "
-                                "(app thử lại sau 6 giờ)")
+        if not force and time.time() - denied < 6 * 3600:
+            self._skip_story(item_id, "Facebook không cho tài khoản này đăng Story qua app", st)
             return False
+        self.story_stop.discard(item_id)
+        self.story_now = item_id
+        st.update(st="doing", err="")
+        self.store.update_item(item_id, story=dict(st))
+        self.store.set_step(item_id, "story", "doing", "Đăng video lên Story", sub="Đăng lên Story")
+
+        def prog(k, s_, note="", sub=None):          # chạy giữa các bước, bước cuối cùng là trước khi cho Story hiện lên
+            if s_ == "doing" and item_id in self.story_stop:
+                raise StoryStopped()
+            self.store.set_step(item_id, "story", s_, note, sub)
         try:
             if not Path(item["path"]).exists():
                 raise FileNotFoundError("Không còn file video để đăng Story")
@@ -661,35 +674,65 @@ class Poster:
                 br = self.browser or worker()
                 res = br.post_story_api(acc.get("browser_key") or f"fb_{acc['id']}", page["id"], item["path"],
                                         page_token=self.store.page_token(page["id"]) or "",
-                                        progress=lambda k, s_, note="", sub=None: self.store.set_step(item_id, "story", s_, note, sub))
+                                        progress=prog)
                 sid = res.get("post_id", "")
             else:
                 sid = self.graph.publish_story(page["id"], self.store.page_token(page["id"]), item["path"])
             st.update(st="done", id=sid, at=fmt_vn(now_vn()), err="")
-            self.store.update_item(item_id, story=st)
+            self.store.update_item(item_id, story=dict(st))
             self.store.set_step(item_id, "story", "done", "Đã đăng Story")
             self._event(f"{page.get('name', '')}: đã đăng Story {item['file']}")
             return True
+        except StoryStopped:
+            self._skip_story(item_id, STOP_MSG, st)
+            return False
         except Exception as e:  # noqa: BLE001
+            if item_id in self.story_stop:
+                self._skip_story(item_id, STOP_MSG, st)
+                return False
             msg = str(e)[:250]
             if re.search(r"(duration|too (short|long)|resolution|aspect|540|90 ?s)", msg, re.I):
                 msg += " – Story cần video 3–90 giây, dọc 9:16, tối thiểu 540×960"
-                st["tries"] = self.STORY_TRIES            # lỗi do video → không thử lại
             if PERM_RE.search(msg) and not RATE_RE.search(msg):
-                st["tries"] = self.STORY_TRIES            # lỗi quyền → thử lại cũng vậy, tạm dừng Story của tài khoản 6 giờ
                 with self.store.lock:
                     self.store.data["settings"].setdefault("story_denied", {})[acc_id] = time.time()
                     self.store.save()
-            give_up = st["tries"] >= self.STORY_TRIES or isinstance(e, FileNotFoundError)
-            st.update(st="fail" if give_up else "error", err=msg, next=time.time() + 300)
-            self.store.update_item(item_id, story=st)
-            self.store.set_step(item_id, "story", "error",
-                                f"Story lỗi: {msg}" + ("" if give_up else " – app tự thử lại sau 5 phút"))
+            st.update(st="fail", err=msg)
+            self.store.update_item(item_id, story=dict(st))
+            self.store.set_step(item_id, "story", "error", f"Story lỗi, đã dừng: {msg}")
             self._event(f"{page.get('name', '')}: lỗi đăng Story {item['file']} – {msg}", "LỖI")
             return False
+        finally:
+            self.story_now = ""
+            self.story_stop.discard(item_id)
+
+    def _skip_story(self, item_id: str, why: str, st: dict | None = None):
+        """Bỏ Story của bài (không tính là lỗi, không báo Telegram từng bài)."""
+        st = {k: v for k, v in (st or (self.store.get_item(item_id) or {}).get("story") or {}).items() if k != "force"}
+        self.store.update_item(item_id, story={**st, "st": "skip", "err": why})
+        self.store.set_step(item_id, "story", "skip", "Bỏ Story – " + why)
+
+    def stop_story(self, ids) -> dict:
+        """Người dùng bấm Dừng: Story đang chờ/lỗi/kẹt thì bỏ ngay; đang tải dở thì dừng trước bước cho Story hiện lên."""
+        out = {"stopped": 0, "stopping": 0}
+        for i in ids:
+            with self.store.lock:
+                it = self.store.get_item(i) or {}
+                s = (it.get("story") or {}).get("st")
+                if s not in ("wait", "error", "doing"):
+                    continue
+                if s == "doing" and self.story_now == i:
+                    self.story_stop.add(i)
+                    self.store.update_item(i, story={**it["story"], "stopping": True})
+                    out["stopping"] += 1
+                    continue
+                self._skip_story(i, STOP_MSG)
+                out["stopped"] += 1
+            self._maybe_trash(i)
+        return out
 
     def story_pending(self, now=None) -> int:
-        """Đăng Story cho bài đã lên (hẹn trên Facebook tới giờ, hoặc lần trước lỗi). Quá 12 giờ thì bỏ."""
+        """Đăng Story cho bài đã lên (hẹn trên Facebook tới giờ, hoặc người dùng bấm đăng lại). Quá 12 giờ thì bỏ."""
         from datetime import datetime, timedelta
         from ..util import VN_TZ
         if not self.story_on():
@@ -700,10 +743,18 @@ class Poster:
         with self.busy:
             for q in list(self.store.data["queue"]):
                 st = q.get("story") or {}
+                if st.get("st") == "doing" and self.story_now != q["id"]:     # app bị tắt giữa lúc đăng Story
+                    self._skip_story(q["id"], "app bị tắt khi đang đăng Story, xem trên Page đã có Story chưa rồi hãy đăng lại")
+                    self._maybe_trash(q["id"])
+                    continue
                 if st.get("st") not in ("wait", "error") or q["status"] not in (ST_DONE, ST_FBSCHED):
                     continue
                 due = st.get("due") or q.get("scheduled_at") or ""
-                if not due or due > hm or (st.get("st") == "error" and time.time() < float(st.get("next") or 0)):
+                if not due or due > hm:
+                    continue
+                if st.get("st") == "error":              # lỗi để lại từ bản cũ (từng tự thử lại): dừng luôn
+                    self._skip_story(q["id"], st.get("err") or "lần trước lỗi")
+                    self._maybe_trash(q["id"])
                     continue
                 try:
                     late = now - datetime.strptime(due, "%Y-%m-%d %H:%M").replace(tzinfo=VN_TZ)
