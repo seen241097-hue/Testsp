@@ -48,7 +48,10 @@ class FakeChat(FakePancake):
             if not ok:
                 return self._r({"success": False, "error_code": 102})
             if req.get_method() == "POST":
-                self.posts.append((parts[-4], parts[-2], parts[-1], json.loads(req.data)))
+                form = "json" not in req.get_header("Content-type")
+                self.posts.append((parts[-4], parts[-2], parts[-1], dict(urllib.parse.parse_qsl(req.data.decode())) if form else json.loads(req.data)))
+                if form == ("page_access_token" in q) or parts[-1] == ("tags" if form else "toggle_tag") or form != (u.netloc == "pancake.vn"):
+                    raise urllib.error.HTTPError("https://pages.fm/", 404, "x", {}, None)              # đúng như máy thật đã báo với khoá tài khoản
                 if self.post_fail:
                     raise self.post_fail
                 return self._r({"success": True})
@@ -77,7 +80,7 @@ class TestChat(Base):
         self.assertEqual((r["convs"][0]["tags"][0]["name"], r["convs"][0]["ad"], r["convs"][2]["late"]), ("Chưa chốt đơn", True, True))
         self.assertNotIn("customer_id", r["convs"][0])
         self.assertEqual([c["cid"] for c in self.load(kind="wait")["convs"]], ["c1", "c20"])
-        self.assertEqual([c["cid"] for c in self.load(page="P2")["convs"]], ["c20"])
+        self.assertEqual([c["cid"] for c in self.load(pages=["P2"])["convs"]], ["c20"])
         self.assertEqual([c["cid"] for c in self.load(tag="chưa chốt đơn")["convs"]], ["c1", "c20"])   # mã thẻ khác nhau, cùng tên
         self.assertEqual([c["cid"] for c in self.load(q="khach 2")["convs"]], ["c20", "c2"])
         self.assertEqual(self.api.posts, [])
@@ -107,7 +110,7 @@ class TestChat(Base):
         pc.send("P1", "c1", " Dạ còn ạ ", by="lan", ai=True)
         with self.assertRaisesRegex(pk.PancakeError, "vừa gửi"):
             pc.send("P1", "c1", "Dạ còn ạ")
-        self.assertEqual(self.api.posts, [("P1", "c1", "messages", {"action": "reply_inbox", "message": "Dạ còn ạ"})])
+        self.assertEqual(self.api.posts, [("P1", "c1", "messages", {"action": "reply_inbox", "message": "Dạ còn ạ", "send_by_platform": "web"})])
         self.assertEqual([(x["text"], x["by"], x["ai"]) for x in pc.log()], [("Dạ còn ạ", "lan", True)])
         self.assertFalse(pc._conv("P1", "c1")["wait"])
 
@@ -131,7 +134,8 @@ class TestChat(Base):
         r = pc.set_tag("P1", "c1", "3", True)
         self.assertEqual([t["name"] for t in r["conv"]["tags"]], ["Chưa chốt đơn", "VIP"])
         self.assertEqual([t["name"] for t in pc.set_tag("P1", "c1", "1", False)["conv"]["tags"]], ["VIP"])
-        self.assertEqual([p[2:] for p in self.api.posts], [("tags", {"action": "add", "tag_id": "3"}), ("tags", {"action": "remove", "tag_id": "1"})])
+        self.assertEqual([(p[2], p[3]["tag_id"], p[3]["value"], p[3]["tag[text]"], p[3]["tag[id]"]) for p in self.api.posts],
+                         [("toggle_tag", "3", "1", "VIP", "3"), ("toggle_tag", "1", "0", "Chưa chốt đơn", "1")])
         with self.assertRaisesRegex(pk.PancakeError, "không có thẻ"):
             pc.set_tag("P1", "c1", "99", True)
 
@@ -140,6 +144,28 @@ class TestChat(Base):
         pk.add_tokens(jwt("P1"))
         self.assertEqual([c["cid"] for c in self.load()["convs"]], ["c1", "c2"])
         self.assertEqual(len(pc.messages("P1", "c1")), 3)
+        pc.set_tag("P1", "c1", "3", True)
+        pc.send("P1", "c1", "a")
+        self.assertEqual([p[2:] for p in self.api.posts], [("tags", {"action": "add", "tag_id": "3"}), ("messages", {"action": "reply_inbox", "message": "a"})])
+
+    def test_page_groups(self):
+        self.load()
+        with self.assertRaisesRegex(pk.PancakeError, "tên nhóm"):
+            pc.save_group(" ", ["P1"])
+        with self.assertRaisesRegex(pk.PancakeError, "Chưa chọn Page"):
+            pc.save_group("A", ["la"])
+        pc.save_group("Túi da", ["P1", "P1", "la"])
+        pc.save_group("tui da", ["P2", "P1"])                                                    # trùng tên → thay
+        self.assertEqual(self.load()["groups"], [{"name": "tui da", "pages": ["P2", "P1"]}])
+        r = self.load(pages=["P1", "la"])
+        self.assertEqual(({c["pid"] for c in r["convs"]}, [(p["id"], p["wait"]) for p in r["pages"]]), ({"P1"}, [("P1", 1), ("P2", 1)]))
+        self.assertEqual(pc.save_group("Tui da", None, remove=True), {"groups": []})
+
+    def test_only_selected_pages_are_read(self):
+        with mock.patch.object(pc, "_read_page") as rd:
+            pc.listing({"pages": ["P2"]})
+            self.assertTrue(wait(lambda: not pc.STATE["running"]))
+        self.assertEqual([c.args[0] for c in rd.call_args_list], ["P2"])
 
     def test_ai_only_drafts(self):
         self.load()

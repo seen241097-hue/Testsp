@@ -105,7 +105,7 @@ class Base(unittest.TestCase):
 
         def route(req, *a, **k):
             url = req if isinstance(req, str) else req.full_url
-            return self.api.urlopen(req) if url.startswith("https://pages.fm/") else real(req, *a, **k)
+            return self.api.urlopen(req) if url.startswith(("https://pages.fm/", "https://pancake.vn/")) else real(req, *a, **k)
         for p in (mock.patch.object(urllib.request, "urlopen", route), mock.patch.object(pk, "GAP_S", 0),
                   mock.patch.object(pk, "MAX_CALLS", 50)):
             p.start()

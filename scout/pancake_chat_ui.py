@@ -7,6 +7,10 @@ HTML = r"""<div id="v_pkchat" class="hide">
 #v_pkchat select,#v_pkchat input{margin:0;font-size:13px;padding:8px 10px;width:100%}#v_pkchat .top{padding:10px;border-bottom:1px solid var(--line);display:grid;gap:7px}
 #v_pkchat .two{display:grid;grid-template-columns:1fr 1fr;gap:7px}#pc_kind{display:flex;gap:4px;flex-wrap:wrap}
 #pc_kind b{font-size:12px;font-weight:500;padding:5px 8px;border-radius:7px;background:#24272c;color:#b9bec5;cursor:pointer}#pc_kind b.on{background:var(--acc);color:#06140c}
+#pc_pg{position:absolute;left:8px;right:8px;top:90px;bottom:8px;z-index:6;background:#1b1d21;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.5);padding:10px;display:flex;flex-direction:column;gap:8px}#pc_pg.hide{display:none}
+#pg_ls{flex:1;overflow:auto;min-height:0}#pg_ls label{display:flex;gap:8px;align-items:center;margin:0;padding:7px 4px;font-size:13px;cursor:pointer;border-bottom:1px solid #26292e}#pg_ls label input{width:auto;flex:none}#pg_ls label span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#pg_ls em{font-style:normal;font-size:11.5px;color:#f5c26b}
+#pg_gr{display:flex;flex-wrap:wrap;gap:5px;max-height:90px;overflow:auto}#pg_gr span{background:#1f3a2c;border-radius:7px;padding:5px 8px;font-size:12px;cursor:pointer}#pg_gr u{text-decoration:none;opacity:.6;margin-left:6px}
+.pgf{display:grid;grid-template-columns:1fr auto;gap:7px}.pgf button{margin:0;width:auto;padding:8px 12px;font-size:13px}
 #pc_list{flex:1;overflow:auto}.pcr{display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:9px;padding:10px;cursor:pointer;border-bottom:1px solid #26292e;border-left:3px solid transparent}
 .pcr:hover{background:#24272c}.pcr.on{background:#1f3a2c;border-left-color:var(--acc)}.pcr .pcn{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pcr.pcw .pcn,.pcr.pcw .pcs{font-weight:700;color:#fff}
 .pcr .pcs,.pcr .pcp{font-size:12.5px;color:#9aa0a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pcr .pcp{font-size:11.5px;color:#6fbf95}.pcr .pct{text-align:right;font-size:11.5px;color:#9aa0a6}
@@ -25,8 +29,8 @@ HTML = r"""<div id="v_pkchat" class="hide">
 @media(max-width:1250px){#v_pkchat .pc{grid-template-columns:290px minmax(0,1fr)}#pc_info{display:none}}
 </style>
 <div class="pc">
- <div class="col"><div class="top"><input id="pc_q" placeholder="Tìm tên, số điện thoại, nội dung">
-   <div class="two"><select id="pc_page"><option value="">Tất cả Page</option></select><select id="pc_tag"><option value="">Mọi thẻ</option></select></div>
+ <div class="col" style="position:relative"><div id="pc_pg" class="hide"><input id="pg_q" placeholder="Tìm Page"><div id="pg_gr"></div><div id="pg_ls"></div><div class="pgf"><button class="ghost" id="pg_all">Tất cả Page</button><button id="pg_ok">Gộp</button></div><div class="pgf"><input id="pg_nm" maxlength="60" placeholder="Đặt tên nhóm để lưu"><button class="ghost" id="pg_sv">Lưu nhóm</button></div></div><div class="top"><input id="pc_q" placeholder="Tìm tên, số điện thoại, nội dung">
+   <div class="two"><button class="ghost" id="pc_page" style="margin:0;padding:8px 10px;font-size:13px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Tất cả Page ▾</button><select id="pc_tag"><option value="">Mọi thẻ</option></select></div>
    <div id="pc_kind"></div><div class="muted" style="font-size:12px;display:flex;gap:8px"><span id="pc_st" style="flex:1"></span><a id="pc_re" style="color:var(--acc);cursor:pointer">⟳ Làm mới</a></div></div>
   <div id="pc_list"></div></div>
  <div class="col"><div id="pc_head" class="muted">Chọn một khách để xem đoạn chat</div><div id="pc_msgs"></div>
@@ -37,6 +41,7 @@ HTML = r"""<div id="v_pkchat" class="hide">
 </div></div>"""
 
 JS = r"""
+const PCG={all:[],groups:[],sel:[],tmp:new Set()};try{const v=JSON.parse(localStorage.getItem("pc_pages")||"[]");if(Array.isArray(v))PCG.sel=v.map(String)}catch(e){}
 const PC={kind:"wait",limit:80,cur:null,d:null,t:null,ai:"",draft:{},seq:0,lseq:0,okSend:false};
 const pcOn=()=>!$("v_pkchat").classList.contains("hide");
 const pcTime=t=>{if(!t)return"";const d=new Date(t*1000),n=new Date();return d.toDateString()===n.toDateString()?d.toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"}):d.toLocaleDateString("vi-VN",{day:"2-digit",month:"2-digit"})};
@@ -45,10 +50,10 @@ const pcTag=t=>`<span class="pctag" ${t.color?`style="background:${esc(t.color)}
 const pcKey=c=>c?c.pid+"|"+c.cid:"";
 async function pcCall(act,b){let r,j;try{r=await post("/api/pancake/"+act,b);j=await r.json()}catch(e){throw new Error("Không nối được với app")}if(!r.ok)throw new Error(j.error||"Lỗi không rõ");return j}
 function pcOpen(){pcList();if(!PC.t)PC.t=setInterval(()=>{if(!pcOn()){clearInterval(PC.t);PC.t=null;return}if(document.hidden)return;pcList();if(PC.cur&&++PC.n%2)pcThread(true)},6000);PC.n=0}
-async function pcList(fresh){const s=++PC.lseq;let r;try{r=await pcCall("chat_list",{fresh:!!fresh,page:$("pc_page").value,tag:$("pc_tag").value,kind:PC.kind,q:$("pc_q").value,limit:PC.limit})}
+async function pcList(fresh){const s=++PC.lseq;let r;try{r=await pcCall("chat_list",{fresh:!!fresh,pages:PCG.sel,tag:$("pc_tag").value,kind:PC.kind,q:$("pc_q").value,limit:PC.limit})}
   catch(e){if(s===PC.lseq){$("pc_st").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}return}if(s!==PC.lseq)return;
   const opt=(id,first,rows)=>{const el=$(id),h=`<option value="">${first}</option>`+rows.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");if(el._h!==h){const v=el.value;el.innerHTML=h;el._h=h;el.value=v}};
-  opt("pc_page",`Tất cả ${r.pages.length} Page`,r.pages);opt("pc_tag","Mọi thẻ",r.tag_names.map(n=>({id:n,name:n})));
+  PCG.all=r.pages;PCG.groups=r.groups;const okp=new Set(r.pages.map(p=>p.id));if(PCG.sel.some(i=>!okp.has(i)))pgSet(PCG.sel.filter(i=>okp.has(i)));pgName();opt("pc_tag","Mọi thẻ",r.tag_names.map(n=>({id:n,name:n})));
   $("pc_kind").innerHTML=[["wait","Chưa trả lời"],["all","Tất cả"],["unread","Chưa đọc"],["phone","Có SĐT"]].map(([k,t])=>`<b data-k="${k}" class="${PC.kind===k?"on":""}">${t} ${pkN(r.counts[k])}</b>`).join("");
   $("pc_st").innerHTML=(r.running&&!r.at?"Đang đọc các Page…":r.at?`Cập nhật ${pcTime(r.at)}`:"")+(r.errors.length?` · <span class="LỖI" title="${esc(r.errors.map(e=>e.page+": "+e.error).join("\n"))}">${r.errors.length} Page lỗi</span>`:"");
   const cur=pcKey(PC.cur),h=r.convs.map(c=>`<div class="pcr ${c.wait?"pcw":""} ${pcKey(c)===cur?"on":""}" data-p="${esc(c.pid)}" data-c="${esc(c.cid)}">${pcAv(c)}<div style="min-width:0"><div class="pcn">${esc(c.name)}</div><div class="pcs">${c.wait?"":"↩ "}${esc(c.snippet)}</div><div class="pcp">${esc(c.page)}${c.phones.length?" · 📞":""}</div>${c.tags.map(pcTag).join("")}</div><div class="pct">${pcTime(c.at)}${c.unread?`<br><i>${c.unread}</i>`:""}</div></div>`).join("")
@@ -58,7 +63,20 @@ $("pc_list").addEventListener("click",e=>{if(e.target.id==="pc_more"){PC.limit+=
   if(PC.cur)PC.draft[pcKey(PC.cur)]=[$("pc_text").value,PC.ai];PC.cur={pid:r.dataset.p,cid:r.dataset.c};const o=PC.draft[pcKey(PC.cur)]||["",""];$("pc_text").value=o[0];PC.ai=o[1];PC.d=null;pcNote("");$("pc_msg").textContent="";$("pc_qk").classList.add("hide");
   document.querySelectorAll(".pcr").forEach(x=>x.classList.toggle("on",x===r));$("pc_msgs").innerHTML='<div class="muted">Đang mở…</div>';$("pc_msgs")._h="";$("pc_box").classList.add("hide");$("pc_info").innerHTML="";pcThread()});
 $("pc_kind").addEventListener("click",e=>{const b=e.target.closest("b");if(b){PC.kind=b.dataset.k;PC.limit=80;pcList()}});
-$("pc_page").onchange=$("pc_tag").onchange=()=>{PC.limit=80;pcList()};let pcQt;$("pc_q").oninput=()=>{clearTimeout(pcQt);pcQt=setTimeout(pcList,250)};$("pc_re").onclick=()=>pcList(true);
+$("pc_tag").onchange=()=>{PC.limit=80;pcList()};let pcQt;$("pc_q").oninput=()=>{clearTimeout(pcQt);pcQt=setTimeout(pcList,250)};$("pc_re").onclick=()=>pcList(true);
+const pgSame=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
+function pgSet(ids){PCG.sel=ids;try{localStorage.setItem("pc_pages",JSON.stringify(ids))}catch(e){}}
+function pgName(){const s=PCG.sel,g=PCG.groups.find(g=>pgSame(g.pages,s)),o=s.length===1&&PCG.all.find(p=>p.id===s[0]);$("pc_page").textContent=(!s.length?`Tất cả ${PCG.all.length} Page`:g?g.name+` (${s.length})`:o?o.name:`Đang gộp ${s.length} Page`)+" ▾"}
+function pgDraw(){const n=t=>String(t).normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/đ/gi,"d").toLowerCase(),q=n($("pg_q").value);
+  $("pg_gr").innerHTML=PCG.groups.map((g,i)=>`<span data-g="${i}">📁 ${esc(g.name)} (${g.pages.length})<u data-x="${i}" title="Xoá nhóm">✕</u></span>`).join("");
+  $("pg_ls").innerHTML=PCG.all.filter(p=>n(p.name).includes(q)).map(p=>`<label><input type="checkbox" value="${esc(p.id)}" ${PCG.tmp.has(p.id)?"checked":""}><span title="${esc(p.name)}">${esc(p.name)}</span>${p.wait?`<em>${p.wait} chưa trả lời</em>`:""}</label>`).join("")||'<div class="muted">Không có Page nào khớp</div>';
+  $("pg_ok").textContent=PCG.tmp.size>1?`Gộp ${PCG.tmp.size} Page`:PCG.tmp.size?"Xem 1 Page":"Chọn Page";$("pg_ok").disabled=!PCG.tmp.size}
+function pgUse(ids){pgSet(ids);$("pc_pg").classList.add("hide");PC.limit=80;$("pc_list").scrollTop=0;pgName();pcList()}
+$("pc_page").onclick=()=>{const h=$("pc_pg").classList.toggle("hide");if(!h){PCG.tmp=new Set(PCG.sel);$("pg_q").value="";$("pg_nm").value="";pgDraw()}};
+$("pg_q").oninput=pgDraw;$("pg_all").onclick=()=>pgUse([]);$("pg_ok").onclick=()=>pgUse([...PCG.tmp]);
+$("pg_ls").addEventListener("change",e=>{e.target.checked?PCG.tmp.add(e.target.value):PCG.tmp.delete(e.target.value);const y=$("pg_ls").scrollTop;pgDraw();$("pg_ls").scrollTop=y});
+$("pg_gr").addEventListener("click",async e=>{const x=e.target.closest("[data-x]"),g=e.target.closest("[data-g]");if(x){const v=PCG.groups[+x.dataset.x];if(!confirm(`Xoá nhóm "${v.name}"? Các Page vẫn còn nguyên.`))return;try{PCG.groups=(await pcCall("chat_group",{name:v.name,remove:true})).groups;pgDraw();pgName()}catch(err){alert(err.message)}}else if(g)pgUse([...PCG.groups[+g.dataset.g].pages])});
+$("pg_sv").onclick=async()=>{const ids=[...PCG.tmp];try{PCG.groups=(await pcCall("chat_group",{name:$("pg_nm").value,pages:ids})).groups;pgUse(ids)}catch(e){alert(e.message)}};
 function pcNote(t){$("pc_note").textContent=t;$("pc_note").classList.toggle("hide",!t)}
 async function pcThread(quiet){const k=pcKey(PC.cur),s=++PC.seq;let d;try{d=await pcCall("chat_open",PC.cur)}catch(e){if(k===pcKey(PC.cur)&&!quiet)$("pc_msgs").innerHTML=`<div class="LỖI">${esc(e.message)}</div>`;return}
   if(k!==pcKey(PC.cur)||s!==PC.seq)return;PC.d=d;const c=d.conv;

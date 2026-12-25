@@ -23,7 +23,10 @@ from .paths import data_dir
 from .secretstore import unprotect
 from .util import fmt_vn, now_vn
 
+WEB = "https://pancake.vn/api/v1"   # web Pancake ghi (gửi tin, gắn thẻ) bằng khoá tài khoản ở địa chỉ này
 EVERY_S = 30                 # mỗi Page đọc lại hội thoại mới nhiều nhất 30 giây/lần
+FEW_S = 12                   # đang xem nhóm ít Page (≤ 10) thì đọc dày hơn
+BAD_S = 300                  # Page đang lỗi (hết gói…) 5 phút mới thử lại
 META_S = 600                 # thẻ + câu trả lời nhanh: 10 phút
 WINDOW_S = 24 * 3600         # Facebook cho Page trả lời trong 24 giờ kể từ tin cuối của khách
 MAX_TEXT = 2000
@@ -32,6 +35,7 @@ LOCK = threading.RLock()
 CONVS: dict[str, dict[str, dict]] = {}
 META: dict[str, tuple[float, dict]] = {}
 STATE = {"running": False, "at": 0.0, "errors": {}}
+READ: dict[str, float] = {}   # Page → lần đọc gần nhất
 SENT: dict[tuple, float] = {}
 
 
@@ -40,6 +44,7 @@ def reset():
         CONVS.clear()
         META.clear()
         SENT.clear()
+        READ.clear()
         STATE.update(at=0.0, errors={})
 
 
@@ -74,16 +79,19 @@ UNSURE = "Mất kết nối lúc đang gửi, chưa rõ khách đã nhận chưa
 
 
 def _post(pid: str, auth: dict, path: str, body: dict) -> dict:
-    """Ghi lên Pancake đúng 1 lần, không thử lại."""
+    """Ghi lên Pancake đúng 1 lần, không thử lại. Khoá Page: JSON; khoá tài khoản: dạng biểu mẫu như web Pancake."""
     q = urllib.parse.quote(pid, safe="")
     if auth.get("token"):
         url = f"{pk.BASE}/public_api/v1/pages/{q}/{path}?" + urllib.parse.urlencode({"page_access_token": auth["token"]})
+        data, kind = json.dumps(body).encode(), "application/json"
     else:
-        url = f"{pk.BASE}/v1/pages/{q}/{path}?" + urllib.parse.urlencode({"access_token": auth["account"]})
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-                                 headers={"Accept": "application/json", "Content-Type": "application/json"})
+        url = f"{WEB}/pages/{q}/{path}?" + urllib.parse.urlencode({"access_token": auth["account"]})
+        data, kind = urllib.parse.urlencode(body).encode(), "application/x-www-form-urlencoded; charset=UTF-8"
+    req = urllib.request.Request(url, data=data, method="POST", headers={"Accept": "application/json", "Content-Type": kind})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
+            if getattr(r, "url", url) != url:                    # bị chuyển hướng thì lệnh ghi đã biến thành lệnh đọc
+                raise pk.PancakeError("Pancake đổi địa chỉ, chưa thực hiện được")
             raw = r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:                          # không đưa địa chỉ gọi (có khoá) vào lỗi
         if e.code in (401, 403):
@@ -147,12 +155,14 @@ def meta(pid: str, auth: dict, fresh: bool = False) -> dict:
     tags = [{"id": str(t["id"]), "name": str(t.get("text") or t.get("name") or "").strip(),
              "color": t["color"] if re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(t.get("color") or "")) else ""}
             for t in cfg.get("tags") or [] if isinstance(t, dict) and t.get("id") is not None and not t.get("is_deactive")]
-    m = {"tags": tags, "quick": pk.find_quick(cfg)}
+    raw = {str(t["id"]): t for t in cfg.get("tags") or [] if isinstance(t, dict) and t.get("id") is not None}
+    m = {"tags": tags, "quick": pk.find_quick(cfg), "raw": raw}
     META[pid] = (time.time(), m)
     return m
 
 
 def _read_page(pid: str, p: dict):
+    READ[pid] = time.time()
     try:
         meta(pid, p["auth"])
         if p["auth"].get("token"):
@@ -175,11 +185,16 @@ def _read_page(pid: str, p: dict):
             STATE["errors"][pid] = {"page": p["name"], "error": f"dữ liệu lạ ({type(e).__name__})"}
 
 
-def refresh(force: bool = False) -> bool:
-    """Đọc lại hội thoại mới của mọi Page, chạy nền."""
-    pages = _pages()
+def refresh(force: bool = False, only: set[str] | None = None) -> bool:
+    """Đọc lại hội thoại mới của các Page đang xem (rỗng = mọi Page), chạy nền."""
+    pages, now = _pages(), time.time()
     with LOCK:
-        if STATE["running"] or (not force and time.time() - STATE["at"] < EVERY_S):
+        if STATE["running"]:
+            return False
+        want = {k: v for k, v in pages.items() if not only or k in only}
+        gap = FEW_S if len(want) <= 10 else EVERY_S
+        due = {k: v for k, v in want.items() if force or now - READ.get(k, 0) >= (BAD_S if k in STATE["errors"] else gap)}
+        if not due:
             return False
         STATE["running"] = True
         for pid in [x for x in CONVS if x not in pages]:         # Page đã bỏ khỏi khoá
@@ -188,7 +203,7 @@ def refresh(force: bool = False) -> bool:
     def run():
         try:
             with ThreadPoolExecutor(pk.WORKERS) as ex:
-                list(ex.map(lambda kv: _read_page(*kv), pages.items()))
+                list(ex.map(lambda kv: _read_page(*kv), due.items()))
         finally:
             with LOCK:
                 STATE.update(running=False, at=time.time())
@@ -208,16 +223,19 @@ def _show(c: dict, now: float) -> dict:
 
 
 def listing(body: dict) -> dict:
-    refresh(bool(body.get("fresh")))
     pages, now = _pages(), time.time()
-    pid, kind, tag, q = str(body.get("page") or ""), str(body.get("kind") or "all"), pk.norm(body.get("tag")), pk.norm(body.get("q"))
+    want = body.get("pages")
+    only = {str(x) for x in want if str(x) in pages} if isinstance(want, list) else set()
+    refresh(bool(body.get("fresh")), only)
+    kind, tag, q = str(body.get("kind") or "all"), pk.norm(body.get("tag")), pk.norm(body.get("q"))
     try:
         limit = max(20, min(int(body.get("limit") or 80), 1000))
     except (TypeError, ValueError):
         limit = 80
     with LOCK:
-        rows = [c for p, box in CONVS.items() if p in pages and (not pid or p == pid) for c in box.values()]
-        st = {"running": STATE["running"], "at": STATE["at"], "errors": list(STATE["errors"].values())}
+        rows = [c for p, box in CONVS.items() if p in pages and (not only or p in only) for c in box.values()]
+        waits = {p: sum(c["wait"] for c in box.values()) for p, box in CONVS.items()}
+        st = {"running": STATE["running"], "at": STATE["at"], "errors": [e for p, e in STATE["errors"].items() if not only or p in only]}
     counts = {"all": len(rows), "wait": sum(c["wait"] for c in rows), "unread": sum(c["unread"] > 0 for c in rows), "phone": sum(bool(c["phones"]) for c in rows)}
     tag_names = sorted({t["name"] for p in pages for t in _names(p).values() if t["name"]}, key=pk.norm)
     if kind != "all":
@@ -228,7 +246,39 @@ def listing(body: dict) -> dict:
         rows = [c for c in rows if q in pk.norm(c["name"]) or q in pk.norm(c["snippet"]) or any(q in x for x in c["phones"])]
     rows.sort(key=lambda c: -c["at"])
     return {**st, "total": len(rows), "counts": counts, "convs": [_show(c, now) for c in rows[:limit]], "tag_names": tag_names,
-            "pages": sorted(({"id": k, "name": v["name"]} for k, v in pages.items()), key=lambda x: pk.norm(x["name"]))}
+            "groups": groups(), "pages": sorted(({"id": k, "name": v["name"], "wait": waits.get(k, 0)} for k, v in pages.items()), key=lambda x: pk.norm(x["name"]))}
+
+
+# ------------------------------------------------------------ nhóm Page đã lưu
+def _group_file():
+    return data_dir() / "pancake_nhom_page.json"
+
+
+def groups() -> list[dict]:
+    try:
+        d = json.loads(_group_file().read_text(encoding="utf-8"))
+        return [g for g in d if isinstance(g, dict) and g.get("name") and isinstance(g.get("pages"), list)] if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_group(name: str, ids, remove: bool = False) -> dict:
+    """Lưu nhóm Page xem gộp; trùng tên thì thay nhóm cũ. remove = xoá nhóm (không đụng gì tới Page)."""
+    name = " ".join(str(name or "").split())[:60]
+    if not name:
+        raise pk.PancakeError("Chưa đặt tên nhóm")
+    with LOCK:
+        rows = [g for g in groups() if pk.norm(g["name"]) != pk.norm(name)]
+        if not remove:
+            known = _pages()
+            pids = [p for p in dict.fromkeys(map(str, ids if isinstance(ids, list) else [])) if p in known]
+            if not pids:
+                raise pk.PancakeError("Chưa chọn Page nào cho nhóm")
+            rows.append({"name": name, "pages": pids})
+        tmp = _group_file().with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(_group_file())
+    return {"groups": rows}
 
 
 # ------------------------------------------------------------ một đoạn chat
@@ -306,7 +356,10 @@ def send(pid: str, cid: str, text: str, by: str = "", ai: bool = False) -> dict:
             raise pk.PancakeError("Tin này vừa gửi rồi")
         SENT[key] = time.time()
     try:
-        _post(pid, p["auth"], f"conversations/{urllib.parse.quote(cid, safe='')}/messages", {"action": "reply_inbox", "message": text})
+        body = {"action": "reply_inbox", "message": text}
+        if not p["auth"].get("token"):
+            body["send_by_platform"] = "web"
+        _post(pid, p["auth"], f"conversations/{urllib.parse.quote(cid, safe='')}/messages", body)
     except pk.PancakeError as e:
         if UNSURE not in str(e):                                 # chắc chắn chưa gửi → cho bấm lại ngay
             with LOCK:
@@ -326,9 +379,16 @@ def send(pid: str, cid: str, text: str, by: str = "", ai: bool = False) -> dict:
 
 def set_tag(pid: str, cid: str, tag: str, on: bool) -> dict:
     p, c = _page(pid), _conv(pid, cid)
-    if on and tag not in {t["id"] for t in meta(pid, p["auth"])["tags"]}:
+    raw = meta(pid, p["auth"])["raw"].get(tag)
+    if not raw:
         raise pk.PancakeError("Page không có thẻ này")
-    d = _post(pid, p["auth"], f"conversations/{urllib.parse.quote(cid, safe='')}/tags", {"action": "add" if on else "remove", "tag_id": tag})
+    path = f"conversations/{urllib.parse.quote(cid, safe='')}/"
+    if p["auth"].get("token"):
+        d = _post(pid, p["auth"], path + "tags", {"action": "add" if on else "remove", "tag_id": tag})
+    else:                                                        # web Pancake: toggle_tag kèm nguyên thông tin thẻ
+        js = {True: "true", False: "false", None: "null"}
+        info = {f"tag[{k}]": js[v] if v is None or isinstance(v, bool) else str(v) for k, v in raw.items() if not isinstance(v, (dict, list))}
+        d = _post(pid, p["auth"], path + "toggle_tag", {"tag_id": tag, "value": "1" if on else "0", "psid": c["psid"], **info})
     with LOCK:
         got = d.get("data")
         c["tags"] = pk._conv_tags({"tags": got}) if isinstance(got, list) else [x for x in c["tags"] if x != tag] + ([tag] if on else [])
@@ -408,6 +468,8 @@ def api(act: str, body: dict, by: str = "") -> dict:
     pid, cid = str(body.get("pid") or ""), str(body.get("cid") or "")
     if act == "chat_list":
         return listing(body)
+    if act == "chat_group":
+        return save_group(body.get("name"), body.get("pages"), bool(body.get("remove")))
     if act == "chat_open":
         return thread(pid, cid)
     if act == "chat_send":

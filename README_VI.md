@@ -713,3 +713,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Gửi trả lời, gõ **/** chọn câu trả lời nhanh của đúng Page, bấm thẻ để gắn hoặc bỏ.
 - **✨ AI soạn**: AI soạn sẵn theo câu trả lời nhanh và giá của Page, nhân viên đọc lại rồi bấm Gửi. AI không tự gửi. Câu khó thì AI ghi lý do và để nhân viên trả lời.
 - Chưa gửi được ảnh. Danh sách lấy khoảng 60 hội thoại mới nhất mỗi Page.
+
+## v1.3.138 – Gộp Page, sửa gắn thẻ
+- Chat Pancake: bấm ô chọn Page để tick nhiều Page xem gộp, đặt tên nhóm để lần sau bấm một cái là mở.
+- Sửa lỗi 404 khi gắn thẻ, đổi luôn cách gửi tin cho đúng cách web Pancake đang dùng.
