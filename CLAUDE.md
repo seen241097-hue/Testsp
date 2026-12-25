@@ -91,6 +91,10 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   v1.3.136 "Câu trả lời nhanh": reads page settings with the account token → `pancake_tra_loi_nhanh.json` (quick replies + tag names). Field name is a guess
   (`find_quick`); if a Page has none, the file lists the setting names only. Goal (owner, 25/12/2026): AI agent answering all Pages through Pancake –
   step 1 draft + staff sends, 2 auto on 1–2 test Pages, 3 all Pages. Owner will write the staff workflow first.
+- Chat Pancake (v1.3.137, `scout/pancake_chat.py` logic + `scout/pancake_chat_ui.py` UI spliced into `PAGE`, `/api/pancake/chat_*`, perm `inbox`): merged inbox of all
+  Pages, read thread, send text, toggle tags, AI draft. STEP 1: AI never sends, a person clicks Gửi. Writes are never retried (unknown delivery → blocked for 20 s).
+  Main product price = the Page's own quote reply (owner decision). Account token: messages need `customer_id`; send/tag use the same undocumented web route, not yet
+  confirmed with a real message. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).
 - Shopee (v1.3.124, `scout/shopee.py` logic + `scout/shopee_ui.py` HTML/JS spliced into `PAGE`, perm `shopee`): merges the owner's Claude skills. Works only on
   files the seller exports (column guess → user confirms mapping), stores `shopee.json` locally, never touches Shopee. Listing export fills the shop's own
   mass-upload template by hidden row-1 keys (`ps_*`), data from row 7. Images come from the Muse studio. File layouts other than that template are assumed from

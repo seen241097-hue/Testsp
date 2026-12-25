@@ -20,7 +20,7 @@ from .history import FILE_NAME as HISTORY_FILE
 from .paths import data_dir, ensure_user_files
 from .history import History
 from .pipeline import RunLog, safe_run, with_retry
-from . import adlibrary, edition, shopee_ui, videosearch
+from . import adlibrary, edition, pancake_chat_ui, shopee_ui, videosearch
 from . import license as lic
 from . import updates
 from .providers.apify import Cancelled
@@ -1688,6 +1688,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def _pancake_api(self, act, body):
         from . import pancake
+        if act.startswith("chat_"):
+            from . import pancake_chat
+            from .assistant import AssistantError
+            by = ""
+            try:
+                st = _auth.auth().state()
+                by = ((st.get("user") or {}).get("email") or "") if st.get("enabled") else ""
+            except Exception:  # noqa: BLE001 – chỉ để ghi nhật ký ai gửi
+                pass
+            try:
+                return self._send(200, pancake_chat.api(act, body, by))
+            except (pancake.PancakeError, AssistantError, OpenAIErrorAlias) as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001 – dữ liệu lạ: báo ra màn hình, không kèm chi tiết có khoá
+                return self._send(500, {"error": f"Không làm được ({type(e).__name__})"})
         if act == "key":
             names = {}
             try:
@@ -2108,7 +2123,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="sec">Sàn</div>
   <a data-nav="shopee"><i>🛒</i>Shopee</a>
   <div class="sec">AI</div>
-  <a data-nav="ai"><i>🤖</i>Trợ lý AI</a><a data-nav="inbox"><i>💬</i>Tin nhắn khách <span id="ninbox" class="cnt"></span></a><a data-nav="pancake"><i>🥞</i>Khách Pancake</a>
+  <a data-nav="ai"><i>🤖</i>Trợ lý AI</a><a data-nav="inbox"><i>💬</i>Tin nhắn khách <span id="ninbox" class="cnt"></span></a><a data-nav="pkchat"><i>🗨️</i>Chat Pancake</a><a data-nav="pancake"><i>🥞</i>Khách Pancake</a>
   <div class="sec">Video & sản phẩm</div>
   <a data-nav="vid" class="on"><i>🔍</i>Tìm video</a><a data-nav="run"><i>📦</i>Tìm sản phẩm</a>
   <a data-nav="adlib"><i>📣</i>Tìm quảng cáo</a>
@@ -2159,6 +2174,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  <div class="vbar"><span id="vsel">0 video đã chọn</span><span><button class="ghost" id="vdl" style="width:auto;margin:0 8px 0 0;padding:9px 16px">⬇ Tải video đã chọn (không logo)</button><button id="vana" style="width:auto;margin:0;padding:9px 18px" disabled>Phân tích sản phẩm từ video đã chọn</button></span></div>
 </div>
 <!--SHOPEE_HTML-->
+<!--PKCHAT_HTML-->
 <div id="v_pancake" class="hide">
  <section class="card">
   <div class="frow" style="margin-top:0"><b>Khoá Pancake</b><span class="muted" id="pkst" style="font-size:13px"></span>
@@ -2836,7 +2852,7 @@ const $=id=>document.getElementById(id);
 const AUTH={st:null};
 (()=>{const _f=window.fetch.bind(window);window.fetch=async(...a)=>{const r=await _f(...a);
   if(r.status===401){try{const j=await r.clone().json();if(j.auth==="login"&&AUTH.st){AUTH.st.need_login=true;AUTH.st.user=null;authApply()}}catch(e){}}return r}})();
-const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",adlib:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",khach:"users",tg:"post",ai:"ai",inbox:"inbox",pancake:"inbox",shopee:"shopee"};
+const NAVPERM={acc:"fb",pmgr:"fb",groups:"fb",staff:"staff",post:"post",prog:"post",review:"post",ads:"ads",vid:"vid",adlib:"vid",run:"run",s1688:"s1688",imged:"imged",dltt:"dl",dldy:"dl",set:"set",ag:"set",users:"users",khach:"users",tg:"post",ai:"ai",inbox:"inbox",pancake:"inbox",pkchat:"inbox",shopee:"shopee"};
 function authCan(key){const st=AUTH.st;if(!st||!st.enabled)return key!=="users"||true;if(!st.user)return false;return (st.user.perms||[]).includes(NAVPERM[key]||"")}
 function authFirst(){return [...document.querySelectorAll("[data-nav]")].map(a=>a.dataset.nav).find(k=>authCan(k))}
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -2862,7 +2878,7 @@ const NAV={
  groups:{t:"Nhóm trang",v:"fb",subs:[["Nhóm trang",["fb_groups"]]]},
  ads:{t:"Trình quản lý quảng cáo",v:"ads",subs:[["Chiến dịch",["ad_list"],"campaigns"],["Nhóm quảng cáo",["ad_list"],"adsets"],["Quảng cáo",["ad_list"],"ads"],["Tạo QC từ video",["ad_new"]],["Cảnh báo",["ad_alert"]]]},
  dltt:{t:"Tải video TikTok",v:"dl",site:"tiktok"},dldy:{t:"Tải video Douyin",v:"dl",site:"douyin"},
- vid:{t:"Tìm video",v:"vid"},adlib:{t:"Tìm quảng cáo Facebook theo từ khóa",v:"adlib"},pancake:{t:"Khách Pancake – lọc hội thoại theo thẻ",v:"pancake"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
+ vid:{t:"Tìm video",v:"vid"},adlib:{t:"Tìm quảng cáo Facebook theo từ khóa",v:"adlib"},pkchat:{t:"Chat Pancake – tin nhắn mọi Page",v:"pkchat"},pancake:{t:"Khách Pancake – lọc hội thoại theo thẻ",v:"pancake"},run:{t:"Tìm sản phẩm",v:"run"},ag:{t:"Agent",v:"ag"},set:{t:"Cài đặt",v:"set"},
  s1688:{t:"Tìm sản phẩm 1688 bằng hình ảnh",v:"s1688"},users:{t:"Tài khoản nhân viên",v:"users"},khach:{t:"Bán app cho khách",v:"khach"},imged:{t:"Chỉnh ảnh bằng AI Muse",v:"imged"},
  shopee:{t:"Shopee",v:"shopee",subs:[["Soát giá",["sp_price"],"price"],["Đăng sản phẩm",["sp_list"],"list"],["Khuyến mãi",["sp_promo"],"promo"],["Đơn hoàn & đền bù",["sp_returns"],"returns"],["Quảng cáo",["sp_ads"],"ads"],["Lịch video",["sp_video"],"video"],["Trả lời khách",["sp_chat"],"chat"]]},
  ai:{t:"Trợ lý AI",v:"ai"},inbox:{t:"Tin nhắn khách trên Page",v:"inbox"}};
@@ -2873,8 +2889,8 @@ function nav(key,sub){if(key==="tg"){nav("post",3);document.querySelectorAll(".s
   const n=NAV[key];if(!n)return;CUR=key;CURSUB=sub||0;
   document.querySelectorAll("#nav a,.sidefoot a[data-nav]").forEach(a=>a.classList.toggle("on",a.dataset.nav===key));
   if(AUTH.st&&AUTH.st.enabled&&AUTH.st.user&&!authCan(key)){const f=authFirst();if(f&&f!==key)return nav(f);}
-  for(const v of ["vid","adlib","run","set","fb","ag","ads","dl","s1688","imged","users","khach","ai","inbox","pancake","shopee"])$("v_"+v).classList.toggle("hide",v!==n.v);
-  if(n.v==="adlib")lbLoad();if(n.v==="pancake")pkLoad();if(n.v==="shopee")spOpen(n.subs[CURSUB][2]);if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
+  for(const v of ["vid","adlib","run","set","fb","ag","ads","dl","s1688","imged","users","khach","ai","inbox","pancake","pkchat","shopee"])$("v_"+v).classList.toggle("hide",v!==n.v);
+  if(n.v==="adlib")lbLoad();if(n.v==="pancake")pkLoad();if(n.v==="pkchat")pcOpen();if(n.v==="shopee")spOpen(n.subs[CURSUB][2]);if(n.v==="ai")aiLoad();if(n.v==="inbox")ibLoad();
   if(n.v==="users")usersLoad();if(n.v==="khach")khLoad();
   if(n.v==="imged")imgLoad();
   if(n.v==="dl"){DL.site=n.site;dlOpen()}
@@ -3125,6 +3141,7 @@ $("lbgo").onclick=async()=>{const kw=$("lbkw").value.trim();if(!kw){alert("Nhậ
   if(!r.ok){$("lbgo").disabled=false;alert((await r.json()).error);return}lbLoad()};
 /*SHOPEE_JS*/
 const pkN=n=>Number(n||0).toLocaleString("vi-VN");
+/*PKCHAT_JS*/
 const PK={timer:null,edit:false,off:new Set()};
 async function pkLoad(){let r;try{const x=await fetch("/api/pancake");if(!x.ok)return;r=await x.json()}catch(e){return}
   PK.r=r;const has=r.saved.length>0;$("pkst").textContent=has?`đã lưu, ${r.saved.length} Page`:"chưa có";
@@ -4562,3 +4579,4 @@ nav(A.popped?"ads":(()=>{try{return localStorage.getItem("scout_nav")}catch(e){r
 if(CUR!=="acc"&&NAV[CUR].v!=="fb")fetch("/api/fb").then(r=>r.json()).then(r=>{F.data=r;renderFb()});
 </script></body></html>"""
 PAGE = PAGE.replace("<!--SHOPEE_HTML-->", shopee_ui.HTML).replace("/*SHOPEE_JS*/", shopee_ui.JS)
+PAGE = PAGE.replace("<!--PKCHAT_HTML-->", pancake_chat_ui.HTML).replace("/*PKCHAT_JS*/", pancake_chat_ui.JS)

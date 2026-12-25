@@ -177,6 +177,8 @@ def clear_tokens():
     with LOCK:
         _file().unlink(missing_ok=True)
         _quick_file().unlink(missing_ok=True)
+        from . import pancake_chat
+        pancake_chat.reset()
         STATE.update(rows=[], pages=[], done_at="", query=None)
 
 
@@ -444,7 +446,7 @@ def find_quick(settings: dict) -> list[dict]:
     """Câu trả lời nhanh trong phần cài đặt Page. Tài liệu Pancake không ghi tên trường nên dò theo tên."""
     out = []
     for key, v in settings.items():
-        if not QUICK_KEY.search(str(key)):
+        if not QUICK_KEY.search(str(key)) or str(key).endswith(("types", "topics")):      # types/topics = tên nhóm câu mẫu
             continue
         for x in v if isinstance(v, list) else v.values() if isinstance(v, dict) else []:
             if not isinstance(x, dict):

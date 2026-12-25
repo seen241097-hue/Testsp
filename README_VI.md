@@ -707,3 +707,9 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 
 ## v1.3.136 – Lấy câu trả lời nhanh từ Pancake
 - Mục **🥞 Khách Pancake → Câu trả lời nhanh → Lấy từ Pancake**: đọc câu trả lời nhanh và tên thẻ của các Page đang chọn, gộp câu trùng nhau, tải Excel. Cần khoá tài khoản Pancake (Access token). Chỉ đọc.
+
+## v1.3.137 – Chat Pancake
+- Mục **🗨️ Chat Pancake**: tin nhắn mọi Page gộp một chỗ, 3 cột (danh sách khách, đoạn chat, thông tin khách). Lọc theo Page, thẻ, chưa trả lời, chưa đọc, có số điện thoại.
+- Gửi trả lời, gõ **/** chọn câu trả lời nhanh của đúng Page, bấm thẻ để gắn hoặc bỏ.
+- **✨ AI soạn**: AI soạn sẵn theo câu trả lời nhanh và giá của Page, nhân viên đọc lại rồi bấm Gửi. AI không tự gửi. Câu khó thì AI ghi lý do và để nhân viên trả lời.
+- Chưa gửi được ảnh. Danh sách lấy khoảng 60 hội thoại mới nhất mỗi Page.

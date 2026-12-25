@@ -1,0 +1,169 @@
+"""Chat Pancake: gộp mọi Page, đọc/gửi tin, gắn thẻ, AI chỉ soạn."""
+import json
+import os
+import sys
+import time
+import unittest
+import urllib.error
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from scout import pancake as pk, pancake_chat as pc, web  # noqa: E402
+from test_pancake import ACC, Base, FakePancake, conv, jwt, wait  # noqa: E402
+
+
+def ago(h):
+    return (datetime.now(timezone.utc) - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%S.000000")
+
+
+CUS, SHOP = {"id": "u", "name": "Khách"}, {"id": "P1", "name": "Shop", "admin_name": "Lan"}
+
+
+class FakeChat(FakePancake):
+    def __init__(self):
+        super().__init__()
+        self.convs = {"P1": [conv(1, [1], ago(1), customers=[{"id": "K1"}], last_sent_by=CUS, unread_count=2, ad_ids=["9"]),
+                             conv(2, [], ago(30), customers=[{"id": "K2"}], last_sent_by=SHOP)],
+                      "P2": [conv(20, [7], ago(2), customers=[{"id": "K3"}], last_sent_by=CUS, recent_phone_numbers=[])]}
+        self.settings = {p: {"quick_replies": [{"shortcut": "baogiakhach", "messages": [{"message": f"Túi của {p} 259k"}]},
+                                               {"shortcut": "chao", "message": "Túi đựng giày Hàn Quốc"}, {"shortcut": "coc", "message": "STK : 123 VP Bank"},
+                                               {"shortcut": "TDC05", "message": "Túi TDC05 169k"}], "quick_reply_types": [{"id": 1, "text": "Nhóm mẫu"}]} for p in ("P1", "P2")}
+        self.msgs = [{"id": "m2", "from": SHOP, "message": "<div>Dạ 259k<br>ạ</div>", "inserted_at": ago(1.5)},
+                     {"id": "m1", "from": CUS, "original_message": "giá sao shop", "inserted_at": ago(2)},
+                     {"id": "m3", "from": CUS, "original_message": "đắt thế", "inserted_at": ago(1),
+                      "attachments": [{"type": "photo", "url": "https://cdn/x.jpg"}, {"type": "photo", "url": "javascript:alert(1)"}]}]
+        self.posts, self.post_fail = [], None
+
+    def urlopen(self, req, timeout=0):
+        u = urllib.parse.urlparse(req.full_url)
+        q = dict(urllib.parse.parse_qsl(u.query))
+        parts = u.path.split("/")
+        if "conversations" in parts and parts[-1] != "conversations":
+            ok = q.get("access_token") == ACC or q.get("page_access_token") == jwt(parts[-4])
+            if not ok:
+                return self._r({"success": False, "error_code": 102})
+            if req.get_method() == "POST":
+                self.posts.append((parts[-4], parts[-2], parts[-1], json.loads(req.data)))
+                if self.post_fail:
+                    raise self.post_fail
+                return self._r({"success": True})
+            if q.get("access_token") and not q.get("customer_id"):
+                return self._r({"success": False, "message": "Thiếu mã khách hàng"})
+            return self._r({"messages": self.msgs})
+        return super().urlopen(req, timeout)
+
+
+class TestChat(Base):
+    def setUp(self):
+        super().setUp()
+        self.api = FakeChat()
+        pc.reset()
+        pk.add_tokens(ACC)
+
+    def load(self, **body):
+        pc.listing({})
+        self.assertTrue(wait(lambda: not pc.STATE["running"] and pc.STATE["at"]))
+        return pc.listing(body)
+
+    def test_list_merges_pages_and_filters(self):
+        r = self.load()
+        self.assertEqual([c["cid"] for c in r["convs"]], ["c1", "c20", "c2"])                  # mới nhất trước, lẫn cả 2 Page
+        self.assertEqual(r["counts"], {"all": 3, "wait": 2, "unread": 1, "phone": 2})
+        self.assertEqual((r["convs"][0]["tags"][0]["name"], r["convs"][0]["ad"], r["convs"][2]["late"]), ("Chưa chốt đơn", True, True))
+        self.assertNotIn("customer_id", r["convs"][0])
+        self.assertEqual([c["cid"] for c in self.load(kind="wait")["convs"]], ["c1", "c20"])
+        self.assertEqual([c["cid"] for c in self.load(page="P2")["convs"]], ["c20"])
+        self.assertEqual([c["cid"] for c in self.load(tag="chưa chốt đơn")["convs"]], ["c1", "c20"])   # mã thẻ khác nhau, cùng tên
+        self.assertEqual([c["cid"] for c in self.load(q="khach 2")["convs"]], ["c20", "c2"])
+        self.assertEqual(self.api.posts, [])
+
+    def test_one_broken_page_does_not_hide_others(self):
+        self.api.fail = {"P2": 404}
+        r = self.load()
+        self.assertEqual(([c["cid"] for c in r["convs"]], r["errors"]), (["c1", "c2"], [{"page": "Page P2", "error": "Pancake báo lỗi 404"}]))
+
+    def test_open_thread(self):
+        self.load()
+        d = pc.thread("P1", "c1")
+        self.assertEqual([(m["me"], m["text"]) for m in d["msgs"]], [(False, "giá sao shop"), (True, "Dạ 259k\nạ"), (False, "đắt thế")])
+        self.assertEqual([a["url"] for a in d["msgs"][2]["att"]], ["https://cdn/x.jpg"])
+        self.assertEqual((d["quote"], len(d["quick"])), ("Túi của P1 259k", 4))                  # nhóm mẫu không bị tính là câu trả lời
+        with self.assertRaisesRegex(pk.PancakeError, "Không thấy"):
+            pc.thread("P1", "la")
+
+    def test_send_once_and_log(self):
+        self.load()
+        for text, err in (("", "Chưa có"), ("x" * 2001, "dài quá"), ("Chào #{FULL_NAME}", "ký hiệu")):
+            with self.assertRaisesRegex(pk.PancakeError, err):
+                pc.send("P1", "c1", text)
+        with self.assertRaisesRegex(pk.PancakeError, "24 giờ"):
+            pc.send("P1", "c2", "alo")
+        self.assertEqual(self.api.posts, [])
+        pc.send("P1", "c1", " Dạ còn ạ ", by="lan", ai=True)
+        with self.assertRaisesRegex(pk.PancakeError, "vừa gửi"):
+            pc.send("P1", "c1", "Dạ còn ạ")
+        self.assertEqual(self.api.posts, [("P1", "c1", "messages", {"action": "reply_inbox", "message": "Dạ còn ạ"})])
+        self.assertEqual([(x["text"], x["by"], x["ai"]) for x in pc.log()], [("Dạ còn ạ", "lan", True)])
+        self.assertFalse(pc._conv("P1", "c1")["wait"])
+
+    def test_send_failures_never_retry(self):
+        self.load()
+        self.api.post_fail = TimeoutError("x")
+        with self.assertRaisesRegex(pk.PancakeError, "chưa rõ khách đã nhận") as cm:
+            pc.send("P1", "c1", "a")
+        self.assertNotIn(ACC, str(cm.exception))
+        with self.assertRaisesRegex(pk.PancakeError, "vừa gửi"):                                 # chưa rõ đã gửi → chặn bấm lại ngay
+            pc.send("P1", "c1", "a")
+        self.api.post_fail = urllib.error.HTTPError("https://pages.fm/?access_token=" + ACC, 400, "x", {}, None)
+        for _ in range(2):                                                                       # chắc chắn chưa gửi → được bấm lại
+            with self.assertRaisesRegex(pk.PancakeError, "lỗi 400"):
+                pc.send("P1", "c1", "b")
+        self.assertEqual(len(self.api.posts), 3)
+        self.assertEqual(pc.log(), [])
+
+    def test_tags(self):
+        self.load()
+        r = pc.set_tag("P1", "c1", "3", True)
+        self.assertEqual([t["name"] for t in r["conv"]["tags"]], ["Chưa chốt đơn", "VIP"])
+        self.assertEqual([t["name"] for t in pc.set_tag("P1", "c1", "1", False)["conv"]["tags"]], ["VIP"])
+        self.assertEqual([p[2:] for p in self.api.posts], [("tags", {"action": "add", "tag_id": "3"}), ("tags", {"action": "remove", "tag_id": "1"})])
+        with self.assertRaisesRegex(pk.PancakeError, "không có thẻ"):
+            pc.set_tag("P1", "c1", "99", True)
+
+    def test_page_token_works_too(self):
+        pk.clear_tokens()
+        pk.add_tokens(jwt("P1"))
+        self.assertEqual([c["cid"] for c in self.load()["convs"]], ["c1", "c2"])
+        self.assertEqual(len(pc.messages("P1", "c1")), 3)
+
+    def test_ai_only_drafts(self):
+        self.load()
+        seen, reply = [], {"text": '"Dạ túi 259k ạ"'}
+
+        class LLM:
+            def turn(self, system, msgs, tools):
+                seen.append(msgs[0]["text"])
+                return reply
+        with mock.patch("scout.assistant.assistant", lambda: mock.Mock(llm=LLM())):
+            self.assertEqual(pc.draft("P1", "c1"), {"text": "Dạ túi 259k ạ", "handoff": ""})
+            reply["text"] = "CHUYEN_NGUOI: khách muốn huỷ đơn"
+            self.assertEqual(pc.draft("P1", "c1"), {"text": "", "handoff": "khách muốn huỷ đơn"})
+            reply["text"] = "Anh chuyển khoản vào STK 123 ạ"
+            self.assertEqual(pc.draft("P1", "c1")["text"], "")
+            self.api.settings = {}
+            pc.META.clear()
+            self.assertIn("chưa có câu trả lời nhanh", pc.draft("P1", "c1")["handoff"])
+        self.assertIn("Túi của P1 259k", seen[0])
+        self.assertIn("Khách: đắt thế", seen[0])
+        self.assertNotIn("VP Bank", seen[0])                                                     # không đưa tài khoản ngân hàng cho AI
+        self.assertNotIn("đựng giày", seen[0])                                                   # câu chào ghi nhầm sản phẩm
+        self.assertEqual((len(seen), self.api.posts), (3, []))                                   # không tự gửi gì
+
+
+if __name__ == "__main__":
+    unittest.main()
