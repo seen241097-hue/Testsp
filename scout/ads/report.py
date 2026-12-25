@@ -16,7 +16,8 @@ CODE_RE = re.compile(r"(?<![^\W_])([A-Z]{2,5})[ -]?(\d{2,3})(?![\d.,/%]|[^\W_])"
 NOT_CODE = {"BM", "DN", "CBO", "ABO", "QC", "TKQC", "TK", "VIA", "CP", "VN", "NGAY", "THANG", "TUOI", "TEST", "NHOM", "CAMP", "AD",
             "ADS", "LAL", "NAM", "NU", "TU", "SALE", "VIDEO", "VD", "KH", "CD", "MAX", "MIN"}
 LANDING_RE = re.compile(r"landing|(?<![^\W_])(ldp|lp)(?![^\W_])", re.I)
-METRICS = {"auto": "Tự động", "messages": "Tin nhắn", "leads": "Đăng ký / để lại thông tin", "purchases": "Lượt mua"}
+METRICS = {"auto": "Tự động", "messages": "Tin nhắn", "clicks": "Nhấp ra trang đích", "leads": "Đăng ký / để lại thông tin", "purchases": "Lượt mua"}
+MORE = {"messages": "Tin nhắn", "clicks": "Nhấp ra trang đích", "regs": "Đăng ký", "purchases": "Lượt mua"}     # cột xem thêm bên phải
 STATE: dict = {"last": None}
 
 
@@ -29,28 +30,36 @@ def codes(text: str) -> list[str]:
     return out
 
 
-def label(row: dict) -> tuple[str, bool]:
+def label(row: dict, land: bool = False) -> tuple[str, bool]:
     """(tên dòng trong báo cáo, có nhận ra mã không)."""
     names = [row.get("campaign_name") or "", row.get("adset_name") or "", row.get("ad_name") or ""]
     found = [codes(n) for n in names]
     pick = next((c[0] for c in found if len(c) == 1), None) or next((c[0] for c in found if c), None)
-    land = bool(LANDING_RE.search(" ".join(names[:2])))
     if not pick:
         return names[0] or "(không tên)", False
     return pick + (" landingpage" if land else ""), True
 
 
-def potential(row: dict, metric: str) -> int:
-    """Số khách tiềm năng. auto: chiến dịch landing page → lượt đăng ký; còn lại → tin nhắn, không có tin nhắn thì lượt đăng ký."""
-    msg, lead = int(row.get("messages") or 0), max(int(row.get("registrations") or 0), int(row.get("leads") or 0))
-    if metric == "messages":
-        return msg
-    if metric == "leads":
-        return lead
-    if metric == "purchases":
-        return int(row.get("purchases") or 0)
-    land = LANDING_RE.search(f"{row.get('campaign_name') or ''} {row.get('adset_name') or ''}")
-    return (lead or msg) if land else (msg or lead)
+def landing_camps(rows: list[dict]) -> set:
+    """Chiến dịch dẫn khách ra trang đích: tên có chữ landing, hoặc có lượt nhấp ra ngoài nhiều hơn tin nhắn (camp tin nhắn không có)."""
+    tot: dict = {}
+    for r in rows:
+        t = tot.setdefault(r.get("campaign_id"), [False, 0, 0])
+        t[0] = t[0] or bool(LANDING_RE.search(f"{r.get('campaign_name') or ''} {r.get('adset_name') or ''}"))
+        t[1] += int(r.get("outbound_clicks") or 0)
+        t[2] += int(r.get("messages") or 0)
+    return {k for k, (named, out, msg) in tot.items() if named or out > msg}
+
+
+def parts(row: dict) -> dict:
+    return {"messages": int(row.get("messages") or 0), "clicks": int(row.get("outbound_clicks") or 0),
+            "regs": max(int(row.get("registrations") or 0), int(row.get("leads") or 0)), "purchases": int(row.get("purchases") or 0)}
+
+
+def potential(row: dict, metric: str, land: bool = False) -> int:
+    """Số khách tiềm năng. auto (cách đếm của chủ shop): landing page → lượt nhấp ra trang đích; còn lại → tin nhắn."""
+    p = parts(row)
+    return p[{"auto": "clicks" if land else "messages", "leads": "regs"}.get(metric, metric)]
 
 
 def group_of(row: dict, groups: list[dict]) -> str:
@@ -85,11 +94,13 @@ def build(accounts: list[dict], since: str, until: str, metric: str = "auto", by
         rows, old = ads.ad_rows(a["id"], d0.isoformat(), d1.isoformat())
         if old:
             stale.append(f"{a.get('name') or a['id']}: số lúc {old}")
+        land = landing_camps(rows)
         for r in rows:
-            n = potential(r, metric)
-            if not n and not r["spend"]:
+            is_land = r.get("campaign_id") in land
+            n, sub = potential(r, metric, is_land), parts(r)
+            if not r["spend"] and not any(sub.values()):
                 continue
-            name, ok = (group_of(r, mine), True) if by == "group" else label(r)
+            name, ok = (group_of(r, mine), True) if by == "group" else label(r, is_land)
             if not name:
                 rest["camps"].add((a["id"], r.get("campaign_id")))
                 rest["leads"] += n
@@ -98,9 +109,11 @@ def build(accounts: list[dict], since: str, until: str, metric: str = "auto", by
             for box, key, base in ((groups, name, {"code": name, "ok": ok}),
                                    (detail, (a["id"], r.get("campaign_id"), name),
                                     {"code": name, "campaign": r.get("campaign_name") or "", "account": a.get("name") or a["id"]})):
-                g = box.setdefault(key, {**base, "leads": 0, "spend": 0.0})
+                g = box.setdefault(key, {**base, "leads": 0, "spend": 0.0, **dict.fromkeys(sub, 0)})
                 g["leads"] += n
                 g["spend"] += r["spend"]
+                for k, v in sub.items():
+                    g[k] += v
 
     def order(x):
         return not x.get("ok", True), -x["spend"], x["code"]
@@ -108,7 +121,7 @@ def build(accounts: list[dict], since: str, until: str, metric: str = "auto", by
     out = {"rows": rows, "detail": sorted(detail.values(), key=lambda x: (x["code"], -x["spend"])), "since": d0.isoformat(),
            "until": d1.isoformat(), "metric": metric, "by": by, "rest": {**rest, "camps": len(rest["camps"])}, "currency": cur.pop(), "at": f"{now_vn():%H:%M %d/%m/%Y}", "stale": stale,
            "accounts": [a.get("name") or a["id"] for a in accounts],
-           "total": {"leads": sum(r["leads"] for r in rows), "spend": sum(r["spend"] for r in rows)}}
+           "total": {k: sum(r[k] for r in rows) for k in ("leads", "spend", "messages", "clicks", "regs", "purchases")}}
     STATE["last"] = out
     return out
 
@@ -141,23 +154,25 @@ def export_xlsx() -> tuple[bytes, str]:
                     c.font, c.fill = Font(bold=True), PatternFill("solid", fgColor="00FF00")
                 elif j == money_col:
                     c.number_format = fmt
-        for col, w in zip("ABCDE", widths):
+        for col, w in zip("ABCDEFGHI", widths):
             sheet.column_dimensions[col].width = w
         sheet.freeze_panes = "A2"
 
     def amt(v):
         return round(v) if d["currency"] == "VND" else round(v, 2)
-    fill(ws, [first, "Số KH tiềm năng", "Số $ đã chi tiêu"], [[r["code"], r["leads"], amt(r["spend"])] for r in d["rows"]], 3, (30, 18, 20))
+    fill(ws, [first, "Số KH tiềm năng", "Số $ đã chi tiêu", *MORE.values()],
+         [[r["code"], r["leads"], amt(r["spend"]), *(r[k] for k in MORE)] for r in d["rows"]], 3, (30, 18, 20, 14, 20, 14, 14))
     n = len(d["rows"]) + 2
-    for j, v in enumerate(["Tổng", d["total"]["leads"], amt(d["total"]["spend"])], 1):
+    for j, v in enumerate(["Tổng", d["total"]["leads"], amt(d["total"]["spend"]), *(d["total"][k] for k in MORE)], 1):
         c = ws.cell(row=n, column=j, value=v)
         c.font, c.alignment, c.border = Font(bold=True), Alignment(horizontal="center"), border
     ws.cell(row=n, column=3).number_format = fmt
     vn = "/".join(reversed(d["since"].split("-"))), "/".join(reversed(d["until"].split("-")))
     ws.cell(row=n + 2, column=1, value=f"Số liệu ngày {vn[0]}" + (f" đến {vn[1]}" if vn[0] != vn[1] else "") + f", lấy lúc {d['at']}")
     ws2 = wb.create_sheet("Chi tiet")
-    fill(ws2, [first, "Chiến dịch", "Tài khoản QC", "Số KH tiềm năng", "Số $ đã chi tiêu"],
-         [[r["code"], r["campaign"], r["account"], r["leads"], amt(r["spend"])] for r in d["detail"]], 5, (26, 60, 30, 18, 20), center=False)
+    fill(ws2, [first, "Chiến dịch", "Tài khoản QC", "Số KH tiềm năng", "Số $ đã chi tiêu", *MORE.values()],
+         [[r["code"], r["campaign"], r["account"], r["leads"], amt(r["spend"]), *(r[k] for k in MORE)] for r in d["detail"]],
+         5, (26, 60, 30, 18, 20, 14, 20, 14, 14), center=False)
     out = io.BytesIO()
     wb.save(out)
     span = d["since"] + (f"_den_{d['until']}" if d["until"] != d["since"] else "")

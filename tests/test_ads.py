@@ -319,8 +319,8 @@ class TestExtraMetrics(unittest.TestCase):
 MSG = "onsite_conversion.messaging_conversation_started_7d"
 
 
-def _ad(camp, spend, adset="", ad="", **acts):
-    return {"campaign_id": camp, "campaign_name": camp, "adset_name": adset, "ad_id": ad, "ad_name": ad, "spend": str(spend),
+def _ad(camp, spend, adset="", ad="", out=0, **acts):
+    return {"outbound_clicks": [{"action_type": "outbound_click", "value": str(out)}], "campaign_id": camp, "campaign_name": camp, "adset_name": adset, "ad_id": ad, "ad_name": ad, "spend": str(spend),
             "actions": [{"action_type": {"msg": MSG, "reg": "offsite_conversion.fb_pixel_complete_registration", "lead": "lead"}[k], "value": str(v)}
                         for k, v in acts.items()]}
 
@@ -333,7 +333,7 @@ class TestReport(unittest.TestCase):
             self.assertEqual(codes(name), want, name)
         self.assertEqual(label({"campaign_name": "Chiến dịch mới", "adset_name": "nhóm", "ad_name": "TDC15"}), ("TDC15", True))
         self.assertEqual(label({"campaign_name": "TDC05 + TT04", "adset_name": "TT04 nữ"}), ("TT04", True))
-        self.assertEqual(label({"campaign_name": "TDC05 Landing Page"}), ("TDC05 landingpage", True))
+        self.assertEqual(label({"campaign_name": "TDC05 Landing Page"}, True), ("TDC05 landingpage", True))
 
     def test_groups_picked_by_hand(self):
         from scout.ads import report
@@ -349,7 +349,7 @@ class TestReport(unittest.TestCase):
                 unittest.mock.patch.object(ads, "load", lambda: {"groups": gs}):
             d = report.build([{"id": "act_1", "name": "TK"}], "2026-12-25", "2026-12-25", by="group")
             self.assertEqual([(r["code"], r["leads"], r["spend"]) for r in d["rows"]], [("Túi du lịch", 3, 150), ("Chữ", 1, 30)])
-            self.assertEqual((d["rest"], d["total"]), ({"camps": 1, "leads": 1, "spend": 7}, {"leads": 4, "spend": 180}))
+            self.assertEqual((d["rest"], d["total"]["leads"], d["total"]["spend"]), ({"camps": 1, "leads": 1, "spend": 7}, 4, 180))
             self.assertIn("qc_theo_nhom_", report.export_xlsx()[1])
         with unittest.mock.patch.object(ads, "load", lambda: {}), self.assertRaisesRegex(ValueError, "Chưa có nhóm"):
             report.build([{"id": "act_1"}], "2026-12-25", "2026-12-25", by="group")
@@ -361,7 +361,7 @@ class TestReport(unittest.TestCase):
         from scout.ads import report
         seen = {}
         data = [_ad("TT01 a", 100000, msg=5), _ad("TT01 b", 57640, msg=4), _ad("TDC05 mess", 1000, msg=1, lead=9),
-                _ad("TDC05 landingpage", 156946, reg=33, msg=1), _ad("=1+1", 500), _ad("TT09", 0)]
+                _ad("TDC05-Doanh số", 156946, out=33, reg=2), _ad("=1+1", 500), _ad("TT09", 0)]
 
         def t(method, url, params=None, data_=None, headers=None, timeout=120, opener=None, **kw):
             seen.update(params or {})
@@ -374,15 +374,17 @@ class TestReport(unittest.TestCase):
             d = report.build(acc, "2026-12-25", "2026-12-25")
             self.assertEqual([(r["code"], r["leads"], r["spend"]) for r in d["rows"]],
                              [("TT01", 9, 157640), ("TDC05 landingpage", 33, 156946), ("TDC05", 1, 1000), ("=1+1", 0, 500)])
-            self.assertEqual(d["total"], {"leads": 43, "spend": 316086})
+            self.assertEqual(d["total"], {"leads": 43, "spend": 316086, "messages": 10, "clicks": 33, "regs": 11, "purchases": 0})
+            self.assertEqual(d["rows"][1]["regs"], 2)                        # đăng ký để cột riêng, không lẫn với lượt nhấp
             self.assertEqual(json.loads(seen["time_range"]), {"since": "2026-12-25", "until": "2026-12-25"})
             raw, fn = report.export_xlsx()
             self.assertIn("2026-12-25_luc_", fn)
             wb = load_workbook(io.BytesIO(raw))
             rows = list(wb["Theo ma SP"].iter_rows(values_only=True))
-            self.assertEqual(rows[:2], [("Mã sản phẩm", "Số KH tiềm năng", "Số $ đã chi tiêu"), ("TT01", 9, 157640)])
+            self.assertEqual(rows[:2], [("Mã sản phẩm", "Số KH tiềm năng", "Số $ đã chi tiêu", "Tin nhắn", "Nhấp ra trang đích", "Đăng ký", "Lượt mua"),
+                                        ("TT01", 9, 157640, 9, 0, 0, 0)])
             self.assertEqual(wb["Theo ma SP"]["A5"].data_type, "s")          # tên chiến dịch không thành công thức
-            self.assertEqual(rows[5], ("Tổng", 43, 316086))
+            self.assertEqual(rows[5], ("Tổng", 43, 316086, 10, 33, 11, 0))
             self.assertEqual(report.build(acc, "2026-12-25", "2026-12-25", "leads")["rows"][2]["leads"], 9)
             with self.assertRaises(ValueError):
                 report.build(acc + [{"id": "act_78", "currency": "USD"}], "2026-12-25", "2026-12-25")

@@ -700,3 +700,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.134 – Báo cáo quảng cáo theo nhóm tự đặt
 - Tab Chiến dịch: tick chọn các camp → **🗂 Đặt tên nhóm**. Bấm vào nhóm rồi tick camp → **Bỏ khỏi nhóm**.
 - **📊 Báo cáo KH + chi tiêu**: mỗi nhóm một dòng (hoặc theo mã sản phẩm như trước), báo rõ còn bao nhiêu camp chưa vào nhóm.
+
+## v1.3.135 – Báo cáo quảng cáo: landing page đếm theo lượt nhấp
+- Camp dẫn ra trang đích: KH tiềm năng = **lượt nhấp ra trang đích** (tự nhận ra kể cả khi tên camp không có chữ landing). Camp tin nhắn vẫn đếm tin nhắn.
+- Thêm các cột xem kèm: Tin nhắn, Nhấp ra trang đích, **Đăng ký**, Lượt mua. Nút Chép vẫn chỉ chép 3 cột đầu.
