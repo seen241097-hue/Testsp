@@ -88,6 +88,9 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   last customer message date, Excel export. Tokens (account or per-page) encrypted in `pancake.json`, never in the exported config. Tag ids differ
   per Page → match by name. API facts come from other open-source clients (official docs host was unreachable); not yet run with a real token.
   No bulk sending: Facebook forbids promotional messages outside 24 hours.
+  v1.3.136 "Câu trả lời nhanh": reads page settings with the account token → `pancake_tra_loi_nhanh.json` (quick replies + tag names). Field name is a guess
+  (`find_quick`); if a Page has none, the file lists the setting names only. Goal (owner, 25/12/2026): AI agent answering all Pages through Pancake –
+  step 1 draft + staff sends, 2 auto on 1–2 test Pages, 3 all Pages. Owner will write the staff workflow first.
 - Shopee (v1.3.124, `scout/shopee.py` logic + `scout/shopee_ui.py` HTML/JS spliced into `PAGE`, perm `shopee`): merges the owner's Claude skills. Works only on
   files the seller exports (column guess → user confirms mapping), stores `shopee.json` locally, never touches Shopee. Listing export fills the shop's own
   mass-upload template by hidden row-1 keys (`ps_*`), data from row 7. Images come from the Muse studio. File layouts other than that template are assumed from

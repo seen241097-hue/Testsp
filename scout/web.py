@@ -672,6 +672,10 @@ class Handler(BaseHTTPRequestHandler):
             from .util import now_vn
             return self._send(200, pancake.export_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                               filename=f"khach_pancake_{now_vn():%Y%m%d_%H%M}.xlsx")
+        if self.path == "/api/pancake/quick_export":
+            from . import pancake
+            return self._send(200, pancake.quick_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                              filename="tra_loi_nhanh_pancake.xlsx")
         if self.path == "/api/adlib":
             return self._send(200, _adlib_payload())
         if self.path == "/api/videos":
@@ -1694,13 +1698,19 @@ class Handler(BaseHTTPRequestHandler):
             r = pancake.add_tokens(body.get("text"), names)
             return self._send(200 if r["added"] else 400, dict(r, error="\n".join(r["errors"]) or "Dán khoá vào ô trước đã"))
         if act == "clear":
-            if pancake.STATE["running"]:
-                return self._send(409, {"error": "Đang lọc, bấm Dừng trước đã"})
+            if pancake.STATE["running"] or pancake.QSTATE["running"]:
+                return self._send(409, {"error": "Đang đọc Pancake, chờ xong hoặc bấm Dừng trước đã"})
             pancake.clear_tokens()
             return self._send(200, {"ok": True})
         if act == "start":
             try:
                 pancake.start(body)
+            except pancake.PancakeError as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(202, {"ok": True})
+        if act == "quick":
+            try:
+                pancake.quick_start(body.get("pages"))
             except pancake.PancakeError as e:
                 return self._send(400, {"error": str(e)})
             return self._send(202, {"ok": True})
@@ -2166,6 +2176,12 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <div class="frow"><button id="pkgo" style="width:auto;margin:0;padding:9px 22px">Lọc khách</button><button id="pkstop" class="ghost hide" style="width:auto;margin:0;padding:9px 16px">Dừng</button>
    <a id="pkxl" class="hide" href="/api/pancake/export" style="font-size:14px">⬇ Tải Excel (đủ danh sách)</a></div>
   <div id="pkmsg" style="margin-top:8px"></div>
+ </section>
+ <section class="card" style="margin-top:16px">
+  <div class="frow" style="margin-top:0"><b>Câu trả lời nhanh</b><button id="pkqgo" class="sm" style="width:auto;margin:0;padding:8px 16px">Lấy từ Pancake</button>
+   <a id="pkqxl" class="hide" href="/api/pancake/quick_export" style="font-size:14px">⬇ Tải Excel</a><span id="pkqst" class="muted" style="font-size:13px"></span></div>
+  <div class="muted" style="font-size:12.5px;margin-top:6px">Lấy câu trả lời nhanh và tên thẻ của các Page đang chọn ở trên để dạy AI trực Page. Chỉ đọc, lưu trên máy này.</div>
+  <div id="pkqrows" style="margin-top:10px;max-height:420px;overflow:auto"></div>
  </section>
  <section class="card" style="margin-top:16px"><div id="pkrep"></div><div id="pkrows" style="margin-top:12px"></div>
   <div class="note" style="margin-top:12px">Facebook chỉ cho Page nhắn quảng cáo trong 24 giờ kể từ tin cuối của khách. Khách cũ hơn thì dùng quảng cáo tin nhắn, hoặc gọi nếu khách đã để lại số và đồng ý nhận tư vấn. Gửi loạt tin cho khách cũ dễ bị khoá Page.</div></section>
@@ -3121,7 +3137,14 @@ async function pkLoad(){let r;try{const x=await fetch("/api/pancake");if(!x.ok)r
     (bad?`<br><span class="LỖI">${bad} Page chưa đọc xong, danh sách còn thiếu. Xem bảng dưới.</span>`:"")+(uns?`<br><span class="muted">${pkN(uns)} hội thoại Pancake không cho biết ngày khách nhắn cuối, app không đưa vào danh sách.</span>`:"")+(r.error?`<br><span class="LỖI">${esc(r.error)}</span>`:"");
   $("pkrep").innerHTML=r.pages.length?`<div class="tbl"><table><tr><th>Page</th><th>Đã đọc</th><th>Lọc được</th><th>Thẻ khớp</th><th>Thẻ loại trừ</th><th>Ghi chú</th></tr>`+r.pages.map(p=>`<tr><td>${esc(p.page)}</td><td>${pkN(p.read)}</td><td><b>${pkN(p.found)}</b></td><td>${esc(p.tags.join(", ")||"–")}</td><td>${esc(p.tags_out.join(", ")||"–")}</td><td>${p.error?`<span class="LỖI">${esc(p.error)}</span>`:esc(p.note)}</td></tr>`).join("")+"</table></div>":"";
   $("pkrows").innerHTML=r.rows.length?(r.total>r.rows.length?`<div class="muted" style="margin-bottom:6px">Hiện ${r.rows.length} khách gần nhất, tải Excel để xem đủ ${pkN(r.total)}.</div>`:"")+`<div class="tbl"><table><tr><th>Khách</th><th>Page</th><th>Số điện thoại</th><th>Nhắn lần cuối</th><th>Thẻ</th><th>Tin cuối</th></tr>`+r.rows.map(x=>`<tr><td><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.name)}</a></td><td>${esc(x.page)}</td><td>${esc(x.phones.join(", "))}</td><td>${esc(x.last)}${x.approx?' <span class="muted">(ước tính)</span>':""}<div class="muted">${x.days} ngày trước</div></td><td>${esc(x.tags.join(", "))}</td><td>${esc(x.snippet)}</td></tr>`).join("")+"</table></div>":"";
-  if(r.running&&!PK.timer)PK.timer=setInterval(pkLoad,2000);if(!r.running){clearInterval(PK.timer);PK.timer=null}}
+  pkQuick(r.quick);const busy=r.running||r.quick.running;if(busy&&!PK.timer)PK.timer=setInterval(pkLoad,2000);if(!busy){clearInterval(PK.timer);PK.timer=null}}
+function pkQuick(q){$("pkqgo").disabled=q.running;$("pkqgo").textContent=q.running?"Đang lấy…":"Lấy từ Pancake";$("pkqxl").classList.toggle("hide",q.running||!q.at);
+  const bad=q.pages.filter(p=>p.error).length,none=q.pages.filter(p=>!p.error&&!p.count).length;
+  $("pkqst").innerHTML=q.error?`<span class="LỖI">${esc(q.error)}</span>`:q.at?`${pkN(q.items.length)} câu từ ${q.pages.length} Page · lấy lúc ${esc(q.at)}`+(none?` · ${none} Page không thấy câu nào`:"")+(bad?` · <span class="LỖI">${bad} Page lỗi: ${esc(q.pages.find(p=>p.error).error)}</span>`:""):"";
+  const k=q.at+q.items.length;if(PK.qk===k)return;PK.qk=k;
+  $("pkqrows").innerHTML=q.items.length?`<div class="tbl"><table><tr><th>Tên / phím tắt</th><th>Nội dung</th><th>Page</th></tr>`+q.items.map(x=>`<tr><td>${esc(x.shortcut||"–")}</td><td style="white-space:pre-wrap">${esc(x.text)}${x.photos?`<div class="muted">🖼 ${x.photos} ảnh</div>`:""}</td><td title="${esc(x.pages.join(", "))}">${x.pages.length>1?x.pages.length+" Page":esc(x.pages[0])}</td></tr>`).join("")+"</table></div>":""}
+$("pkqgo").onclick=async()=>{const pages=(PK.r?PK.r.saved:[]).filter(p=>!PK.off.has(p.id)).map(p=>p.id);$("pkqgo").disabled=true;
+  const r=await post("/api/pancake/quick",{pages});if(!r.ok){$("pkqgo").disabled=false;alert((await r.json()).error);return}pkLoad()};
 function pkPages(){const s=PK.r.saved,k=s.map(p=>p.id).join()+[...PK.off].join();$("pkpsum").textContent=`Page: chọn ${s.filter(p=>!PK.off.has(p.id)).length}/${s.length}`;if(k===PK.k)return;PK.k=k;
   $("pkpages").innerHTML=s.map(p=>`<label class="chk" style="display:block"><input type="checkbox" data-id="${esc(p.id)}" ${PK.off.has(p.id)?"":"checked"}> ${esc(p.name)}</label>`).join("")}
 $("pkpages").addEventListener("change",e=>{const i=e.target.dataset.id;if(!i)return;e.target.checked?PK.off.delete(i):PK.off.add(i);pkPages()});

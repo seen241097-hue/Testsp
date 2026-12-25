@@ -704,3 +704,6 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.135 – Báo cáo quảng cáo: landing page đếm theo lượt nhấp
 - Camp dẫn ra trang đích: KH tiềm năng = **lượt nhấp ra trang đích** (tự nhận ra kể cả khi tên camp không có chữ landing). Camp tin nhắn vẫn đếm tin nhắn.
 - Thêm các cột xem kèm: Tin nhắn, Nhấp ra trang đích, **Đăng ký**, Lượt mua. Nút Chép vẫn chỉ chép 3 cột đầu.
+
+## v1.3.136 – Lấy câu trả lời nhanh từ Pancake
+- Mục **🥞 Khách Pancake → Câu trả lời nhanh → Lấy từ Pancake**: đọc câu trả lời nhanh và tên thẻ của các Page đang chọn, gộp câu trùng nhau, tải Excel. Cần khoá tài khoản Pancake (Access token). Chỉ đọc.

@@ -52,6 +52,7 @@ class FakePancake:
         self.filter_tags = True
         self.tag_500 = False
         self.fail = {}
+        self.settings = {}
         self.calls = []
 
     def urlopen(self, req, timeout=0):
@@ -73,7 +74,7 @@ class FakePancake:
         if what == "tags":
             return self._r({"tags": self.tags[pid]})
         if what == "settings":
-            return self._r({"settings": {"tags": self.tags[pid]}})
+            return self._r({"settings": {"tags": self.tags[pid], **self.settings.get(pid, {})}})
         tag = q.get("tags")
         if not public:                                  # API web: tags phải là JSON ("ALL" hoặc [mã số]), sai kiểu → 500 như thật
             try:
@@ -196,6 +197,33 @@ class TestPancake(Base):
         self.assertEqual(wb["Khach"]["D2"].value, "2026-12-01 10:00")
         self.assertEqual(wb["Theo Page"]["C2"].value, 1)
 
+    def test_quick_replies(self):
+        with self.assertRaisesRegex(pk.PancakeError, "khoá tài khoản"):
+            pk.quick_start(["P1"])
+        pk.add_tokens(ACC)
+        same = {"shortcut": "gia", "message": "Dạ túi <b>279k</b><br>ship 30k &amp; đổi trả"}
+        self.api.settings = {"P1": {"quick_replies": [same, {"title": "=anh", "messages": [{"message": "Mẫu đây ạ", "photos": [{"url": "x"}, {"url": "y"}]}]}],
+                                    "secret_token": "KHONG_LUU"}, "P2": {"quick_replies": [same]}}
+        pk.quick_start(["P1", "P2"])
+        self.assertTrue(wait(lambda: not pk.QSTATE["running"]))
+        d = pk.quick()
+        self.assertEqual(d["items"], [{"shortcut": "gia", "text": "Dạ túi 279k\nship 30k & đổi trả", "photos": 0, "pages": ["Page P1", "Page P2"]},
+                                      {"shortcut": "=anh", "text": "Mẫu đây ạ", "photos": 2, "pages": ["Page P1"]}])
+        self.assertIn("Chưa chốt đơn", d["pages"][0]["tags"])
+        self.assertNotIn("KHONG_LUU", pk._quick_file().read_text(encoding="utf-8"))
+        self.assertTrue(all(m == "GET" for m, _, _ in self.api.calls))                                       # chỉ đọc
+        from openpyxl import load_workbook
+        c = load_workbook(io.BytesIO(pk.quick_xlsx()))["Tra loi nhanh"]["A3"]
+        self.assertEqual((c.value, c.data_type), ("=anh", "s"))
+        self.api.settings = {"P1": {"la_lung": 1}}                                                             # không thấy → ghi tên mục để dò
+        self.api.fail = {"P2": 404}
+        pk.quick_start(["P1", "P2"])
+        self.assertTrue(wait(lambda: not pk.QSTATE["running"]))
+        p1, p2 = pk.quick()["pages"]
+        self.assertEqual((p1["count"], "la_lung" in p1["fields"], p2["error"]), (0, True, "Pancake báo lỗi 404"))
+        pk.clear_tokens()
+        self.assertEqual(pk.quick()["items"], [])
+
     def test_api_and_permission(self):
         self.assertEqual(auth.perm_for("/api/pancake/start"), "inbox")
         srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
@@ -220,6 +248,9 @@ class TestPancake(Base):
         self.assertTrue(wait(lambda: not pk.STATE["running"]))
         self.assertEqual(json.loads(call("/api/pancake")[1])["total"], 2)
         self.assertEqual(call("/api/pancake/export")[1][:2], b"PK")
+        self.assertEqual(call("/api/pancake/quick", {"pages": ["P1"]})[0], 202)
+        self.assertTrue(wait(lambda: not pk.QSTATE["running"]))
+        self.assertEqual(call("/api/pancake/quick_export")[1][:2], b"PK")
         self.assertEqual(call("/api/pancake/clear", {})[0], 200)
         self.assertEqual(json.loads(call("/api/pancake")[1])["saved"], [])
 

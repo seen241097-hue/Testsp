@@ -10,6 +10,7 @@ cấu hình xuất cho nhân viên. Danh sách khách chỉ giữ trong bộ nh�
 from __future__ import annotations
 
 import base64
+import html
 import http.client
 import io
 import json
@@ -175,6 +176,7 @@ def add_tokens(text: str, names: dict | None = None) -> dict:
 def clear_tokens():
     with LOCK:
         _file().unlink(missing_ok=True)
+        _quick_file().unlink(missing_ok=True)
         STATE.update(rows=[], pages=[], done_at="", query=None)
 
 
@@ -400,25 +402,163 @@ def public(limit: int = 300) -> dict:
     with LOCK:
         st = dict(STATE, rows=STATE["rows"][:limit], total=len(STATE["rows"]),
                   with_phone=sum(1 for r in STATE["rows"] if r["phones"]))
+    st["quick"] = {**quick(), **QSTATE}
     st["saved"] = [{"id": k, "name": v.get("name") or k} for k, v in sorted(d["pages"].items(), key=lambda x: norm(x[1].get("name")))]
     return st
 
 
+# ------------------------------------------------------------ câu trả lời nhanh + thẻ (cho AI trực Page)
+QUICK_KEY = re.compile(r"quick|repl|shortcut|template|sample", re.I)
+QSTATE = {"running": False, "error": ""}
+
+
+def _text_of(v, depth: int = 0) -> str:
+    """Nội dung chữ của 1 câu mẫu, dù Pancake để thẳng chữ hay lồng nhiều tin."""
+    if isinstance(v, str):
+        v = re.sub(r"(?i)<br\s*/?>|</(p|div)>", "\n", v)
+        return html.unescape(re.sub(r"<[^>]+>", "", v)).strip()
+    if depth > 4:
+        return ""
+    if isinstance(v, list):
+        return "\n".join(t for t in (_text_of(x, depth + 1) for x in v) if t)
+    if isinstance(v, dict):
+        for k in ("message", "messages", "text", "content", "contents", "body", "value"):
+            t = _text_of(v.get(k), depth + 1)
+            if t:
+                return t
+    return ""
+
+
+def _count_photos(v, depth: int = 0) -> int:
+    if depth > 5:
+        return 0
+    if isinstance(v, list):
+        return sum(_count_photos(x, depth + 1) for x in v)
+    if isinstance(v, dict):
+        return sum(len(x) if k in ("photos", "images", "attachments", "files") and isinstance(x, list) else _count_photos(x, depth + 1)
+                   for k, x in v.items())
+    return 0
+
+
+def find_quick(settings: dict) -> list[dict]:
+    """Câu trả lời nhanh trong phần cài đặt Page. Tài liệu Pancake không ghi tên trường nên dò theo tên."""
+    out = []
+    for key, v in settings.items():
+        if not QUICK_KEY.search(str(key)):
+            continue
+        for x in v if isinstance(v, list) else v.values() if isinstance(v, dict) else []:
+            if not isinstance(x, dict):
+                continue
+            text, photos = _text_of(x), _count_photos(x)
+            if text or photos:
+                name = next((str(x[k]) for k in ("shortcut", "short_cut", "title", "name", "key") if isinstance(x.get(k), (str, int))), "")
+                out.append({"shortcut": name.strip()[:200], "text": text[:5000], "photos": photos})
+    return out
+
+
+def _quick_file():
+    return data_dir() / "pancake_tra_loi_nhanh.json"
+
+
+def quick() -> dict:
+    try:
+        d = json.loads(_quick_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    return {"at": d.get("at") or "", "items": d.get("items") or [], "pages": d.get("pages") or []}
+
+
+def quick_start(pages) -> None:
+    d = _load()
+    want = {str(x) for x in pages or []}
+    jobs = [(k, v.get("name") or k) for k, v in d["pages"].items() if k in want]
+    if not d["account"]:
+        raise PancakeError("Cần khoá tài khoản Pancake (Cài đặt tài khoản → Access token). Khoá riêng từng Page không đọc được câu trả lời nhanh")
+    if not jobs:
+        raise PancakeError("Chọn ít nhất 1 Page")
+    try:
+        auth = {"account": unprotect(d["account"])}
+    except (OSError, ValueError):
+        raise PancakeError("Không mở được khoá Pancake đã lưu trên máy này – bấm Xoá khoá rồi dán lại") from None
+    with LOCK:
+        if QSTATE["running"]:
+            raise PancakeError("Đang lấy, chờ xong đã")
+        QSTATE.update(running=True, error="")
+    threading.Thread(target=_quick_run, args=(jobs, auth), daemon=True, name="pancake-quick").start()
+
+
+def _quick_run(jobs: list, auth: dict):
+    def one(job):
+        pid, name = job
+        st = {"page_id": pid, "page": name, "count": 0, "tags": [], "error": "", "fields": []}
+        try:
+            cfg = _call(pid, auth, "settings").get("settings")
+            if not isinstance(cfg, dict):
+                raise PancakeError("Pancake không trả phần cài đặt của Page")
+            got = find_quick(cfg)
+            st["count"] = len(got)
+            st["tags"] = [str(t.get("text") or t.get("name") or "").strip() for t in cfg.get("tags") or [] if isinstance(t, dict)]
+            if not got:                                         # chỉ ghi TÊN mục, không ghi nội dung (có thể chứa thông tin riêng)
+                st["fields"] = sorted(str(k) for k in cfg)[:200]
+            return st, got
+        except PancakeError as e:
+            st["error"] = str(e)
+        except Exception as e:  # noqa: BLE001 – 1 Page dữ liệu lạ không làm hỏng Page khác
+            st["error"] = f"dữ liệu lạ ({type(e).__name__})"
+        return st, []
+
+    err = ""
+    try:
+        with ThreadPoolExecutor(WORKERS) as ex:
+            res = list(ex.map(one, jobs))
+        box: dict = {}
+        for st, got in res:
+            for x in got:                                       # câu giống hệt nhau ở nhiều Page → gộp 1 dòng
+                it = box.setdefault((x["shortcut"], x["text"], x["photos"]), {**x, "pages": []})
+                if st["page"] not in it["pages"]:
+                    it["pages"].append(st["page"])
+        if any(not st["error"] for st, _ in res):
+            tmp = _quick_file().with_suffix(".tmp")
+            tmp.write_text(json.dumps({"at": fmt_vn(now_vn()), "items": sorted(box.values(), key=lambda x: (-len(x["pages"]), norm(x["shortcut"]))),
+                                       "pages": [st for st, _ in res]}, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(_quick_file())
+        else:
+            err = f"Không đọc được Page nào: {res[0][0]['error']}"
+    except Exception as e:  # noqa: BLE001
+        err = f"Lỗi khi lấy: {type(e).__name__}"
+    finally:
+        with LOCK:
+            QSTATE.update(running=False, error=err)
+
+
+def quick_xlsx() -> bytes:
+    d = quick()
+    return _book([("Tra loi nhanh", ["Tên / phím tắt", "Nội dung", "Số ảnh", "Số Page", "Page"],
+                   [[x["shortcut"], x["text"], x["photos"], len(x["pages"]), ", ".join(x["pages"])] for x in d["items"]], (26, 90, 10, 10, 60)),
+                  ("Theo Page", ["Page", "Số câu", "Các thẻ", "Ghi chú"],
+                   [[p["page"], p["count"], ", ".join(p["tags"]), p["error"]] for p in d["pages"]], (34, 10, 90, 50))])
+
+
 def export_xlsx() -> bytes:
-    from openpyxl import Workbook
-    from openpyxl.styles import Font
     with LOCK:
         rows, pages = list(STATE["rows"]), [dict(p) for p in STATE["pages"]]
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Khach"
     head = ["Page", "Khách", "Số điện thoại", "Khách nhắn lần cuối", "Số ngày trước", "Thẻ", "Tin cuối", "Mở trên Pancake"]
-    for sheet, header, data in (
-            (ws, head, [[r["page"], r["name"], ", ".join(r["phones"]), r["last"] + (" (ước tính)" if r["approx"] else ""), r["days"],
-                         ", ".join(r["tags"]), r["snippet"], r["url"]] for r in rows]),
-            (wb.create_sheet("Theo Page"), ["Page", "Đã đọc", "Lọc được", "Không rõ ngày khách nhắn", "Thẻ đã lọc", "Thẻ loại trừ", "Ghi chú"],
-             [[p["page"], p["read"], p["found"], p["unsure"], ", ".join(p["tags"]), ", ".join(p["tags_out"]),
-               ("LỖI: " + p["error"]) if p["error"] else p["note"]] for p in pages])):
+    w = (30, 26, 18, 24, 14, 30, 60, 50)
+    return _book([
+        ("Khach", head, [[r["page"], r["name"], ", ".join(r["phones"]), r["last"] + (" (ước tính)" if r["approx"] else ""), r["days"],
+                          ", ".join(r["tags"]), r["snippet"], r["url"]] for r in rows], w),
+        ("Theo Page", ["Page", "Đã đọc", "Lọc được", "Không rõ ngày khách nhắn", "Thẻ đã lọc", "Thẻ loại trừ", "Ghi chú"],
+         [[p["page"], p["read"], p["found"], p["unsure"], ", ".join(p["tags"]), ", ".join(p["tags_out"]),
+           ("LỖI: " + p["error"]) if p["error"] else p["note"]] for p in pages], w)])
+
+
+def _book(sheets: list) -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    wb = Workbook()
+    wb.remove(wb.active)
+    for title, header, data, widths in sheets:
+        sheet = wb.create_sheet(title)
         for r_i, vals in enumerate([header, *data], 1):
             for c_i, v in enumerate(vals, 1):
                 c = sheet.cell(row=r_i, column=c_i)
@@ -430,7 +570,7 @@ def export_xlsx() -> bytes:
         for c in sheet[1]:
             c.font = Font(bold=True)
         sheet.freeze_panes = "A2"
-        for col, w in zip("ABCDEFGH", (30, 26, 18, 24, 14, 30, 60, 50)):
+        for col, w in zip("ABCDEFGH", widths):
             sheet.column_dimensions[col].width = w
     out = io.BytesIO()
     wb.save(out)
