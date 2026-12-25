@@ -696,3 +696,7 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Nút **📊 Báo cáo theo mã SP**: mỗi mã một dòng gồm **số KH tiềm năng** và **số tiền đã chi**, theo ngày đã chọn, lấy đúng lúc bấm.
 - Tải Excel (có thêm trang chi tiết từng chiến dịch) hoặc chép để dán thẳng vào Google Sheets.
 - Mã lấy từ tên chiến dịch (TT01, TDC08…); chiến dịch landing page tách thành dòng riêng.
+
+## v1.3.134 – Báo cáo quảng cáo theo nhóm tự đặt
+- Tab Chiến dịch: tick chọn các camp → **🗂 Đặt tên nhóm**. Bấm vào nhóm rồi tick camp → **Bỏ khỏi nhóm**.
+- **📊 Báo cáo KH + chi tiêu**: mỗi nhóm một dòng (hoặc theo mã sản phẩm như trước), báo rõ còn bao nhiêu camp chưa vào nhóm.

@@ -1,4 +1,4 @@
-"""Báo cáo quảng cáo gộp theo MÃ SẢN PHẨM (TT01, TDC08…): số khách tiềm năng + số tiền đã chi trong khoảng ngày đã chọn.
+"""Báo cáo quảng cáo gộp theo MÃ SẢN PHẨM (TT01, TDC08…) hoặc theo NHÓM người dùng tự đặt: số khách tiềm năng + số tiền đã chi trong khoảng ngày đã chọn.
 
 Chỉ đọc số liệu. Mã lấy từ tên chiến dịch; tên chiến dịch không có mã (hoặc có nhiều mã) thì lấy từ tên nhóm QC, rồi tên QC.
 """
@@ -53,7 +53,16 @@ def potential(row: dict, metric: str) -> int:
     return (lead or msg) if land else (msg or lead)
 
 
-def build(accounts: list[dict], since: str, until: str, metric: str = "auto") -> dict:
+def group_of(row: dict, groups: list[dict]) -> str:
+    """Mỗi chiến dịch chỉ tính vào 1 nhóm: nhóm được tick chọn trước, rồi nhóm theo chữ trong tên."""
+    for g in groups:
+        if str(row.get("campaign_id") or "") in (g.get("ids") or []):
+            return g["name"]
+    r = {"campaign_name": row.get("campaign_name")}
+    return next((g["name"] for g in groups if ads._match(r, g.get("kw") or [])), "")
+
+
+def build(accounts: list[dict], since: str, until: str, metric: str = "auto", by: str = "code") -> dict:
     """accounts: [{id, name, currency}]"""
     d0, d1 = sorted((date.fromisoformat(since), date.fromisoformat(until)))
     if (d1 - d0).days > 92:
@@ -64,7 +73,12 @@ def build(accounts: list[dict], since: str, until: str, metric: str = "auto") ->
     if len(cur) > 1:
         raise ValueError("Các tài khoản dùng loại tiền khác nhau (" + ", ".join(sorted(cur)) + ") nên không cộng chung được, chọn từng tài khoản")
     metric = metric if metric in METRICS else "auto"
+    by = by if by in ("code", "group") else "code"
+    mine = ads.load().get("groups") or [] if by == "group" else []
+    if by == "group" and not mine:
+        raise ValueError("Chưa có nhóm nào. Ở tab Chiến dịch, tick chọn các camp rồi bấm \"Đặt tên nhóm\"")
     groups: dict[str, dict] = {}
+    rest = {"camps": set(), "leads": 0, "spend": 0.0}          # camp chưa vào nhóm nào
     detail: dict[tuple, dict] = {}
     stale = []
     for a in accounts:
@@ -75,7 +89,12 @@ def build(accounts: list[dict], since: str, until: str, metric: str = "auto") ->
             n = potential(r, metric)
             if not n and not r["spend"]:
                 continue
-            name, ok = label(r)
+            name, ok = (group_of(r, mine), True) if by == "group" else label(r)
+            if not name:
+                rest["camps"].add((a["id"], r.get("campaign_id")))
+                rest["leads"] += n
+                rest["spend"] += r["spend"]
+                continue
             for box, key, base in ((groups, name, {"code": name, "ok": ok}),
                                    (detail, (a["id"], r.get("campaign_id"), name),
                                     {"code": name, "campaign": r.get("campaign_name") or "", "account": a.get("name") or a["id"]})):
@@ -87,7 +106,7 @@ def build(accounts: list[dict], since: str, until: str, metric: str = "auto") ->
         return not x.get("ok", True), -x["spend"], x["code"]
     rows = sorted(groups.values(), key=order)
     out = {"rows": rows, "detail": sorted(detail.values(), key=lambda x: (x["code"], -x["spend"])), "since": d0.isoformat(),
-           "until": d1.isoformat(), "metric": metric, "currency": cur.pop(), "at": f"{now_vn():%H:%M %d/%m/%Y}", "stale": stale,
+           "until": d1.isoformat(), "metric": metric, "by": by, "rest": {**rest, "camps": len(rest["camps"])}, "currency": cur.pop(), "at": f"{now_vn():%H:%M %d/%m/%Y}", "stale": stale,
            "accounts": [a.get("name") or a["id"] for a in accounts],
            "total": {"leads": sum(r["leads"] for r in rows), "spend": sum(r["spend"] for r in rows)}}
     STATE["last"] = out
@@ -101,8 +120,9 @@ def export_xlsx() -> tuple[bytes, str]:
     if not d:
         raise ValueError("Bấm Xem báo cáo trước rồi mới tải file")
     wb = Workbook()
+    first = "Nhóm" if d["by"] == "group" else "Mã sản phẩm"
     ws = wb.active
-    ws.title = "Theo ma SP"
+    ws.title = "Theo nhom" if d["by"] == "group" else "Theo ma SP"
     fmt = '#,##0" đ"' if d["currency"] == "VND" else "#,##0.00"
     side = Side(style="thin", color="999999")
     border = Border(left=side, right=side, top=side, bottom=side)
@@ -127,7 +147,7 @@ def export_xlsx() -> tuple[bytes, str]:
 
     def amt(v):
         return round(v) if d["currency"] == "VND" else round(v, 2)
-    fill(ws, ["Mã sản phẩm", "Số KH tiềm năng", "Số $ đã chi tiêu"], [[r["code"], r["leads"], amt(r["spend"])] for r in d["rows"]], 3, (30, 18, 20))
+    fill(ws, [first, "Số KH tiềm năng", "Số $ đã chi tiêu"], [[r["code"], r["leads"], amt(r["spend"])] for r in d["rows"]], 3, (30, 18, 20))
     n = len(d["rows"]) + 2
     for j, v in enumerate(["Tổng", d["total"]["leads"], amt(d["total"]["spend"])], 1):
         c = ws.cell(row=n, column=j, value=v)
@@ -136,9 +156,9 @@ def export_xlsx() -> tuple[bytes, str]:
     vn = "/".join(reversed(d["since"].split("-"))), "/".join(reversed(d["until"].split("-")))
     ws.cell(row=n + 2, column=1, value=f"Số liệu ngày {vn[0]}" + (f" đến {vn[1]}" if vn[0] != vn[1] else "") + f", lấy lúc {d['at']}")
     ws2 = wb.create_sheet("Chi tiet")
-    fill(ws2, ["Mã sản phẩm", "Chiến dịch", "Tài khoản QC", "Số KH tiềm năng", "Số $ đã chi tiêu"],
+    fill(ws2, [first, "Chiến dịch", "Tài khoản QC", "Số KH tiềm năng", "Số $ đã chi tiêu"],
          [[r["code"], r["campaign"], r["account"], r["leads"], amt(r["spend"])] for r in d["detail"]], 5, (26, 60, 30, 18, 20), center=False)
     out = io.BytesIO()
     wb.save(out)
     span = d["since"] + (f"_den_{d['until']}" if d["until"] != d["since"] else "")
-    return out.getvalue(), f"qc_theo_ma_{span}_luc_{now_vn():%Hh%M}.xlsx"
+    return out.getvalue(), f"qc_theo_{'nhom' if d['by'] == 'group' else 'ma'}_{span}_luc_{now_vn():%Hh%M}.xlsx"

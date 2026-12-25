@@ -335,6 +335,26 @@ class TestReport(unittest.TestCase):
         self.assertEqual(label({"campaign_name": "TDC05 + TT04", "adset_name": "TT04 nữ"}), ("TT04", True))
         self.assertEqual(label({"campaign_name": "TDC05 Landing Page"}), ("TDC05 landingpage", True))
 
+    def test_groups_picked_by_hand(self):
+        from scout.ads import report
+        gs = ads.clean_groups([{"name": "Túi du lịch", "ids": ["C1", "C2", "C1"]}, {"name": "Chữ", "kw": ["balo"], "cols": ["spend"]},
+                               {"name": "Trùng", "ids": ["C2"]}, {"name": "", "ids": ["C9"]}, {"name": "Rỗng"}])
+        self.assertEqual(gs, [{"name": "Túi du lịch", "kw": [], "ids": ["C1", "C2"]}, {"name": "Chữ", "kw": ["balo"], "cols": ["spend"]}])
+        self.assertTrue(ads.in_group({"id": "C1", "name": "x"}, gs[0]))                          # dòng chiến dịch
+        self.assertTrue(ads.in_group({"id": "A5", "campaign_id": "C2", "name": "x"}, gs[0]))     # QC nằm trong chiến dịch đó
+        self.assertFalse(ads.in_group({"id": "C3", "name": "x"}, gs[0]))
+        rows = [{**_ad("balo C1", 100, msg=2), "campaign_id": "C1"}, {**_ad("b", 50, msg=1), "campaign_id": "C2"},
+                {**_ad("Balo nam", 30, msg=1), "campaign_id": "C3"}, {**_ad("khác", 7, msg=1), "campaign_id": "C4"}]
+        with unittest.mock.patch.object(ads, "ad_rows", lambda *a: ([{**r, **ads_api.parse_insights(r)} for r in rows], "")), \
+                unittest.mock.patch.object(ads, "load", lambda: {"groups": gs}):
+            d = report.build([{"id": "act_1", "name": "TK"}], "2026-12-25", "2026-12-25", by="group")
+            self.assertEqual([(r["code"], r["leads"], r["spend"]) for r in d["rows"]], [("Túi du lịch", 3, 150), ("Chữ", 1, 30)])
+            self.assertEqual((d["rest"], d["total"]), ({"camps": 1, "leads": 1, "spend": 7}, {"leads": 4, "spend": 180}))
+            self.assertIn("qc_theo_nhom_", report.export_xlsx()[1])
+        with unittest.mock.patch.object(ads, "load", lambda: {}), self.assertRaisesRegex(ValueError, "Chưa có nhóm"):
+            report.build([{"id": "act_1"}], "2026-12-25", "2026-12-25", by="group")
+        report.STATE["last"] = None
+
     def test_build_and_excel(self):
         import io
         from openpyxl import load_workbook

@@ -1057,7 +1057,8 @@ class Handler(BaseHTTPRequestHandler):
                 from .ads import report
                 accs = [{"id": str(a.get("id")), "name": str(a.get("name") or ""), "currency": str(a.get("currency") or "VND")}
                         for a in (body.get("accounts") or [])[:10] if a.get("id")]
-                return self._send(200, report.build(accs, str(body.get("since")), str(body.get("until")), str(body.get("metric") or "auto")))
+                return self._send(200, report.build(accs, str(body.get("since")), str(body.get("until")), str(body.get("metric") or "auto"),
+                                                    str(body.get("by") or "code")))
             if action == "status_many":
                 res = {}
                 for oid in (body.get("ids") or [])[:200]:
@@ -1121,13 +1122,7 @@ class Handler(BaseHTTPRequestHandler):
                     ads.save(d)
                 return self._send(200, {"ok": True, "cols_default": d["cols_default"]})
             if action == "groups":
-                gs = []
-                for g in (body.get("groups") or [])[:60]:
-                    name = str((g or {}).get("name", "")).strip()[:60]
-                    kw = [str(k).strip()[:80] for k in ((g or {}).get("kw") or []) if str(k).strip()][:20]
-                    cols = [str(c)[:40] for c in ((g or {}).get("cols") or [])][:30]
-                    if name and kw:
-                        gs.append({"name": name, "kw": kw, **({"cols": cols} if cols else {})})
+                gs = ads.clean_groups(body.get("groups"))
                 with ads._lock:
                     d = ads.load()
                     d["groups"] = gs
@@ -2480,7 +2475,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <button class="sm" id="ad_conn" style="width:auto;margin:0;padding:7px 14px">Kết nối / tải lại tài khoản</button>
   <span class="chips" data-g="adp"></span>
   <button class="ghost sm" id="ad_ref" style="width:auto;margin:0 0 0 auto;padding:7px 14px">⟳ Làm mới</button>
-  <button class="sm" id="ad_rep" style="width:auto;margin:0;padding:7px 14px">📊 Báo cáo theo mã SP</button>
+  <button class="sm" id="ad_rep" style="width:auto;margin:0;padding:7px 14px">📊 Báo cáo KH + chi tiêu</button>
   <button class="ghost sm" id="ad_exp" style="width:auto;margin:0;padding:7px 14px">⬇ Xuất Google Sheets</button></div>
   <div class="muted" id="ad_info" style="margin-top:6px">App dùng phiên đăng nhập Facebook trong Acc FB để đọc Trình quản lý quảng cáo – lần đầu mất khoảng 30 giây.</div></div>
  <section id="ad_list" class="adsec">
@@ -2507,6 +2502,8 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
     <span class="flab" style="margin-left:10px">Hẹn lúc</span><input type="datetime-local" id="ad_at" style="width:auto;margin:0">
     <button class="sm" style="width:auto;margin:0;padding:6px 12px" onclick="adSched('on')">⏰ Hẹn bật</button>
     <button class="ghost sm" style="width:auto;margin:0;padding:6px 12px" onclick="adSched('off')">⏰ Hẹn tắt</button>
+    <button class="sm" id="ad_gpick" style="width:auto;margin:0 0 0 10px;padding:6px 12px" onclick="adGrpPick()">🗂 Đặt tên nhóm</button>
+    <button class="ghost sm" id="ad_gout" style="width:auto;margin:0;padding:6px 12px" onclick="adGrpOut()">Bỏ khỏi nhóm</button>
     <button class="ghost sm" style="width:auto;margin:0 0 0 auto;padding:6px 12px" onclick="adSelClear()">Bỏ chọn</button></div>
    <div class="tbl"><table><thead><tr id="ad_head"><th style="width:34px"><input type="checkbox" id="ad_all" title="Chọn tất cả mục đang hiện"></th><th style="width:54px">Bật</th><th>Tên</th><th>Trạng thái</th></tr></thead><tbody id="ad_rows"><tr><td colspan="14" class="muted" style="text-align:center;padding:30px">Chọn tài khoản quảng cáo.</td></tr></tbody></table></div></div>
   <div class="card" id="ad_schcard"><h3 style="margin:0 0 6px">⏰ Lịch hẹn bật / tắt</h3>
@@ -4100,12 +4097,23 @@ window.adWin=i=>{if(i===A.w)return;winSave();A.sel.clear();A.cache[A.w]={k:A.act
 window.adWinClose=i=>{const n=winN();if(n<=1)return;try{localStorage.removeItem(winKey(i))}catch(e){}delete A.cache[i];winSetN(n-1);if(A.w>=n-1)adWin(n-2);renderWins()};
 $("ad_wadd").onclick=()=>{const n=winN();if(n>=5)return;winSetN(n+1);winPut(n,{});adWin(n)};
 $("ad_wpop").onclick=()=>{winSave();window.open(location.origin+"/#ads-w"+A.w,"mktads"+A.w,"popup=yes,width=1440,height=900")};
-function grpMatch(r,g){const t=(r.name+" "+(r.campaign_name||"")).toLowerCase();return g.kw.some(k=>t.includes(k.toLowerCase()))}
+function grpMatch(r,g){if((g.ids||[]).includes(r.campaign_id||r.id))return true;const t=(r.name+" "+(r.campaign_name||"")).toLowerCase();return g.kw.some(k=>t.includes(k.toLowerCase()))}
 function renderGrps(c){const live=$("ad_live").checked,base=A.rows.filter(r=>!live||r.effective_status==="ACTIVE");
   const sp=rs=>money(rs.reduce((s,r)=>s+(+r.spend||0),0),c);
   $("ad_grps").innerHTML=`<b class="${A.grp?"":"on"}" onclick="adGrp('')">Tất cả<small>${sp(base)}</small></b>`+A.groups.map((g,i)=>{const rs=base.filter(r=>grpMatch(r,g));
-    return `<b class="${A.grp===g.name?"on":""}" onclick="adGrp(${i})" title="Tên chiến dịch chứa: ${esc(g.kw.join(", "))}">${esc(g.name)}<small>${rs.length} · ${sp(rs)}</small>${A.gedit?`<span class="x" onclick="event.stopPropagation();adGrpEdit(${i})" title="Sửa">✎</span><span class="x" onclick="event.stopPropagation();adGrpDel(${i})" title="Xoá nhóm">✕</span>`:""}</b>`}).join("")}
+    return `<b class="${A.grp===g.name?"on":""}" onclick="adGrp(${i})" title="${esc(grpDesc(g))}">${esc(g.name)}<small>${rs.length} · ${sp(rs)}</small>${A.gedit?`<span class="x" onclick="event.stopPropagation();adGrpEdit(${i})" title="Sửa">✎</span><span class="x" onclick="event.stopPropagation();adGrpDel(${i})" title="Xoá nhóm">✕</span>`:""}</b>`}).join("")}
 window.adGrp=i=>{A.grp=i===""?"":(A.groups[i]||{}).name||"";winSave();renderAds()};
+const grpDesc=g=>[(g.ids||[]).length?`${g.ids.length} camp đã chọn`:"",g.kw.length?"tên chứa: "+g.kw.join(", "):""].filter(Boolean).join(" · ");
+window.adGrpPick=async()=>{const ids=[...A.sel];if(!ids.length)return;
+  const name=(prompt(`Tên nhóm cho ${ids.length} camp đang chọn (gõ tên nhóm đã có để thêm vào nhóm đó):`,A.grp||"")||"").trim().slice(0,60);if(!name)return;
+  const had=A.groups.find(g=>g.name.toLowerCase()===name.toLowerCase());
+  const gs=A.groups.map(g=>({...g,ids:(g.ids||[]).filter(x=>!ids.includes(x)).concat(g===had?ids:[])})).filter(g=>g.kw.length||g.ids.length);
+  if(!had)gs.push({name,kw:[],ids});
+  try{await adGrpSave(gs);adSelClear();alert(`Đã đưa ${ids.length} camp vào nhóm "${had?had.name:name}". Bấm 📊 Báo cáo để xuất số liệu theo nhóm.`)}catch(e){alert(e.message)}};
+window.adGrpOut=async()=>{const g=A.groups.find(x=>x.name===A.grp),ids=[...A.sel];if(!g)return;const n=(g.ids||[]).filter(x=>ids.includes(x)).length;
+  if(!n){alert(`Các camp này vào nhóm "${g.name}" do tên có chứa: ${g.kw.join(", ")}. Muốn bỏ thì bấm ✎ Sửa nhóm để đổi chữ.`);return}
+  const last=!g.kw.length&&n===g.ids.length;if(!confirm(`Bỏ ${n} camp khỏi nhóm "${g.name}"?${last?" Nhóm sẽ trống nên cũng bị xoá.":""} (Không đụng tới camp trên Facebook)`))return;
+  try{await adGrpSave(A.groups.map(x=>x===g?{...x,ids:x.ids.filter(i=>!ids.includes(i))}:x).filter(x=>x.kw.length||(x.ids||[]).length));adSelClear()}catch(e){alert(e.message)}};
 async function adGrpSave(gs){const j=await adpost("groups",{groups:gs});A.groups=j.groups;if(A.grp&&!A.groups.some(g=>g.name===A.grp))A.grp="";renderAds()}
 $("ad_gadd").onclick=async()=>{const q=$("ad_q").value.trim();
   const kw=prompt("Chữ có trong tên chiến dịch (nhiều chữ cách nhau bằng dấu phẩy):",q);if(!kw||!kw.trim())return;
@@ -4113,8 +4121,8 @@ $("ad_gadd").onclick=async()=>{const q=$("ad_q").value.trim();
   const gs=A.groups.filter(g=>g.name!==name.trim()).concat([{name:name.trim(),kw:kw.split(",").map(x=>x.trim()).filter(Boolean)}]);
   try{await adGrpSave(gs);A.grp=name.trim();$("ad_q").value="";winSave();renderAds()}catch(e){alert(e.message)}};
 $("ad_gedit").onclick=()=>{A.gedit=!A.gedit;$("ad_gedit").textContent=A.gedit?"✓ Xong":"✎ Sửa nhóm";renderAds()};
-window.adGrpEdit=async i=>{const g=A.groups[i];const kw=prompt(`Chữ có trong tên chiến dịch của nhóm "${g.name}" (cách nhau bằng dấu phẩy):`,g.kw.join(", "));if(kw==null)return;
-  const name=prompt("Tên nhóm:",g.name);if(!name||!name.trim()||!kw.trim())return;const gs=A.groups.slice();gs[i]={name:name.trim(),kw:kw.split(",").map(x=>x.trim()).filter(Boolean)};
+window.adGrpEdit=async i=>{const g=A.groups[i];const kw=prompt(`Chữ có trong tên chiến dịch của nhóm "${g.name}" (cách nhau bằng dấu phẩy${(g.ids||[]).length?"; để trống nếu chỉ dùng camp đã tick chọn":""}):`,g.kw.join(", "));if(kw==null)return;
+  const name=prompt("Tên nhóm:",g.name);if(!name||!name.trim()||!kw.trim()&&!(g.ids||[]).length)return;const gs=A.groups.slice();gs[i]={...g,name:name.trim(),kw:kw.split(",").map(x=>x.trim()).filter(Boolean)};
   if(A.grp===g.name)A.grp=name.trim();try{await adGrpSave(gs)}catch(e){alert(e.message)}};
 window.adGrpDel=async i=>{const g=A.groups[i];if(!confirm(`Xoá nhóm "${g.name}"? (Chỉ xoá nhóm theo dõi trong app, không đụng tới chiến dịch)`))return;
   try{await adGrpSave(A.groups.filter((_,j)=>j!==i))}catch(e){alert(e.message)}};
@@ -4235,9 +4243,10 @@ const repAccs=all=>{const ids=all?[...new Set([...Array(winN()).keys()].map(i=>i
   return ids.map(i=>A.accounts.find(a=>a.id===i)).filter(Boolean).map(a=>({id:a.id,name:a.name,currency:a.currency}))};
 $("ad_rep").onclick=()=>{if(!A.act){alert("Chọn tài khoản quảng cáo trước");return}let m=$("ad_repm");if(!m){m=document.createElement("div");m.id="ad_repm";document.body.appendChild(m)}
   const n=repAccs(true).length,t=ymd(new Date());m.innerHTML=`<div style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:900;display:flex;align-items:center;justify-content:center"><div class="card" style="width:min(760px,95vw);max-height:90vh;overflow:auto">
-   <div class="frow" style="margin-top:0"><h2 style="margin:0">📊 Báo cáo theo mã sản phẩm</h2><button class="ghost sm" id="rp2_x" style="width:auto;margin:0 0 0 auto;padding:6px 14px">Đóng</button></div>
+   <div class="frow" style="margin-top:0"><h2 style="margin:0">📊 Báo cáo KH tiềm năng + chi tiêu</h2><button class="ghost sm" id="rp2_x" style="width:auto;margin:0 0 0 auto;padding:6px 14px">Đóng</button></div>
    <div class="frow"><span class="chips" id="rp2_q"><b data-r="0" class="on">Hôm nay</b><b data-r="1">Hôm qua</b><b data-r="7">7 ngày</b><b data-r="m">Tháng này</b></span>
     <input type="date" id="rp2_a" value="${t}" style="width:auto;margin:0"> → <input type="date" id="rp2_b" value="${t}" style="width:auto;margin:0"></div>
+   <div class="frow"><span class="flab">Mỗi dòng là</span><select id="rp2_by" style="width:auto;margin:0"><option value="group" ${A.groups.length?"selected":""}>Nhóm tự đặt (${A.groups.length})</option><option value="code" ${A.groups.length?"":"selected"}>Mã sản phẩm trong tên camp</option></select></div>
    <div class="frow"><span class="flab">Tài khoản</span><select id="rp2_acc" style="width:auto;margin:0;max-width:330px"><option value="">${esc(curAcc().name||A.act)}</option>${n>1?`<option value="all">Gộp ${n} tài khoản ở các cửa sổ</option>`:""}</select>
     <span class="flab">KH tiềm năng là</span><select id="rp2_m" style="width:auto;margin:0"><option value="auto">Tự động (tin nhắn, landing page thì đăng ký)</option><option value="messages">Tin nhắn</option><option value="leads">Đăng ký / để lại thông tin</option><option value="purchases">Lượt mua</option></select></div>
    <div class="frow"><button id="rp2_go" style="width:auto;margin:0;padding:8px 20px">Xem báo cáo</button><button class="ghost" id="rp2_xl" style="width:auto;margin:0;padding:8px 16px" disabled>⬇ Tải Excel</button><button class="ghost" id="rp2_cp" style="width:auto;margin:0;padding:8px 16px" disabled>📋 Chép để dán vào Google Sheets</button></div>
@@ -4246,21 +4255,22 @@ $("ad_rep").onclick=()=>{if(!A.act){alert("Chọn tài khoản quảng cáo trư
   $("rp2_x").onclick=()=>m.innerHTML="";
   $("rp2_q").onclick=e=>{const b=e.target.closest("b");if(!b)return;$("rp2_q").querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));const d=new Date(),k=b.dataset.r,z=new Date(d);
    if(k==="1"){d.setDate(d.getDate()-1);z.setDate(z.getDate()-1)}else if(k==="7")d.setDate(d.getDate()-6);else if(k==="m")d.setDate(1);$("rp2_a").value=ymd(d);$("rp2_b").value=ymd(z);lock()};
-  $("rp2_a").onchange=$("rp2_b").onchange=()=>{$("rp2_q").querySelectorAll("b").forEach(x=>x.classList.remove("on"));lock()};$("rp2_acc").onchange=$("rp2_m").onchange=lock;
+  $("rp2_a").onchange=$("rp2_b").onchange=()=>{$("rp2_q").querySelectorAll("b").forEach(x=>x.classList.remove("on"));lock()};$("rp2_acc").onchange=$("rp2_m").onchange=$("rp2_by").onchange=lock;
   $("rp2_go").onclick=async()=>{const a=$("rp2_a").value,b=$("rp2_b").value;if(!a||!b){alert("Chọn ngày trước");return}lock();$("rp2_go").disabled=true;$("rp2_out").textContent="Đang lấy số liệu từ Facebook…";
-   try{const r=await adpost("report",{accounts:repAccs($("rp2_acc").value==="all"),since:a,until:b,metric:$("rp2_m").value});if(!$("rp2_out"))return;const c=r.currency,bad=r.rows.filter(x=>!x.ok).length;
-    $("rp2_out").innerHTML=(r.stale.length?`<div class="LỖI">⏸ Facebook đang giới hạn số lần đọc, đây là số cũ: ${r.stale.map(esc).join(" · ")}</div>`:"")+`<div style="margin-bottom:6px">Lấy lúc ${esc(r.at)}</div>`+(r.rows.length?`<div class="tbl"><table><thead><tr><th>Mã sản phẩm</th><th class="num">Số KH tiềm năng</th><th class="num">Số tiền đã chi (${esc(c)})</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${esc(x.code)}${x.ok?"":' <span class="tag">chưa rõ mã</span>'}</td><td class="num">${money(x.leads)}</td><td class="num">${money(x.spend,c)}</td></tr>`).join("")}<tr class="adtot"><td>Tổng</td><td class="num">${money(r.total.leads)}</td><td class="num">${money(r.total.spend,c)}</td></tr></tbody></table></div>${bad?`<div style="margin-top:6px">${bad} dòng "chưa rõ mã" là chiến dịch không có mã sản phẩm trong tên.</div>`:""}`:"Không có chi tiêu trong khoảng ngày này.");
+   try{const r=await adpost("report",{accounts:repAccs($("rp2_acc").value==="all"),since:a,until:b,metric:$("rp2_m").value,by:$("rp2_by").value});if(!$("rp2_out"))return;const c=r.currency,bad=r.rows.filter(x=>!x.ok).length;
+    $("rp2_out").innerHTML=(r.stale.length?`<div class="LỖI">⏸ Facebook đang giới hạn số lần đọc, đây là số cũ: ${r.stale.map(esc).join(" · ")}</div>`:"")+`<div style="margin-bottom:6px">Lấy lúc ${esc(r.at)}</div>`+(r.rows.length?`<div class="tbl"><table><thead><tr><th>${r.by==="group"?"Nhóm":"Mã sản phẩm"}</th><th class="num">Số KH tiềm năng</th><th class="num">Số tiền đã chi (${esc(c)})</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${esc(x.code)}${x.ok?"":' <span class="tag">chưa rõ mã</span>'}</td><td class="num">${money(x.leads)}</td><td class="num">${money(x.spend,c)}</td></tr>`).join("")}<tr class="adtot"><td>Tổng</td><td class="num">${money(r.total.leads)}</td><td class="num">${money(r.total.spend,c)}</td></tr></tbody></table></div>${bad?`<div style="margin-top:6px">${bad} dòng "chưa rõ mã" là chiến dịch không có mã sản phẩm trong tên.</div>`:""}`:(r.rest.camps?"Các nhóm không có chi tiêu trong khoảng ngày này.":"Không có chi tiêu trong khoảng ngày này."))+(r.rest.camps?`<div style="margin-top:6px">Còn <b>${r.rest.camps} camp chưa vào nhóm</b> (${money(r.rest.leads)} KH, đã chi ${money(r.rest.spend,c)}), không tính trong bảng và file.</div>`:"");
     if(r.rows.length){D=r;$("rp2_xl").disabled=$("rp2_cp").disabled=false}}
    catch(e){if($("rp2_out"))$("rp2_out").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}finally{if($("rp2_go"))$("rp2_go").disabled=false}};
   $("rp2_xl").onclick=()=>{location.href="/api/ads/report"};
   $("rp2_cp").onclick=async()=>{if(!D)return;const f=x=>D.currency==="VND"?Math.round(x):Math.round(x*100)/100;const cl=x=>{x=String(x).replace(/[\t\r\n]+/g," ");return /^[=+@-]/.test(x)?"'"+x:x};
-   const t=["Mã sản phẩm\tSố KH tiềm năng\tSố $ đã chi tiêu",...D.rows.map(x=>cl(x.code)+"\t"+x.leads+"\t"+f(x.spend))].join("\n");
+   const t=[(D.by==="group"?"Nhóm":"Mã sản phẩm")+"\tSố KH tiềm năng\tSố $ đã chi tiêu",...D.rows.map(x=>cl(x.code)+"\t"+x.leads+"\t"+f(x.spend))].join("\n");
    try{await navigator.clipboard.writeText(t)}catch(e){const q=document.createElement("textarea");q.value=t;document.body.appendChild(q);q.select();document.execCommand("copy");q.remove()}
    $("rp2_cp").textContent="✓ Đã chép, mở Google Sheets bấm Ctrl+V";setTimeout(()=>{if($("rp2_cp"))$("rp2_cp").textContent="📋 Chép để dán vào Google Sheets"},4000)};
   $("rp2_go").click()};
 $("ad_dhide").onclick=()=>{$("ad_daily").innerHTML='Bấm <b>Xem</b> để xem lại số liệu từng ngày.';$("ad_daily").classList.add("muted");$("ad_dhide").classList.add("hide")};
 A.sel=new Set();A.sch=[];
 function adSelBar(){const n=A.sel.size;$("ad_bulk").classList.toggle("hide",!n);$("ad_selcnt").textContent=`Đã chọn ${n} mục`;
+  $("ad_gpick").classList.toggle("hide",A.level!=="campaigns");$("ad_gout").classList.toggle("hide",A.level!=="campaigns"||!A.grp);
   const sh=A.shown||[];$("ad_all").checked=sh.length>0&&sh.every(id=>A.sel.has(id));$("ad_all").indeterminate=!$("ad_all").checked&&sh.some(id=>A.sel.has(id))}
 window.adSel=(id,on)=>{on?A.sel.add(id):A.sel.delete(id);adSelBar()};
 window.adSelClear=()=>{A.sel.clear();document.querySelectorAll(".ad_sel").forEach(x=>x.checked=false);adSelBar()};
@@ -4333,7 +4343,7 @@ const RF=[["max_cost_per_message","Giá mỗi tin nhắn tối đa"],["no_messag
 function renderRules(){const gs=A.groups.length?A.groups:((A.cfg||{}).groups||[]);
   $("al_rules").innerHTML=(A.rules||[]).map((r,i)=>`<div class="alrule"><div class="frow" style="margin-top:0;align-items:center">
    <label class="chk" style="margin:0"><input type="checkbox" ${r.on!==false?"checked":""} onchange="alR(${i},'on',this.checked)"> Bật</label>
-   <span class="flab">Nhóm</span><select onchange="alR(${i},'group',this.value)" style="max-width:240px">${gs.map(g=>`<option value="${esc(g.name)}" ${g.name===r.group?"selected":""}>${esc(g.name)} (${esc(g.kw.join(", "))})</option>`).join("")||'<option value="">Chưa có nhóm – tạo ở tab Chiến dịch</option>'}</select>
+   <span class="flab">Nhóm</span><select onchange="alR(${i},'group',this.value)" style="max-width:240px">${gs.map(g=>`<option value="${esc(g.name)}" ${g.name===r.group?"selected":""}>${esc(g.name)} (${esc(grpDesc(g))})</option>`).join("")||'<option value="">Chưa có nhóm – tạo ở tab Chiến dịch</option>'}</select>
    <button class="ghost sm" style="width:auto;margin:0 0 0 auto;padding:5px 12px" onclick="alRdel(${i})">✕ Xoá quy tắc</button></div>
    <div class="agset">${RF.map(([k,l])=>`<div><label>${l}</label><input type="number" min="0" step="any" value="${+r[k]||0}" onchange="alR(${i},'${k}',this.value)"></div>`).join("")}</div>
    <label class="chk"><input type="checkbox" ${r.auto_pause?"checked":""} onchange="alR(${i},'auto_pause',this.checked)"> Tự tắt quảng cáo vượt ngưỡng (vượt tổng chi tiêu nhóm thì tắt cả nhóm)</label>

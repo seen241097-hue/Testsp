@@ -540,6 +540,26 @@ def clean_rules(rules) -> list[dict]:
     return out
 
 
+def clean_groups(groups) -> list[dict]:
+    """Nhóm chiến dịch: ids = chiến dịch người dùng tick chọn (mỗi chiến dịch chỉ thuộc 1 nhóm tick), kw = tên có chứa chữ."""
+    out, used = [], set()
+    for g in (groups or [])[:60]:
+        g = g or {}
+        name = str(g.get("name", "")).strip()[:60]
+        kw = [str(k).strip()[:80] for k in (g.get("kw") or []) if str(k).strip()][:20]
+        ids = [i for i in dict.fromkeys(str(x)[:40] for x in (g.get("ids") or []) if str(x).strip()) if i not in used][:500]
+        cols = [str(c)[:40] for c in (g.get("cols") or [])][:30]
+        if name and (kw or ids) and name not in {x["name"] for x in out}:
+            used.update(ids)
+            out.append({"name": name, "kw": kw, **({"ids": ids} if ids else {}), **({"cols": cols} if cols else {})})
+    return out
+
+
+def in_group(row: dict, g: dict) -> bool:
+    ids = g.get("ids") or []
+    return str(row.get("campaign_id") or row.get("id") or "") in ids or _match(row, g.get("kw") or [])
+
+
 def _match(row: dict, kws: list[str]) -> bool:
     t = (str(row.get("name", "")) + " " + str(row.get("campaign_name", ""))).lower()
     return any(k.lower() in t for k in kws)
@@ -560,7 +580,7 @@ def check_alerts(now=None) -> list[str]:
     import html as _h
     d = load()
     a = d["alerts"]
-    groups = {g["name"]: g["kw"] for g in d.get("groups") or []}
+    groups = {g["name"]: g for g in d.get("groups") or []}
     rules = [r for r in clean_rules(a.get("rules")) if r["on"]]
     general = {"name": "Chung", "group": "", "accounts": [], "auto_pause": a.get("auto_pause"), "telegram": True,
                "max_cost_per_message": a.get("max_cost_per_message") or 0, "no_message_spend": a.get("no_message_spend") or 0,
@@ -599,8 +619,8 @@ def check_alerts(now=None) -> list[str]:
             return f" → tắt không được: {e}"
 
     for rule in [general, *rules]:
-        kws = groups.get(rule["group"]) if rule["group"] else None
-        if rule["group"] and not kws:
+        grp = groups.get(rule["group"]) if rule["group"] else None
+        if rule["group"] and not grp:
             continue                                  # nhóm đã bị xoá
         scope = [x for x in data if not rule["accounts"] or x in rule["accounts"]]
         tag = "" if rule is general else f"[{rule['name']}] "
@@ -608,7 +628,7 @@ def check_alerts(now=None) -> list[str]:
         for act_id in scope:
             uid, rows, act = data[act_id]
             for r in rows:
-                if kws is not None and not _match(r, kws):
+                if grp is not None and not in_group(r, grp):
                     continue
                 gtotal += r["spend"]
                 if r["effective_status"] != "ACTIVE":
