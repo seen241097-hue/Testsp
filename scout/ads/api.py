@@ -18,6 +18,7 @@ PRESETS = {"today": "Hôm nay", "yesterday": "Hôm qua", "last_7d": "7 ngày", "
 INSIGHT_FIELDS = ("spend,impressions,reach,clicks,inline_link_clicks,outbound_clicks,cpm,ctr,cpc,frequency,actions,action_values")
 REG_ACTIONS = ("complete_registration", "offsite_conversion.fb_pixel_complete_registration",
                "onsite_conversion.complete_registration")
+LEAD_ACTIONS = ("lead", "offsite_conversion.fb_pixel_lead", "onsite_conversion.lead_grouped")
 MSG_ACTIONS = ("onsite_conversion.messaging_conversation_started_7d",)
 PURCHASE_ACTIONS = ("onsite_web_purchase", "offsite_conversion.fb_pixel_purchase", "purchase",
                     "onsite_conversion.purchase")
@@ -58,7 +59,8 @@ def parse_insights(ins: dict | None) -> dict:
             "cost_per_purchase": round(spend / purchases) if purchases else None,
             "link_clicks": int(float(ins.get("inline_link_clicks") or 0)), "outbound_clicks": int(outb),
             "cost_per_outbound": round(spend / outb) if outb else None,
-            "registrations": int(regs), "cost_per_registration": round(spend / regs) if regs else None,
+            "registrations": int(regs), "leads": int(max((acts.get(k, 0) for k in LEAD_ACTIONS), default=0)),
+            "cost_per_registration": round(spend / regs) if regs else None,
             "purchase_value": pval, "roas": round(pval / spend, 2) if spend and pval else None}
 
 
@@ -153,6 +155,14 @@ class AdsAPI:
         for r in rows:
             out.append({"date": r.get("date_start", ""), **parse_insights(r)})
         return sorted(out, key=lambda x: x["date"])
+
+    def ad_rows(self, account_id: str, since: str, until: str) -> list[dict]:
+        """Số liệu cộng dồn của từng quảng cáo trong khoảng ngày, kèm tên chiến dịch / nhóm / QC."""
+        rows = self._all(f"{account_id}/insights", level="ad", limit="200",
+                         fields="campaign_id,campaign_name,adset_name,ad_id,ad_name," + INSIGHT_FIELDS,
+                         time_range=json.dumps({"since": since, "until": until}))
+        return [{**{k: r.get(k, "") for k in ("campaign_id", "campaign_name", "adset_name", "ad_id", "ad_name")}, **parse_insights(r)}
+                for r in rows]
 
     def set_status(self, obj_id: str, active: bool) -> dict:
         return self._post(obj_id, status="ACTIVE" if active else "PAUSED")

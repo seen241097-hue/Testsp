@@ -691,3 +691,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Bấm vào bài trong Lịch đăng có nút **⏹ Dừng Story** (đang đăng hoặc đang chờ), **⏹ Dừng bài này** (bài chưa đăng) và **Đăng lại Story**.
 - Sửa lỗi đồng hồ "đang chạy" đếm mãi dù Story đã bỏ.
 - Telegram báo được khi Story lỗi (trước đây bị sót).
+
+## v1.3.133 – Trình quản lý QC: báo cáo theo mã sản phẩm
+- Nút **📊 Báo cáo theo mã SP**: mỗi mã một dòng gồm **số KH tiềm năng** và **số tiền đã chi**, theo ngày đã chọn, lấy đúng lúc bấm.
+- Tải Excel (có thêm trang chi tiết từng chiến dịch) hoặc chép để dán thẳng vào Google Sheets.
+- Mã lấy từ tên chiến dịch (TT01, TDC08…); chiến dịch landing page tách thành dòng riêng.

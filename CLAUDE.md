@@ -43,6 +43,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   invalidated it raises `RELOGIN_MSG` (user must click "Đăng nhập lại" in Acc FB) – v1.3.106.
 - `scout/ads/` – Ads Manager: `api.py` (Graph insights, `parse_insights`), `service.py` (token cache persisted with DPAPI,
   read cache + rate-limit cooldown, alerts incl. per-group rules, scheduled on/off, daily breakdown).
+  `report.py` (v1.3.133): per product code (regex on campaign, then adset, ad name) leads + spend, Excel export; auto metric =
+  messages, landing page campaigns = registrations/leads. Metric choice not yet confirmed against the owner's own numbers.
 - `scout/telegram.py` – bot shared by all machines (token travels in exported config); short polling, each machine handles
   only its own link code / chat / items; delayed confirm (CONFIRM_S).
 - `scout/auth.py` – staff accounts in Google Sheet (PBKDF2), `FEATURES`/`perm_for`.

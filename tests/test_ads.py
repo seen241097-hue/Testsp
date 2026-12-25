@@ -316,6 +316,64 @@ class TestExtraMetrics(unittest.TestCase):
                          (40, 2500, 4, 25000, 5.0))
 
 
+MSG = "onsite_conversion.messaging_conversation_started_7d"
+
+
+def _ad(camp, spend, adset="", ad="", **acts):
+    return {"campaign_id": camp, "campaign_name": camp, "adset_name": adset, "ad_id": ad, "ad_name": ad, "spend": str(spend),
+            "actions": [{"action_type": {"msg": MSG, "reg": "offsite_conversion.fb_pixel_complete_registration", "lead": "lead"}[k], "value": str(v)}
+                        for k, v in acts.items()]}
+
+
+class TestReport(unittest.TestCase):
+    def test_codes(self):
+        from scout.ads.report import codes, label
+        for name, want in (("TT01 - túi du lịch", ["TT01"]), ("25/12_tdc08_BM02", ["TDC08"]), ("Túi TDCM21 landingpage", ["TDCM21"]),
+                           ("TDH 02 CBO 50", ["TDH02"]), ("Tuổi 25-45 test 01", []), ("TDC05 + TT04", ["TDC05", "TT04"]), ("Túi xinh", [])):
+            self.assertEqual(codes(name), want, name)
+        self.assertEqual(label({"campaign_name": "Chiến dịch mới", "adset_name": "nhóm", "ad_name": "TDC15"}), ("TDC15", True))
+        self.assertEqual(label({"campaign_name": "TDC05 + TT04", "adset_name": "TT04 nữ"}), ("TT04", True))
+        self.assertEqual(label({"campaign_name": "TDC05 Landing Page"}), ("TDC05 landingpage", True))
+
+    def test_build_and_excel(self):
+        import io
+        from openpyxl import load_workbook
+        from scout.ads import report
+        seen = {}
+        data = [_ad("TT01 a", 100000, msg=5), _ad("TT01 b", 57640, msg=4), _ad("TDC05 mess", 1000, msg=1, lead=9),
+                _ad("TDC05 landingpage", 156946, reg=33, msg=1), _ad("=1+1", 500), _ad("TT09", 0)]
+
+        def t(method, url, params=None, data_=None, headers=None, timeout=120, opener=None, **kw):
+            seen.update(params or {})
+            return {"data": data}
+        ads._api_factory = lambda tok: ads_api.AdsAPI(tok, t)
+        ads._token_getter = lambda uid: "TOK"
+        ads._act_owner["act_77"] = "U1"
+        try:
+            acc = [{"id": "act_77", "name": "TK", "currency": "VND"}]
+            d = report.build(acc, "2026-12-25", "2026-12-25")
+            self.assertEqual([(r["code"], r["leads"], r["spend"]) for r in d["rows"]],
+                             [("TT01", 9, 157640), ("TDC05 landingpage", 33, 156946), ("TDC05", 1, 1000), ("=1+1", 0, 500)])
+            self.assertEqual(d["total"], {"leads": 43, "spend": 316086})
+            self.assertEqual(json.loads(seen["time_range"]), {"since": "2026-12-25", "until": "2026-12-25"})
+            raw, fn = report.export_xlsx()
+            self.assertIn("2026-12-25_luc_", fn)
+            wb = load_workbook(io.BytesIO(raw))
+            rows = list(wb["Theo ma SP"].iter_rows(values_only=True))
+            self.assertEqual(rows[:2], [("Mã sản phẩm", "Số KH tiềm năng", "Số $ đã chi tiêu"), ("TT01", 9, 157640)])
+            self.assertEqual(wb["Theo ma SP"]["A5"].data_type, "s")          # tên chiến dịch không thành công thức
+            self.assertEqual(rows[5], ("Tổng", 43, 316086))
+            self.assertEqual(report.build(acc, "2026-12-25", "2026-12-25", "leads")["rows"][2]["leads"], 9)
+            with self.assertRaises(ValueError):
+                report.build(acc + [{"id": "act_78", "currency": "USD"}], "2026-12-25", "2026-12-25")
+            with self.assertRaises(ValueError):
+                report.build([], "2026-12-25", "2026-12-25")
+        finally:
+            ads._api_factory, ads._token_getter = ads_api.AdsAPI, None
+            ads._act_owner.clear()
+            report.STATE["last"] = None
+
+
 class TestLimit(unittest.TestCase):
     def test_rate_limit_serves_cached_then_cools_down(self):
         import time as _t

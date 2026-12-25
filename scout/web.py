@@ -691,6 +691,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/dl":
             from .downloader import downloader
             return self._send(200, downloader().public())
+        if self.path.split("?", 1)[0] == "/api/ads/report":
+            from .ads import report
+            try:
+                raw, fn = report.export_xlsx()
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            return self._send(200, raw, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=fn)
         if self.path == "/api/ads":
             from .ads import service as ads
             from .ads.api import PRESETS
@@ -1046,6 +1053,11 @@ class Handler(BaseHTTPRequestHandler):
             if action == "daily":
                 return self._send(200, {"days": ads.daily(body["act"], str(body.get("since")), str(body.get("until")),
                                                           body.get("ids") or None, body.get("level") or "campaigns")})
+            if action == "report":                           # gộp theo mã sản phẩm
+                from .ads import report
+                accs = [{"id": str(a.get("id")), "name": str(a.get("name") or ""), "currency": str(a.get("currency") or "VND")}
+                        for a in (body.get("accounts") or [])[:10] if a.get("id")]
+                return self._send(200, report.build(accs, str(body.get("since")), str(body.get("until")), str(body.get("metric") or "auto")))
             if action == "status_many":
                 res = {}
                 for oid in (body.get("ids") or [])[:200]:
@@ -2468,6 +2480,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <button class="sm" id="ad_conn" style="width:auto;margin:0;padding:7px 14px">Kết nối / tải lại tài khoản</button>
   <span class="chips" data-g="adp"></span>
   <button class="ghost sm" id="ad_ref" style="width:auto;margin:0 0 0 auto;padding:7px 14px">⟳ Làm mới</button>
+  <button class="sm" id="ad_rep" style="width:auto;margin:0;padding:7px 14px">📊 Báo cáo theo mã SP</button>
   <button class="ghost sm" id="ad_exp" style="width:auto;margin:0;padding:7px 14px">⬇ Xuất Google Sheets</button></div>
   <div class="muted" id="ad_info" style="margin-top:6px">App dùng phiên đăng nhập Facebook trong Acc FB để đọc Trình quản lý quảng cáo – lần đầu mất khoảng 30 giây.</div></div>
  <section id="ad_list" class="adsec">
@@ -4217,6 +4230,34 @@ async function adDaily(){if(!A.act)return;const [since,until]=drange();if(!since
     ${DC.map(x=>`<td class="num">${x.b?"<b>":""}${dv(x,r)}${x.b?"</b>":""}</td>`).join("")}</tr>`}).join("")}</tbody></table></div>`}
   catch(e){$("ad_daily").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}}
 $("ad_dgo").onclick=adDaily;
+// ---- Báo cáo theo mã sản phẩm: Mã · Số KH tiềm năng · Số tiền đã chi
+const repAccs=all=>{const ids=all?[...new Set([...Array(winN()).keys()].map(i=>i===A.w?A.act:winGet(i).act).filter(Boolean))]:[A.act];
+  return ids.map(i=>A.accounts.find(a=>a.id===i)).filter(Boolean).map(a=>({id:a.id,name:a.name,currency:a.currency}))};
+$("ad_rep").onclick=()=>{if(!A.act){alert("Chọn tài khoản quảng cáo trước");return}let m=$("ad_repm");if(!m){m=document.createElement("div");m.id="ad_repm";document.body.appendChild(m)}
+  const n=repAccs(true).length,t=ymd(new Date());m.innerHTML=`<div style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:900;display:flex;align-items:center;justify-content:center"><div class="card" style="width:min(760px,95vw);max-height:90vh;overflow:auto">
+   <div class="frow" style="margin-top:0"><h2 style="margin:0">📊 Báo cáo theo mã sản phẩm</h2><button class="ghost sm" id="rp2_x" style="width:auto;margin:0 0 0 auto;padding:6px 14px">Đóng</button></div>
+   <div class="frow"><span class="chips" id="rp2_q"><b data-r="0" class="on">Hôm nay</b><b data-r="1">Hôm qua</b><b data-r="7">7 ngày</b><b data-r="m">Tháng này</b></span>
+    <input type="date" id="rp2_a" value="${t}" style="width:auto;margin:0"> → <input type="date" id="rp2_b" value="${t}" style="width:auto;margin:0"></div>
+   <div class="frow"><span class="flab">Tài khoản</span><select id="rp2_acc" style="width:auto;margin:0;max-width:330px"><option value="">${esc(curAcc().name||A.act)}</option>${n>1?`<option value="all">Gộp ${n} tài khoản ở các cửa sổ</option>`:""}</select>
+    <span class="flab">KH tiềm năng là</span><select id="rp2_m" style="width:auto;margin:0"><option value="auto">Tự động (tin nhắn, landing page thì đăng ký)</option><option value="messages">Tin nhắn</option><option value="leads">Đăng ký / để lại thông tin</option><option value="purchases">Lượt mua</option></select></div>
+   <div class="frow"><button id="rp2_go" style="width:auto;margin:0;padding:8px 20px">Xem báo cáo</button><button class="ghost" id="rp2_xl" style="width:auto;margin:0;padding:8px 16px" disabled>⬇ Tải Excel</button><button class="ghost" id="rp2_cp" style="width:auto;margin:0;padding:8px 16px" disabled>📋 Chép để dán vào Google Sheets</button></div>
+   <div id="rp2_out" class="muted" style="margin-top:10px">Chọn ngày rồi bấm Xem báo cáo. Số liệu lấy đúng lúc bấm.</div></div></div>`;
+  let D=null;const lock=()=>{D=null;$("rp2_xl").disabled=$("rp2_cp").disabled=true};
+  $("rp2_x").onclick=()=>m.innerHTML="";
+  $("rp2_q").onclick=e=>{const b=e.target.closest("b");if(!b)return;$("rp2_q").querySelectorAll("b").forEach(x=>x.classList.toggle("on",x===b));const d=new Date(),k=b.dataset.r,z=new Date(d);
+   if(k==="1"){d.setDate(d.getDate()-1);z.setDate(z.getDate()-1)}else if(k==="7")d.setDate(d.getDate()-6);else if(k==="m")d.setDate(1);$("rp2_a").value=ymd(d);$("rp2_b").value=ymd(z);lock()};
+  $("rp2_a").onchange=$("rp2_b").onchange=()=>{$("rp2_q").querySelectorAll("b").forEach(x=>x.classList.remove("on"));lock()};$("rp2_acc").onchange=$("rp2_m").onchange=lock;
+  $("rp2_go").onclick=async()=>{const a=$("rp2_a").value,b=$("rp2_b").value;if(!a||!b){alert("Chọn ngày trước");return}lock();$("rp2_go").disabled=true;$("rp2_out").textContent="Đang lấy số liệu từ Facebook…";
+   try{const r=await adpost("report",{accounts:repAccs($("rp2_acc").value==="all"),since:a,until:b,metric:$("rp2_m").value});if(!$("rp2_out"))return;const c=r.currency,bad=r.rows.filter(x=>!x.ok).length;
+    $("rp2_out").innerHTML=(r.stale.length?`<div class="LỖI">⏸ Facebook đang giới hạn số lần đọc, đây là số cũ: ${r.stale.map(esc).join(" · ")}</div>`:"")+`<div style="margin-bottom:6px">Lấy lúc ${esc(r.at)}</div>`+(r.rows.length?`<div class="tbl"><table><thead><tr><th>Mã sản phẩm</th><th class="num">Số KH tiềm năng</th><th class="num">Số tiền đã chi (${esc(c)})</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${esc(x.code)}${x.ok?"":' <span class="tag">chưa rõ mã</span>'}</td><td class="num">${money(x.leads)}</td><td class="num">${money(x.spend,c)}</td></tr>`).join("")}<tr class="adtot"><td>Tổng</td><td class="num">${money(r.total.leads)}</td><td class="num">${money(r.total.spend,c)}</td></tr></tbody></table></div>${bad?`<div style="margin-top:6px">${bad} dòng "chưa rõ mã" là chiến dịch không có mã sản phẩm trong tên.</div>`:""}`:"Không có chi tiêu trong khoảng ngày này.");
+    if(r.rows.length){D=r;$("rp2_xl").disabled=$("rp2_cp").disabled=false}}
+   catch(e){if($("rp2_out"))$("rp2_out").innerHTML=`<span class="LỖI">${esc(e.message)}</span>`}finally{if($("rp2_go"))$("rp2_go").disabled=false}};
+  $("rp2_xl").onclick=()=>{location.href="/api/ads/report"};
+  $("rp2_cp").onclick=async()=>{if(!D)return;const f=x=>D.currency==="VND"?Math.round(x):Math.round(x*100)/100;const cl=x=>{x=String(x).replace(/[\t\r\n]+/g," ");return /^[=+@-]/.test(x)?"'"+x:x};
+   const t=["Mã sản phẩm\tSố KH tiềm năng\tSố $ đã chi tiêu",...D.rows.map(x=>cl(x.code)+"\t"+x.leads+"\t"+f(x.spend))].join("\n");
+   try{await navigator.clipboard.writeText(t)}catch(e){const q=document.createElement("textarea");q.value=t;document.body.appendChild(q);q.select();document.execCommand("copy");q.remove()}
+   $("rp2_cp").textContent="✓ Đã chép, mở Google Sheets bấm Ctrl+V";setTimeout(()=>{if($("rp2_cp"))$("rp2_cp").textContent="📋 Chép để dán vào Google Sheets"},4000)};
+  $("rp2_go").click()};
 $("ad_dhide").onclick=()=>{$("ad_daily").innerHTML='Bấm <b>Xem</b> để xem lại số liệu từng ngày.';$("ad_daily").classList.add("muted");$("ad_dhide").classList.add("hide")};
 A.sel=new Set();A.sch=[];
 function adSelBar(){const n=A.sel.size;$("ad_bulk").classList.toggle("hide",!n);$("ad_selcnt").textContent=`Đã chọn ${n} mục`;

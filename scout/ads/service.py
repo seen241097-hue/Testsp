@@ -367,6 +367,11 @@ def daily(act: str, since: str, until: str, ids=None, level: str = "campaigns") 
     return out
 
 
+def ad_rows(act: str, since: str, until: str):
+    """(số liệu từng quảng cáo trong khoảng ngày, giờ đọc nếu là số cũ do Facebook đang giới hạn)."""
+    return _cached_read(("rep", act, since, until), act, lambda: _call(owner(act), lambda a: a.ad_rows(act, since, until)), True)
+
+
 def set_status(act: str, obj_id: str, active: bool) -> dict:
     res = _call(owner(act), lambda a: a.set_status(obj_id, active))
     st = "ACTIVE" if active else "PAUSED"
