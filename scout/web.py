@@ -1837,6 +1837,11 @@ def start_services(cfg_path=None):
     except Exception as e:  # noqa: BLE001
         print("Không khởi động được lịch tự đăng:", e)
     try:
+        from . import pancake_trial
+        pancake_trial.resume()                  # đang bật chạy thử AI trực Page thì chạy tiếp (chỉ ghi lại, không gửi)
+    except Exception as e:  # noqa: BLE001
+        print("Không chạy tiếp được phần chạy thử AI:", e)
+    try:
         from .ads import service as ads
         ads.start_alerts()
     except Exception as e:  # noqa: BLE001
@@ -2788,7 +2793,7 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
   <label>OpenAI (ChatGPT) API key – bộ não của 2 agent, trả phí theo lượt dùng <span class="muted" id="s_oai"></span></label><input id="oai" type="password" placeholder="sk-…" autocomplete="off">
   <label>AI viết mô tả bài đăng &amp; Trợ lý AI</label><select id="capai"><option value="auto">Tự động – ChatGPT; ChatGPT hết tiền/khóa lỗi thì tự chuyển Gemini</option><option value="gemini">Luôn dùng Gemini (miễn phí, nhanh)</option><option value="openai">Luôn dùng ChatGPT</option></select>
   <label>Mẫu ChatGPT cho agent <span class="muted">(bỏ trống = gpt-5.4-mini, rẻ và đủ dùng)</span></label><input id="oaim" placeholder="gpt-5.4-mini">
-  <label>Anthropic (Claude) API key – AI trả phí, không bắt buộc <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
+  <label>Anthropic (Claude) API key – AI trả lời khách trong Chat Pancake, trả phí theo lượt dùng <span class="muted" id="s_ai"></span></label><input id="ai" type="password" placeholder="sk-ant-…" autocomplete="off">
   <label>AI dùng để nhận diện</label><select id="aiprov"><option value="auto">Tự động (có Claude thì dùng Claude, không thì Gemini)</option><option value="gemini">Luôn dùng Gemini (miễn phí)</option><option value="claude">Luôn dùng Claude</option></select>
   <label>Link hoặc ID Google Sheets</label><input id="sheet" placeholder="https://docs.google.com/spreadsheets/d/…">
   <label>File service account Google (.json)</label><input id="sa" type="file" accept=".json,application/json">

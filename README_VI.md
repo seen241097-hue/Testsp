@@ -738,3 +738,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - Gemini trả lời quá lâu hoặc hết lượt thì app tự đổi bản Gemini khác, chia nhỏ phần cần đọc rồi thử lại.
 - AI lỗi giữa chừng thì phần đã đọc và đã ghi chép vẫn giữ, bấm Bắt đầu học là làm tiếp.
 - Tên gõ thiếu một chữ cái cuối vẫn nhận ra. Đổi danh sách tên chỉ phải đọc lại các đoạn của người thêm hoặc bớt.
+
+## v1.3.143 – Chạy thử AI trực Page
+- Chat Pancake có thêm 🤖 Chạy thử: khách nhắn tới, AI chọn để bot lo, tự trả lời hay cần người, rồi ghi lại để so với nhân viên. Không gửi tin, không gắn thẻ.
+- Chấm đúng/sai từng dòng, xem tỷ lệ đúng, tốc độ và tiền AI thật. Có mức tiền tối đa mỗi ngày.
+- Có khoá Claude trong Cài đặt thì Dạy AI và AI soạn dùng Claude Haiku 5.5, học nhanh hơn.

@@ -482,11 +482,14 @@ def note(batch: str) -> str:
 
 
 def ask_ai(system: str, prompt: str, tries: int = 8, _sleep=time.sleep) -> str:
+    from . import claude
     from .assistant import AssistantError, assistant
     for n in range(tries):
         if CANCEL.is_set():
             raise Stopped
         try:
+            if claude.ready():
+                return claude.turn(system, prompt, max_tokens=10000)["text"]
             return str(assistant().llm.turn(system, [{"role": "user", "text": prompt}], []).get("text") or "").strip()
         except AssistantError as e:
             slow = SLOW.search(str(e))
@@ -577,11 +580,20 @@ def _finish(snap: dict, raw_names: str):
     notes, held = snap["notes"], snap["held"]
     with LOCK:
         STATE.update(step="AI đang ghi chép", done=len(notes), total=len(snap["batches"]))
-    for b in snap["batches"][len(notes):]:
-        notes.append(note(b))
-        _save_snap(snap)
-        with LOCK:
-            STATE["done"] += 1
+    from . import claude
+    rest = snap["batches"][len(notes):]
+    with ThreadPoolExecutor(5 if claude.ready() else 1) as ex:                                   # Claude trả phí cho hỏi song song → học nhanh hơn
+        jobs = [ex.submit(note, b) for b in rest]
+        try:
+            for j in jobs:
+                notes.append(j.result())
+                _save_snap(snap)
+                with LOCK:
+                    STATE["done"] += 1
+        except BaseException:
+            for j in jobs:                                       # lỗi 1 xấp thì thôi các xấp chưa hỏi
+                j.cancel()
+            raise
     with LOCK:
         STATE.update(step="AI đang viết bản cách chat", done=0, total=1)
     while len(notes) > 12:                                       # nhiều quá thì gộp dần
