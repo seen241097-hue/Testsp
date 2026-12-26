@@ -2,12 +2,14 @@
 
 Đọc hội thoại các Page → giữ đoạn có nhân viên được chọn nhắn tay → che số điện thoại, địa chỉ, số tài khoản →
 AI ghi chép từng xấp → gộp thành 1 bản "cách chat" (người dùng sửa được) + kho câu hỏi/câu trả lời thật để soạn tin theo.
-Lưu ở pancake_cach_chat.json trên máy này. Vài đoạn được giữ lại không dạy, để so câu AI soạn với câu nhân viên đã trả lời.
+Lưu ở pancake_cach_chat.json trên máy này. Đoạn đã đọc (đã che) ghi dần vào pancake_da_doc.jsonl để tắt app giữa chừng vẫn đọc tiếp được. Vài đoạn được giữ lại không dạy, để so câu AI soạn với câu nhân viên đã trả lời.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import sys
 import threading
 import time
 import urllib.parse
@@ -20,10 +22,15 @@ from .util import fmt_vn, now_vn
 
 LOCK = threading.RLock()
 CANCEL = threading.Event()
-IDLE = {"running": False, "step": "", "done": 0, "total": 0, "error": "", "used": 0, "people": []}
+ENOUGH = threading.Event()   # người dùng bấm "Học luôn phần đã đọc"
+IDLE = {"running": False, "step": "", "done": 0, "total": 0, "error": "", "used": 0, "done_read": 0, "failed": 0, "eta": 0, "reading": False, "people": [], "bad_pages": []}
 STATE = dict(IDLE)
 BATCH = 24000                # số chữ mỗi xấp gửi AI
-MAX_PAIRS = 2000
+MAX_PAIRS = 15000
+MAX_AI = 600                 # số đoạn đưa AI đọc kỹ; các đoạn còn lại vẫn vào thống kê + kho câu trả lời
+MAX_CONVS = 200000
+BAD_ROW = 48                 # từng này đoạn liền nhau không đọc được → dừng (mất mạng, khoá hết hạn), giữ phần đã đọc
+KEEP_DAYS = 100
 BOOK_MAX = 16000
 N_TEST = 8
 
@@ -42,10 +49,17 @@ def _file():
     return data_dir() / "pancake_cach_chat.json"
 
 
+CACHE: dict = {"key": None, "d": {}}
+
+
 def load() -> dict:
     try:
-        d = json.loads(_file().read_text(encoding="utf-8"))
-        d = d if isinstance(d, dict) else {}
+        st = _file().stat()
+        key = (str(_file()), st.st_mtime_ns, st.st_size)
+        if CACHE["key"] != key:                                  # kho câu trả lời có thể hơn chục MB, đọc lại khi file đổi
+            d = json.loads(_file().read_text(encoding="utf-8"))
+            CACHE.update(key=key, d=d if isinstance(d, dict) else {})
+        d = CACHE["d"]
     except (OSError, ValueError):
         d = {}
     return {"at": "", "names": "", "convs": 0, "book": "", "pairs": [], "tests": [], **d}
@@ -70,7 +84,55 @@ def public() -> dict:
     d = load()
     with LOCK:
         st = dict(STATE)
-    return {**st, "at": d["at"], "names": d["names"], "convs": d["convs"], "book": d["book"], "pairs": len(d["pairs"]), "tests": d["tests"]}
+    return {**st, "at": d["at"], "names": d["names"], "convs": d["convs"], "book": d["book"], "pairs": len(d["pairs"]), "tests": d["tests"], "scan": d.get("scan")}
+
+
+# ------------------------------------------------------------ các đoạn đã đọc (để đọc tiếp)
+def _seen_file():
+    return data_dir() / "pancake_da_doc.jsonl"
+
+
+def _names_key(names: list[str]) -> str:
+    return hashlib.sha1("|".join(sorted(names)).encode()).hexdigest()[:10]
+
+
+def _load_seen(nk: str) -> dict[str, dict]:
+    """Đọc lại các đoạn đã học của đúng nhóm nhân viên này; bỏ dòng cũ hơn 100 ngày và bản cũ của cùng 1 đoạn."""
+    out: dict[str, dict] = {}
+    try:
+        with _seen_file().open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    if r["n"] == nk and r["t"] >= time.time() - KEEP_DAYS * 86400:
+                        out[r["k"]] = r
+                except (ValueError, KeyError, TypeError):
+                    continue                                     # dòng cuối ghi dở lúc tắt app
+    except OSError:
+        return {}
+    tmp = _seen_file().with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in out.values())
+    tmp.replace(_seen_file())
+    return out
+
+
+PACE: dict[str, float] = {}
+
+
+def _pace(pid: str):
+    """Giãn các lần gọi của cùng 1 Page (Pancake cho tối đa 5 lần/giây/Page), dù nhiều luồng cùng đọc."""
+    with LOCK:
+        at = max(time.time(), PACE.get(pid, 0))
+        PACE[pid] = at + pk.GAP_S
+    time.sleep(max(0, at - time.time()))
+
+
+def _awake(on: bool):
+    """Windows: đừng để máy tự ngủ khi đang học (màn hình vẫn tắt bình thường)."""
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x00000001 if on else 0))
 
 
 # ------------------------------------------------------------ làm sạch
@@ -137,10 +199,10 @@ def read_conv(pid: str, page: str, auth: dict, c: dict, names: list[str], quick,
         q = {"customer_id": str(cus.get("id") or "")}
         if skip:
             q["current_count"] = skip
+        _pace(pid)
         rows = pk._call(pid, auth, path + "/messages", **q).get("messages")
         rows = [m for m in rows if isinstance(m, dict)] if isinstance(rows, list) else []
         msgs.update((str(m.get("id")), pc._message(pid, m)) for m in rows)
-        time.sleep(pk.GAP_S)
         if len(rows) < 25:
             break
     seq = sorted((m for m in msgs.values() if not m["removed"]), key=lambda m: m["at"])
@@ -148,6 +210,7 @@ def read_conv(pid: str, page: str, auth: dict, c: dict, names: list[str], quick,
     if not any(is_staff(w, names) for w in people):
         return {"people": people, "lines": []}
     try:
+        _pace(pid)
         ev = tag_events({"x": c.get("tag_histories") or []} if auth.get("token") else pk._call(pid, auth, path + "/tags_update_histories"), tags)
     except pk.PancakeError:
         ev = []                                                  # không đọc được lịch sử thẻ thì vẫn học phần chat
@@ -178,7 +241,11 @@ def read_conv(pid: str, page: str, auth: dict, c: dict, names: list[str], quick,
             lines.append(f"Nhân viên{f' (câu nhanh /{code})' if code else ''}: {text}")
         else:
             lines.append(f"Bot/người khác: {text[:160]}")
-    return {"people": people, "lines": lines, "pairs": pairs, "cases": cases, "page": page, "pid": pid}
+    text = "\n".join(lines)
+    if len(text) > 2800:
+        lines = [text[:900], "…", text[-1900:]]
+    case = max((x for x in cases if len(x["real"]) > 25), key=lambda x: len(x["chat"]), default=None)
+    return {"people": people, "lines": lines, "pairs": pairs[-10:], "case": case, "page": page, "pid": pid}
 
 
 # ------------------------------------------------------------ chạy
@@ -187,7 +254,8 @@ def start(body: dict) -> dict:
     if not names:
         raise pk.PancakeError("Nhập tên nhân viên cần học, cách nhau bằng dấu phẩy")
     try:
-        days, limit = max(1, min(int(body.get("days") or 7), 60)), max(20, min(int(body.get("limit") or 200), 1000))
+        days, limit = max(1, min(int(body.get("days") or 7), 92)), int(body.get("limit") or 0)
+        limit = max(20, min(limit, MAX_CONVS)) if limit else MAX_CONVS                          # 0 = tất cả
     except (TypeError, ValueError):
         raise pk.PancakeError("Số ngày hoặc số đoạn chat chưa đúng") from None
     want = {str(x) for x in body.get("pages") or []}
@@ -201,6 +269,7 @@ def start(body: dict) -> dict:
         if STATE["running"]:
             raise pk.PancakeError("Đang học rồi, chờ xong đã")
         CANCEL.clear()
+        ENOUGH.clear()
         STATE.update(IDLE, running=True, step="Đang tìm các đoạn chat")
     threading.Thread(target=_run, args=(pages, names, str(body.get("names"))[:500], days, limit), daemon=True, name="pancake-learn").start()
     return public()
@@ -209,23 +278,27 @@ def start(body: dict) -> dict:
 def _run(pages, names, raw_names, days, limit):
     err = ""
     try:
+        _awake(True)
         got = _collect(pages, names, days, limit)
         if not got:
             seen = ", ".join(p["name"] for p in STATE["people"][:12])
             raise pk.PancakeError("Không thấy đoạn chat nào của các tên này" + (f". Tên có trên Pancake: {seen}" if seen else ""))
         _learn(got, raw_names)
     except Stopped:
-        err = "Đã dừng. Bản cách chat cũ (nếu có) vẫn giữ nguyên"
+        err = "Đã dừng. Phần đã đọc được giữ lại, bấm Bắt đầu học là đọc tiếp. Bản cách chat cũ vẫn nguyên"
     except Exception as e:  # noqa: BLE001 – luồng nền: luôn báo ra màn hình
         from .assistant import AssistantError
         err = str(e) if isinstance(e, (pk.PancakeError, AssistantError)) else f"Lỗi khi học: {type(e).__name__}"
     finally:
+        _awake(False)
         with LOCK:
-            STATE.update(running=False, error=err, step="")
+            STATE.update(running=False, reading=False, eta=0, error=err, step="")
 
 
 def _collect(pages: dict, names: list[str], days: int, limit: int) -> list[dict]:
-    since = time.time() - days * 86400
+    since, everything = time.time() - days * 86400, limit >= MAX_CONVS
+    nk = _names_key(names)
+    seen = _load_seen(nk)
     boxes: dict[str, list] = {}
     info: dict[str, tuple] = {}
     with LOCK:
@@ -233,55 +306,90 @@ def _collect(pages: dict, names: list[str], days: int, limit: int) -> list[dict]
 
     def find(kv):
         pid, p = kv
+        rows: list = []
         try:
             if CANCEL.is_set():
                 return
             m = pc.meta(pid, p["auth"])
             info[pid] = ([(x["shortcut"], _words(x["text"])) for x in m["quick"] if x["text"]], {t["id"]: t["name"] for t in m["tags"]})
-            rows = []
             for n, batch in enumerate(pk._pages_of(pid, p["auth"], "", CANCEL, time.sleep)):
-                fresh = [c for c in batch if pc._ts(c.get("updated_at")) >= since and str(c.get("type") or "INBOX") == "INBOX"]
-                rows += fresh
-                if len(fresh) < len(batch) or n >= 4 or len(rows) >= limit * 2:
+                fresh = [c for c in batch if pc._ts(c.get("updated_at")) >= since]
+                rows += [c for c in fresh if str(c.get("type") or "INBOX") == "INBOX"]      # loạt toàn bình luận thì vẫn đọc tiếp
+                if not fresh or (not everything and (n >= 4 or len(rows) >= limit * 2)):
                     break
             rows.sort(key=lambda c: (not (pk._phones(c) or c.get("has_phone")), not pk._conv_tags(c)))      # đoạn đã có số/thẻ học được nhiều nhất
             boxes[pid] = rows
-        except (pk.PancakeError, pk.Stopped):
-            pass                                                 # Page hết gói… → bỏ qua, học các Page khác
+            with LOCK:
+                STATE["used"] += len(rows)
+        except pk.Stopped:
+            pass
+        except Exception:  # noqa: BLE001 – Page hết gói, lỗi giữa chừng… → học phần đã thấy và các Page khác
+            with LOCK:
+                STATE["bad_pages"] = [*STATE["bad_pages"], p["name"]]
+            if pid in info and rows:
+                boxes[pid] = rows
         finally:
             with LOCK:
                 STATE["done"] += 1
     with ThreadPoolExecutor(pk.WORKERS) as ex:
         list(ex.map(find, pages.items()))
     # xen kẽ các Page để Page nào cũng được học và không dồn dập 1 Page
-    todo = [(pid, box[i]) for i in range(max(map(len, boxes.values()), default=0)) for pid, box in boxes.items() if i < len(box)][:limit * 4]
+    todo = [(pid, box[i]) for i in range(max(map(len, boxes.values()), default=0)) for pid, box in boxes.items() if i < len(box)]
+    if not everything:
+        todo = todo[:limit * 4]
+    if CANCEL.is_set():
+        raise Stopped
     people: Counter = Counter()
     out: list[dict] = []
     with LOCK:
-        STATE.update(step="Đang đọc các đoạn chat", done=0, total=len(todo))
+        STATE.update(step="Đang đọc các đoạn chat", done=0, total=len(todo), used=0, reading=True)
 
     def one(job):
         if CANCEL.is_set():
             return None
         pid, c = job
+        key, ver = f"{pid}|{c['id']}", str(c.get("updated_at"))
+        old = seen.get(key)
+        if old and old["u"] == ver:                              # đã đọc lần trước, từ đó khách chưa nhắn gì thêm
+            return old["r"]
         try:
-            return read_conv(pid, pages[pid]["name"], pages[pid]["auth"], c, names, *info[pid])
+            r = read_conv(pid, pages[pid]["name"], pages[pid]["auth"], c, names, *info[pid])
+            new.append(json.dumps({"k": key, "u": ver, "n": nk, "t": pc._ts(ver), "r": r}, ensure_ascii=False) + "\n")
+            return r
         except Exception:  # noqa: BLE001 – 1 đoạn chat lạ không làm hỏng cả lượt học
             return None
-    with ThreadPoolExecutor(pk.WORKERS) as ex:
+    new: list[str] = []
+    row, t0, fetched = 0, time.time(), 0
+    with ThreadPoolExecutor(pk.WORKERS) as ex, _seen_file().open("a", encoding="utf-8") as disk:
         for i in range(0, len(todo), 16):
             if CANCEL.is_set():
                 raise Stopped
+            if ENOUGH.is_set():
+                break
             for r in ex.map(one, todo[i:i + 16]):
+                if r is None and not CANCEL.is_set():
+                    row += 1
+                    with LOCK:
+                        STATE["failed"] += 1
                 if r:
+                    row = 0
                     people.update(r["people"].keys())
                     if r["lines"]:
                         out.append(r)
+            fetched += len(new)
+            disk.writelines(new)
+            disk.flush()
+            new.clear()
+            if row >= BAD_ROW:
+                raise pk.PancakeError("Pancake không cho đọc tiếp (mất mạng, khoá hết hạn hoặc bị giới hạn). Phần đã đọc được giữ lại, lát nữa bấm Bắt đầu học để đọc tiếp")
+            done = min(i + 16, len(todo))
             with LOCK:
-                STATE.update(done=min(i + 16, len(todo)), used=len(out),
+                STATE.update(done=done, done_read=done, used=len(out), eta=int((len(todo) - done) * (time.time() - t0) / fetched) if fetched >= 32 else 0,
                              people=[{"name": n, "convs": k, "learn": is_staff(n, names)} for n, k in people.most_common(40)])
             if len(out) >= limit:
                 break
+    with LOCK:
+        STATE.update(reading=False, eta=0)
     return out[:limit]
 
 
@@ -310,7 +418,7 @@ BOOK = """Gộp các ghi chép dưới đây thành BẢN HƯỚNG DẪN CÁCH C
 ## Phải chuyển người
 Nhân viên làm khác nhau thì chọn cách xuất hiện nhiều nhất. Điều không có trong ghi chép thì ghi "chưa thấy", không tự nghĩ ra. Không ghi giá tiền, tên người, số tài khoản.
 
-GHI CHÉP:
+THỐNG KÊ và GHI CHÉP:
 """
 
 
@@ -331,16 +439,59 @@ def ask_ai(system: str, prompt: str, _sleep=time.sleep) -> str:
     return ""
 
 
+def stats(got: list[dict]) -> str:
+    """Đếm trên TẤT CẢ đoạn đã đọc: câu nhanh nào dùng nhiều, thẻ nào gắn khi nào."""
+    quick, tag, off, with_phone, closed = Counter(), Counter(), Counter(), Counter(), 0
+    for r in got:
+        quick.update(p["quick"] for p in r["pairs"] if p["quick"])
+        phone = False
+        for line in "\n".join(r["lines"]).splitlines():
+            if line.startswith("» Nhân viên gắn thẻ: "):
+                tag[line[21:]] += 1
+                with_phone[line[21:]] += phone
+            elif line.startswith("» Nhân viên bỏ thẻ: "):
+                off[line[20:]] += 1
+            elif "[SĐT]" in line:
+                phone = True
+        closed += phone
+    out = [f"Tổng {len(got)} đoạn chat, {closed} đoạn có số điện thoại."]
+    if quick:
+        out.append("Câu nhanh dùng để trả lời nhiều nhất: " + ", ".join(f"/{k} ({n} lần)" for k, n in quick.most_common(25)))
+    out += [f"Thẻ {k}: gắn {n} lần, {with_phone[k]} lần sau khi đã có số điện thoại, bỏ {off[k]} lần" for k, n in tag.most_common(25)]
+    return "\n".join(out)
+
+
+def pick(rows: list[dict], k: int) -> list[dict]:
+    """Chọn k đoạn cho AI đọc kỹ: chia đều các Page, ưu tiên đoạn có số điện thoại (có chốt đơn), rải đều theo thời gian."""
+    if len(rows) <= k:
+        return rows
+    box: dict[str, list] = {}
+    for r in rows:
+        box.setdefault(r["pid"], []).append(r)
+    queues = []
+    for v in box.values():
+        a = [r for r in v if "[SĐT]" in "\n".join(r["lines"])]
+        b = [r for r in v if "[SĐT]" not in "\n".join(r["lines"])]
+        q = []
+        for part, n in ((a, k), (b, k)):
+            n = max(1, min(len(part), n))
+            q.append([part[i * len(part) // n] for i in range(n)] if part else [])
+        a, b = q
+        queues.append([r for i in range(max(len(a), len(b))) for r in (*a[i * 2:i * 2 + 2], *b[i:i + 1])])
+    out = [q[i] for i in range(max(map(len, queues))) for q in queues if i < len(q)]
+    return out[:k]
+
+
 def _learn(got: list[dict], raw_names: str):
     # giữ lại vài đoạn không dạy, lấy rải đều, để so sánh cuối cùng
-    can = [r for r in got if any(len(x["real"]) > 25 for x in r["cases"])]
+    can = [r for r in got if r["case"]]
     n = min(N_TEST, len(can) // 5)
     held = can[::max(1, len(can) // n)][:n] if n else []
-    train = [r for r in got if not any(r is h for h in held)]
+    skip = {id(h) for h in held}
+    train = [r for r in got if id(r) not in skip]
     batches, cur = [], ""
-    for i, r in enumerate(train):
+    for i, r in enumerate(pick(train, MAX_AI)):
         t = "\n".join(r["lines"])
-        t = t if len(t) <= 2800 else t[:900] + "\n…\n" + t[-1900:]
         t = f"--- Đoạn {i + 1} (Page {r['page']})\n{t}\n\n"
         if cur and len(cur) + len(t) > BATCH:
             batches.append(cur)
@@ -359,16 +510,23 @@ def _learn(got: list[dict], raw_names: str):
     while len(notes) > 12:                                       # nhiều quá thì gộp dần
         notes = [ask_ai(NOTE_SYS, "Gộp các ghi chép sau, bỏ ý trùng, giữ câu mẫu hay và số lần gặp, tối đa 900 chữ:\n\n" + "\n\n".join(notes[i:i + 6]))
                  for i in range(0, len(notes), 6)]
-    book = mask(ask_ai(NOTE_SYS, BOOK + "\n\n".join(notes)))[:BOOK_MAX]
+    book = mask(ask_ai(NOTE_SYS, BOOK + stats(train) + "\n\n" + "\n\n".join(notes)))[:BOOK_MAX]
     if not book:
         raise pk.PancakeError("AI chưa viết được bản cách chat, bấm học lại")
-    pairs = [p for r in train for p in r["pairs"] if not pc.MONEY.search(pk.norm(p["a"]))][-MAX_PAIRS:]
-    d = {"at": fmt_vn(now_vn()), "names": raw_names, "convs": len(got), "book": book, "pairs": pairs, "tests": []}
+    uniq: dict = {}
+    for r in train:
+        for p in r["pairs"]:
+            if not pc.MONEY.search(pk.norm(p["a"])):
+                uniq.setdefault((p["pid"], pk.norm(p["q"]), pk.norm(p["a"])), p)
+    pairs = list(uniq.values())
+    pairs = [pairs[i * len(pairs) // MAX_PAIRS] for i in range(MAX_PAIRS)] if len(pairs) > MAX_PAIRS else pairs
+    d = {"at": fmt_vn(now_vn()), "names": raw_names, "convs": len(got), "book": book, "pairs": pairs, "tests": [],
+         "scan": {"read": STATE["done_read"], "failed": STATE["failed"], "ai": min(len(train), MAX_AI), "bad_pages": STATE["bad_pages"]}}
     _save(d)
     with LOCK:
         STATE.update(step="Cho AI trả lời thử để so với nhân viên", done=0, total=len(held))
     for r in held:
-        case = max((x for x in r["cases"] if len(x["real"]) > 25), key=lambda x: len(x["chat"]))
+        case = r["case"]
         if CANCEL.is_set():
             break
         try:
@@ -419,6 +577,8 @@ def api(act: str, body: dict) -> dict:
         return start(body)
     if act == "stop":
         CANCEL.set()
+    elif act == "enough":
+        ENOUGH.set()
     elif act == "book":
         return save_book(body.get("text"))
     return public()

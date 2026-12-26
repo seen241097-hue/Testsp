@@ -723,3 +723,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - App chỉ đọc, không gửi tin, không đổi thẻ. Số điện thoại, số tài khoản và địa chỉ nhận ra được thì che trước khi đưa cho AI.
 - **✨ AI soạn** làm theo bản đã học, đọc đơn (số điện thoại, địa chỉ, màu, số lượng, còn thiếu gì) và gợi ý thẻ.
 - Có bảng so câu AI soạn với câu nhân viên đã trả lời. AI vẫn chưa tự gửi.
+
+## v1.3.140 – Dạy AI từ 3 tháng chat
+- 🎓 Dạy AI: chọn được **3 tháng** và **Tất cả** đoạn chat. App đọc hết, hiện số đoạn đã đọc và thời gian còn lại.
+- Tạm dừng, tắt app hay mất mạng thì phần đã đọc vẫn giữ, bấm Bắt đầu học là đọc tiếp. Bấm **Học luôn phần đã đọc** nếu không muốn chờ hết.
+- Kết quả ghi rõ Page nào không đọc được.

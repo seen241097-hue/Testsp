@@ -34,9 +34,9 @@ HTML = r"""<div id="v_pkchat" class="hide">
 <div id="pc_lr" class="hide card" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center"><b style="flex:1">🎓 Dạy AI theo cách chat của nhân viên</b><a id="lr_x" style="cursor:pointer;color:var(--acc)">Đóng</a></div>
  <div class="muted" style="margin:6px 0 10px">App chỉ đọc các đoạn chat cũ, không gửi tin và không đổi thẻ. Học theo các Page đang chọn ở ô chọn Page.</div>
  <label>Tên nhân viên cần học (đúng tên trên Pancake, cách nhau bằng dấu phẩy)</label><input id="lr_names" maxlength="500" placeholder="Nguyễn Văn A, Trần Thị B">
- <div class="lrr"><label>Trong <select id="lr_days"><option value="3">3 ngày</option><option value="7" selected>7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option></select></label>
- <label>Số đoạn chat <select id="lr_lim"><option value="50">50 (chạy thử)</option><option value="200" selected>200</option><option value="500">500</option></select></label>
- <button id="lr_go">Bắt đầu học</button><button class="ghost hide" id="lr_stop">Dừng</button></div>
+ <div class="lrr"><label>Trong <select id="lr_days"><option value="3">3 ngày</option><option value="7" selected>7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option><option value="90">3 tháng</option></select></label>
+ <label>Số đoạn chat <select id="lr_lim"><option value="50">50 (chạy thử)</option><option value="200" selected>200</option><option value="500">500</option><option value="0">Tất cả (chạy nhiều giờ)</option></select></label>
+ <button id="lr_go">Bắt đầu học</button><button class="ghost hide" id="lr_en">Học luôn phần đã đọc</button><button class="ghost hide" id="lr_stop">Tạm dừng</button></div>
  <div id="lr_st" class="muted" style="margin-top:8px"></div>
  <div id="lr_res" class="hide"><h4>Bản cách chat AI đã học (sửa được, AI làm theo bản này)</h4><textarea id="lr_book" maxlength="16000" style="min-height:260px;font-size:13px"></textarea><div class="lrr"><button class="ghost" id="lr_save">Lưu bản đã sửa</button><span id="lr_msg" class="muted"></span></div>
  <h4>So câu AI soạn với câu nhân viên đã trả lời</h4><div id="lr_t"></div></div></div>
@@ -128,14 +128,14 @@ $("pc_send").onclick=async()=>{const text=$("pc_text").value.trim(),cur=PC.cur,k
   try{await pcCall("chat_send",{...cur,text,ai:!!PC.ai});delete PC.draft[k];if(k===pcKey(PC.cur)){$("pc_text").value="";PC.ai="";pcNote("");$("pc_msg").textContent="Đã gửi"}}
   catch(e){if(k===pcKey(PC.cur)){pcNote(e.message);$("pc_msg").textContent=""}else alert(e.message)}finally{$("pc_send").disabled=false;if(k===pcKey(PC.cur)){await pcThread()}pcList()}};
 let LRT=null,LRW=false;
-function lrShow(r,first){$("lr_go").disabled=r.running;$("lr_stop").classList.toggle("hide",!r.running);if(first&&r.names&&!$("lr_names").value)$("lr_names").value=r.names;
+function lrShow(r,first){$("lr_go").disabled=r.running;$("lr_stop").classList.toggle("hide",!r.running);$("lr_en").classList.toggle("hide",!r.running||!r.reading||!r.used);if(first&&r.names&&!$("lr_names").value)$("lr_names").value=r.names;
   const ppl=r.people.length?`<br>Tên thấy trên Pancake: ${r.people.map(p=>`${p.learn?"✅ ":""}${esc(p.name)} (${p.convs})`).join(", ")}`:"";
-  $("lr_st").innerHTML=r.running?`<b>${esc(r.step)}</b> ${r.total?`${r.done}/${r.total}`:""}${r.used?` · đã có ${r.used} đoạn dùng được`:""}${ppl}`:(r.error?`<span class="LỖI">${esc(r.error)}</span>`:"")+(r.at?`${r.error?"<br>":""}Lần học gần nhất: ${esc(r.at)}, ${pkN(r.convs)} đoạn chat, ${pkN(r.pairs)} câu hỏi có câu trả lời`:"")+ppl;
+  $("lr_st").innerHTML=r.running?`<b>${esc(r.step)}</b> ${r.total?`${pkN(r.done)}/${pkN(r.total)}`:""}${r.used?` · ${r.reading?`${pkN(r.used)} đoạn có nhân viên cần học`:`thấy ${pkN(r.used)} đoạn chat`}`:""}${r.failed?` · ${pkN(r.failed)} đoạn không đọc được`:""}${r.eta?` · còn khoảng ${r.eta>=5400?(r.eta/3600).toFixed(1).replace(".",",")+" giờ":Math.max(1,Math.round(r.eta/60))+" phút"}`:""}${ppl}`:(r.error?`<span class="LỖI">${esc(r.error)}</span>`:"")+(r.at?`${r.error?"<br>":""}Lần học gần nhất: ${esc(r.at)}, ${pkN(r.convs)} đoạn chat, ${pkN(r.pairs)} câu hỏi có câu trả lời`+(r.scan?`<br>Đã đọc ${pkN(r.scan.read)} đoạn chat của Page, AI đọc kỹ ${pkN(r.scan.ai)} đoạn, còn lại dùng để thống kê và làm kho câu trả lời${r.scan.failed?`. Không đọc được ${pkN(r.scan.failed)} đoạn`:""}${r.scan.bad_pages.length?`<br><span class="LỖI">Page không đọc được hoặc đọc chưa hết: ${esc(r.scan.bad_pages.join(", "))}</span>`:""}`:""):"")+ppl;
   $("lr_res").classList.toggle("hide",r.running||!r.book&&!r.at);if(!r.running&&(first||LRW)){$("lr_book").value=r.book;
   $("lr_t").innerHTML=r.tests.map(t=>`<div class="lrt"><div><b>Khách · ${esc(t.page)}</b>${esc(t.chat.join("\n"))}</div><div><b>Nhân viên đã trả lời</b>${esc(t.real)}</div><div><b>AI soạn</b>${esc(t.ai)}</div></div>`).join("")||'<div class="muted">Chưa có (cần ít nhất 5 đoạn chat)</div>'}
   LRW=r.running;clearTimeout(LRT);if(r.running&&pcOn()&&!$("pc_lr").classList.contains("hide"))LRT=setTimeout(()=>lrCall("state",{}),2000)}
 async function lrCall(a,b,first){try{lrShow(await pcCall("chat_learn_"+a,b),first);return true}catch(e){if(a==="state"&&LRW)LRT=setTimeout(()=>lrCall("state",{}),4000);else alert(e.message)}}
 $("pc_teach").onclick=()=>{$("pc_lr").classList.remove("hide");lrCall("state",{},true)};$("lr_x").onclick=()=>$("pc_lr").classList.add("hide");
 $("lr_go").onclick=()=>{if($("lr_book").value.trim()&&!confirm("Học lại sẽ thay bản cách chat đang có. Tiếp tục?"))return;lrCall("start",{names:$("lr_names").value,days:$("lr_days").value,limit:$("lr_lim").value,pages:PCG.sel})};
-$("lr_stop").onclick=()=>lrCall("stop",{});$("lr_save").onclick=async()=>{if(await lrCall("book",{text:$("lr_book").value}))$("lr_msg").textContent="Đã lưu"};
+$("lr_stop").onclick=()=>lrCall("stop",{});$("lr_en").onclick=()=>lrCall("enough",{});$("lr_save").onclick=async()=>{if(await lrCall("book",{text:$("lr_book").value}))$("lr_msg").textContent="Đã lưu"};
 """

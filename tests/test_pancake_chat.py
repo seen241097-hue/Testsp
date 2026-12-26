@@ -238,7 +238,7 @@ class TestChat(Base):
         r = self.learn(limit=20)
         self.assertEqual((r["error"], r["convs"], r["book"]), ("", 12, "## Giọng nói chuyện\n- ngắn"))
         self.assertEqual(r["people"], [{"name": "Lan Trần", "convs": 12, "learn": True}])        # khớp cả khi viết ngược họ tên
-        self.assertEqual((len(r["tests"]), r["tests"][0]["ai"], r["pairs"]), (2, "Dạ có ạ", 20))
+        self.assertEqual((len(r["tests"]), r["tests"][0]["ai"], r["pairs"]), (2, "Dạ có ạ", 2))
         note = seen[0]
         self.assertIn("Khách: túi có chống nước không shop\nBot/người khác: Chào bạn\nNhân viên: Dạ túi chống nước nhẹ", note)
         self.assertIn("» Nhân viên gắn thẻ: VIP", note)
@@ -255,6 +255,43 @@ class TestChat(Base):
         self.assertIn("- ngắn", seen[0])
         self.assertIn("CÂU GẦN GIỐNG", seen[0])
         self.assertEqual(pl.save_book(" sửa tay ")["book"], "sửa tay")
+
+    def test_learn_all_and_resume(self):
+        self.shop(70)                                                                            # hơn 1 trang danh sách
+        self.api.convs["P1"][:0] = [conv(200 + i, [], ago(.05), type="COMMENT") for i in range(60)]  # nguyên 1 loạt bình luận mới nhất
+        self.api.fail = {"P2": 404}
+        self.api.convs["P1"].append(conv(99, [], ago(24 * 95)))                                  # cũ hơn 3 tháng
+        seen = self.ai(lambda t: "ghi" if t.startswith("Dưới đây") else "bản mới")
+        reads, real = [], pl.read_conv
+
+        def counted(pid, page, auth, c, *a):
+            reads.append(c["id"])
+            if len(reads) == 20:
+                pl.CANCEL.set()
+            return real(pid, page, auth, c, *a)
+        with mock.patch.object(pl, "read_conv", counted), mock.patch.object(pl, "MAX_AI", 30):
+            r = self.learn(days=90, limit=0)
+            self.assertIn("đọc tiếp", r["error"])
+            first = len(reads)
+            self.assertLess(first, 40)
+            r = self.learn(days=90, limit=0)
+            self.assertEqual((r["error"], r["convs"], len(reads)), ("", 70, 70))                 # đọc tiếp, không đọc lại
+        self.assertNotIn("c99", reads)
+        self.assertEqual(r["scan"], {"read": 70, "failed": 0, "ai": 30, "bad_pages": ["Page P2"]})
+        self.assertEqual(sum(t.count("--- Đoạn") for t in seen if t.startswith("Dưới đây")), 30)
+        book = next(t for t in seen if t.startswith("Gộp"))
+        self.assertIn("Tổng 62 đoạn chat, 62 đoạn có số điện thoại", book)                        # thống kê trên tất cả
+        self.assertIn("Thẻ VIP: gắn 62 lần, 62 lần sau khi đã có số điện thoại", book)
+        self.assertEqual((r["pairs"], self.api.posts), (2, []))                                   # câu trùng chỉ giữ 1
+        self.assertNotIn("0912", pl._seen_file().read_text(encoding="utf-8"))
+
+    def test_learn_stops_when_pancake_refuses(self):
+        self.shop(70)
+        self.ai("x")
+        with mock.patch.object(pl, "read_conv", side_effect=pk.PancakeError("429")):
+            r = self.learn(days=90, limit=0)
+        self.assertIn("không cho đọc tiếp", r["error"])
+        self.assertEqual(r["failed"], 48)
 
     def test_learn_errors_keep_old_book(self):
         self.shop(3)
