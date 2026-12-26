@@ -285,6 +285,72 @@ class TestChat(Base):
         self.assertEqual((r["pairs"], self.api.posts), (2, []))                                   # câu trùng chỉ giữ 1
         self.assertNotIn("0912", pl._seen_file().read_text(encoding="utf-8"))
 
+    def test_ai_error_resumes_without_reading_again(self):
+        from scout.assistant import AssistantError
+        self.shop(30)
+        fail = {"on": True}
+
+        def answer(t):
+            if t.startswith("Gộp"):
+                return "bản mới"
+            if t.startswith("Dưới đây"):
+                if fail["on"] and "Đoạn 13 " in t:
+                    raise AssistantError("Gemini lỗi: khoá sai")
+                return "ghi"
+            return {"reply": "Dạ"}
+        seen = self.ai(answer)
+        reads, real = [], pl.read_conv
+        with mock.patch.object(pl, "read_conv", lambda *a: reads.append(1) or real(*a)), mock.patch.object(pl, "BATCH", 1500):
+            r = self.learn(limit=30)
+            self.assertIn("làm tiếp", r["error"])
+            self.assertEqual((r["book"], len(reads)), ("", 30))
+            fail["on"] = False
+            first = [t for t in seen if t.startswith("Dưới đây")][0]
+            seen.clear()
+            r = self.learn(limit=30)
+        self.assertEqual((r["error"], r["book"], len(reads), r["convs"]), ("", "bản mới", 30, 30))
+        self.assertNotIn(first, seen)                                                            # xấp đã ghi chép không hỏi AI lại
+        self.assertFalse(pl._snap_file().exists())
+
+    def test_slow_ai_gets_smaller_batches(self):
+        from scout.assistant import AssistantError
+
+        def answer(t):
+            if t.count("--- Đoạn") > 2:
+                raise AssistantError("Gemini lỗi: Gemini trả lời quá lâu hoặc mất mạng (The read operation timed out)")
+            return "ghi " + ",".join(x.split()[0] for x in t.split("--- Đoạn ")[1:])
+        self.ai(answer)
+        with mock.patch.object(pl.ask_ai, "__defaults__", (8, lambda s: None)):
+            self.assertEqual(pl.note("".join(f"--- Đoạn {i} (Page A)\nKhách: a\n\n" for i in range(1, 6))), "ghi 1,2\n\nghi 3\n\nghi 4,5")
+
+    def test_changing_names_rereads_only_what_changed(self):
+        self.shop(6)
+        other = [dict(m, **{"from": {"id": "P1", "admin_name": "Lucia Kramer"}}) if (m["from"].get("admin_name") == "Lan Trần") else m for m in self.api.msgs]
+        reads, real = [], pl.read_conv
+
+        def mixed(pid, page, auth, c, *a):                                                       # c4–c6 do Lucia trả lời
+            reads.append(c["id"])
+            keep, self.api.msgs = self.api.msgs, other if c["id"] in ("c4", "c5", "c6") else self.api.msgs
+            try:
+                return real(pid, page, auth, c, *a)
+            finally:
+                self.api.msgs = keep
+        self.ai(lambda t: "x" if t[:4] in ("Dưới", "Gộp ") else {"reply": "Dạ"})
+        with mock.patch.object(pl, "read_conv", mixed), mock.patch.object(pk, "WORKERS", 1):
+            self.assertEqual(self.learn(names="Trần Lan, Lucia Kra")["convs"], 3)
+            # giả bản 1.3.141: chưa ghi "staff"
+            f = pl._seen_file()
+            rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines()]
+            for x in rows:
+                x["r"].pop("staff")
+                x["n"] = "cu"
+            f.write_text("".join(json.dumps(x) + "\n" for x in rows), encoding="utf-8")
+            reads.clear()
+            r = self.learn(names="Trần Lan, Lucia Krame")                                        # thiếu 1 chữ cuối vẫn nhận ra
+        self.assertEqual((sorted(reads), r["convs"]), (["c4", "c5", "c6"], 6))
+        self.assertFalse(pl.is_staff("Lê", ["thao le"]))
+        self.assertFalse(pl.is_staff("Nguyễn Quốc Hùng", ["nguyen quoc dung"]))
+
     def test_learn_stops_when_pancake_refuses(self):
         self.shop(70)
         self.ai("x")

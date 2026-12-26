@@ -162,12 +162,13 @@ class LLM:
         models = ([self.gmodel] if self.gmodel else []) + [m for m in GEMINI_MODELS if m != self.gmodel]
         if os.environ.get("SCOUT_GEMINI_CHAT_MODEL"):
             models.insert(0, os.environ["SCOUT_GEMINI_CHAT_MODEL"])
-        last = ""
+        last, st, busy = "", 0, False
         for model in models:
             for attempt in range(3):
                 st, data = self.gpost(GEMINI_URL.format(model=model), body, key)
                 if st == 200:
-                    self.gmodel = model
+                    if not busy:                                 # chỉ nhớ khi bản trước không dùng được, không phải vì đang quá tải
+                        self.gmodel = model
                     cand = (data.get("candidates") or [{}])[0]
                     parts = (cand.get("content") or {}).get("parts") or []
                     text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
@@ -180,15 +181,18 @@ class LLM:
                 last = msg
                 if st == 400 and "API key" in msg:
                     raise AssistantError("Khóa Gemini sai – vào Cài đặt nhập lại")
-                if st in (429, 500, 503, 599) and attempt < 2:
+                if st in (429, 500, 503) and attempt < 2:        # quá lâu (599) thì chờ thêm cũng vậy → đổi bản khác luôn
                     self.sleep(4 * (attempt + 1))
                     continue
                 break
             if st in (400, 404) and re.search(r"model|not found|not supported", last, re.I):
                 continue
-            if st == 429:
-                raise AssistantError("Gemini miễn phí đang hết lượt (giới hạn mỗi phút/ngày) – đợi 1 phút rồi hỏi lại. " + last[:120])
+            if st in (429, 500, 503, 599):                       # bản này quá tải/hết lượt → thử bản Gemini khác
+                busy = True
+                continue
             raise AssistantError(f"Gemini lỗi: {last[:300]}")
+        if st == 429:
+            raise AssistantError("Gemini miễn phí đang hết lượt (giới hạn mỗi phút/ngày) – đợi 1 phút rồi hỏi lại. " + last[:120])
         raise AssistantError(f"Gemini lỗi: {last[:300]}")
 
 

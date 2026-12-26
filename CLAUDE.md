@@ -98,6 +98,7 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   Learning (v1.3.139, `scout/pancake_learn.py`, read only): reads chats answered by the named staff (names typed by the owner, never commit them) + `tags_update_histories`,
   masks phones/addresses/accounts, AI writes an editable playbook + real Q/A pairs into `pancake_cach_chat.json`; `pancake_chat.compose` uses both and returns JSON
   (reply/handoff/tag/order). v1.3.140: 92 days / all chats, masked reads cached in `pancake_da_doc.jsonl` for resume, AI reads max 600 picked chats, stats + pairs use all. Held-out chats are compared AI vs staff. Auto-send = next step, only after the owner confirms real send/tag and approves the playbook.
+  v1.3.142: AI phase resumes from `pancake_hoc_do.json`; Gemini 429/5xx/timeout falls through to the next model (`LLM._gemini`), slow batches are split.
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).

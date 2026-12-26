@@ -733,3 +733,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - 🎓 Dạy AI: chủ app bấm **Chia sẻ bản này cho cả nhóm**. Máy nhân viên nối cùng Google Sheet tự lấy bản mới khi mở Chat Pancake (khoảng 10 phút xem một lần).
 - Bản riêng của máy nhân viên được để dành trước khi thay. Máy chủ vừa học hoặc sửa bản mới thì không bị bản chung đè lên.
 - Khoá Pancake và khoá AI không đi theo bản học.
+
+## v1.3.142 – Dạy AI không còn dừng vì Gemini chậm
+- Gemini trả lời quá lâu hoặc hết lượt thì app tự đổi bản Gemini khác, chia nhỏ phần cần đọc rồi thử lại.
+- AI lỗi giữa chừng thì phần đã đọc và đã ghi chép vẫn giữ, bấm Bắt đầu học là làm tiếp.
+- Tên gõ thiếu một chữ cái cuối vẫn nhận ra. Đổi danh sách tên chỉ phải đọc lại các đoạn của người thêm hoặc bớt.
