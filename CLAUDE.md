@@ -95,6 +95,9 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   Pages, read thread, send text, toggle tags, AI draft. STEP 1: AI never sends, a person clicks Gửi. Writes are never retried (unknown delivery → blocked for 20 s).
   Main product price = the Page's own quote reply (owner decision). Account token: messages need `customer_id`; writes go to `https://pancake.vn/api/v1` as
   FORM data: send = `messages` + `send_by_platform=web`, tags = `toggle_tag` (value 1/0, psid, whole tag as `tag[k]`); `/tags` returns 404 there. Page token: public API, JSON.
+  Learning (v1.3.139, `scout/pancake_learn.py`, read only): reads chats answered by the named staff (names typed by the owner, never commit them) + `tags_update_histories`,
+  masks phones/addresses/accounts, AI writes an editable playbook + real Q/A pairs into `pancake_cach_chat.json`; `pancake_chat.compose` uses both and returns JSON
+  (reply/handoff/tag/order). Held-out chats are compared AI vs staff. Auto-send = next step, only after the owner confirms real send/tag and approves the playbook.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).
 - Shopee (v1.3.124, `scout/shopee.py` logic + `scout/shopee_ui.py` HTML/JS spliced into `PAGE`, perm `shopee`): merges the owner's Claude skills. Works only on
   files the seller exports (column guess → user confirms mapping), stores `shopee.json` locally, never touches Shopee. Listing export fills the shop's own

@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from scout import pancake as pk, pancake_chat as pc, web  # noqa: E402
+from scout import pancake as pk, pancake_chat as pc, pancake_learn as pl, web  # noqa: E402
 from test_pancake import ACC, Base, FakePancake, conv, jwt, wait  # noqa: E402
 
 
@@ -37,7 +37,7 @@ class FakeChat(FakePancake):
                      {"id": "m1", "from": CUS, "original_message": "giá sao shop", "inserted_at": ago(2)},
                      {"id": "m3", "from": CUS, "original_message": "đắt thế", "inserted_at": ago(1),
                       "attachments": [{"type": "photo", "url": "https://cdn/x.jpg"}, {"type": "photo", "url": "javascript:alert(1)"}]}]
-        self.posts, self.post_fail = [], None
+        self.posts, self.post_fail, self.hist = [], None, {}
 
     def urlopen(self, req, timeout=0):
         u = urllib.parse.urlparse(req.full_url)
@@ -55,9 +55,11 @@ class FakeChat(FakePancake):
                 if self.post_fail:
                     raise self.post_fail
                 return self._r({"success": True})
-            if q.get("access_token") and not q.get("customer_id"):
+            if q.get("access_token") and parts[-1] == "messages" and not q.get("customer_id"):
                 return self._r({"success": False, "message": "Thiếu mã khách hàng"})
-            return self._r({"messages": self.msgs})
+            if parts[-1] == "tags_update_histories":
+                return self._r(self.hist)
+            return self._r({"messages": self.msgs if not q.get("current_count") else []})
         return super().urlopen(req, timeout)
 
 
@@ -167,28 +169,108 @@ class TestChat(Base):
             self.assertTrue(wait(lambda: not pc.STATE["running"]))
         self.assertEqual([c.args[0] for c in rd.call_args_list], ["P2"])
 
-    def test_ai_only_drafts(self):
-        self.load()
-        seen, reply = [], {"text": '"Dạ túi 259k ạ"'}
+    def ai(self, answer):
+        seen = []
 
         class LLM:
+            def provider(self):
+                return "openai"
+
             def turn(self, system, msgs, tools):
                 seen.append(msgs[0]["text"])
-                return reply
-        with mock.patch("scout.assistant.assistant", lambda: mock.Mock(llm=LLM())):
-            self.assertEqual(pc.draft("P1", "c1"), {"text": "Dạ túi 259k ạ", "handoff": ""})
-            reply["text"] = "CHUYEN_NGUOI: khách muốn huỷ đơn"
-            self.assertEqual(pc.draft("P1", "c1"), {"text": "", "handoff": "khách muốn huỷ đơn"})
-            reply["text"] = "Anh chuyển khoản vào STK 123 ạ"
-            self.assertEqual(pc.draft("P1", "c1")["text"], "")
-            self.api.settings = {}
-            pc.META.clear()
-            self.assertIn("chưa có câu trả lời nhanh", pc.draft("P1", "c1")["handoff"])
+                r = answer(msgs[0]["text"]) if callable(answer) else answer
+                return {"text": r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)}
+        p = mock.patch("scout.assistant.assistant", lambda: mock.Mock(llm=LLM()))
+        p.start()
+        self.addCleanup(p.stop)
+        return seen
+
+    def test_ai_only_drafts(self):
+        self.load()
+        box = {}
+        seen = self.ai(lambda _: box["r"])
+        box["r"] = {"reply": "Dạ túi 259k, 2 túi 518k ạ", "tag": "vip", "order": {"phone": "0911111111", "address": "Hà Nội", "address_ok": False, "color": "đen", "qty": 2}}
+        d = pc.draft("P1", "c1")
+        self.assertEqual((d["text"], d["handoff"], d["warn"], d["tag"]["name"]), ("Dạ túi 259k, 2 túi 518k ạ", "", "", "VIP"))
+        self.assertEqual(d["order"]["missing"], ["số điện thoại", "địa chỉ đủ xã, huyện, tỉnh"])         # số AI tự bịa, khách chưa nhắn → không nhận
+        box["r"] = {"reply": "Dạ túi 199k ạ", "tag": "Chưa chốt đơn"}
+        d = pc.draft("P1", "c1")
+        self.assertEqual((d["tag"], "199k" in d["warn"]), (None, True))                          # thẻ đang có rồi; giá lạ → nhắc
+        box["r"] = {"reply": "x", "handoff": "khách muốn huỷ đơn"}
+        self.assertEqual((pc.draft("P1", "c1")["text"], pc.draft("P1", "c1")["handoff"]), ("", "khách muốn huỷ đơn"))
+        box["r"] = {"reply": "Anh chuyển khoản vào STK 123 ạ"}
+        self.assertEqual(pc.draft("P1", "c1")["text"], "")
+        box["r"] = '{"reply": "dở'
+        with self.assertRaisesRegex(pk.PancakeError, "soạn lại"):
+            pc.draft("P1", "c1")
+        n = len(seen)
+        self.api.settings = {}
+        pc.META.clear()
+        self.assertIn("chưa có câu trả lời nhanh", pc.draft("P1", "c1")["handoff"])
+        self.assertEqual(len(seen), n)
         self.assertIn("Túi của P1 259k", seen[0])
         self.assertIn("Khách: đắt thế", seen[0])
         self.assertNotIn("VP Bank", seen[0])                                                     # không đưa tài khoản ngân hàng cho AI
         self.assertNotIn("đựng giày", seen[0])                                                   # câu chào ghi nhầm sản phẩm
-        self.assertEqual((len(seen), self.api.posts), (3, []))                                   # không tự gửi gì
+        self.assertEqual(self.api.posts, [])                                                     # không tự gửi gì
+
+    # ---- học từ nhân viên
+    def shop(self, n=12):
+        lan = {"id": "P1", "name": "Shop", "admin_name": "Lan Trần"}
+        self.api.convs = {"P1": [conv(i, [1], ago(i / 10 + .1), customers=[{"id": f"K{i}"}]) for i in range(1, n + 1)], "P2": []}
+        self.api.msgs = [
+            {"id": "1", "from": CUS, "message": "túi có chống nước không shop", "inserted_at": ago(3)},
+            {"id": "2", "from": {"id": "P1", "admin_name": "Botcake"}, "message": "Chào bạn", "inserted_at": ago(2.9)},
+            {"id": "3", "from": lan, "message": "Dạ túi chống nước nhẹ, chị yên tâm dùng đi mưa nhỏ ạ", "inserted_at": ago(2.8)},
+            {"id": "4", "from": CUS, "message": "0912 345 678\nthôn 2 xã Hoà Bình huyện A tỉnh B", "inserted_at": ago(2)},
+            {"id": "5", "from": lan, "message": "Dạ em chốt 1 túi đen 259k cho chị nhé", "inserted_at": ago(1)}]
+        self.api.hist = {"success": True, "data": [{"action": "add", "user_name": "Lan Trần", "tag_id": 3, "inserted_at": ago(.9)},
+                                                   {"action": "add", "user_name": "Người khác", "tag_id": 1, "inserted_at": ago(.8)}]}
+
+    def learn(self, **b):
+        pl.start({"names": "Trần Lan", **b})
+        self.assertTrue(wait(lambda: not pl.STATE["running"]))
+        return pl.public()
+
+    def test_learn_from_staff(self):
+        self.shop()
+        seen = self.ai(lambda t: "ghi chép" if t.startswith("Dưới đây") else "## Giọng nói chuyện\n- ngắn" if t.startswith("Gộp") else {"reply": "Dạ có ạ"})
+        r = self.learn(limit=20)
+        self.assertEqual((r["error"], r["convs"], r["book"]), ("", 12, "## Giọng nói chuyện\n- ngắn"))
+        self.assertEqual(r["people"], [{"name": "Lan Trần", "convs": 12, "learn": True}])        # khớp cả khi viết ngược họ tên
+        self.assertEqual((len(r["tests"]), r["tests"][0]["ai"], r["pairs"]), (2, "Dạ có ạ", 20))
+        note = seen[0]
+        self.assertIn("Khách: túi có chống nước không shop\nBot/người khác: Chào bạn\nNhân viên: Dạ túi chống nước nhẹ", note)
+        self.assertIn("» Nhân viên gắn thẻ: VIP", note)
+        for secret in ("0912", "345 678", "Hoà Bình", "Lan Trần", "Chưa chốt đơn"):               # che SĐT, địa chỉ; thẻ người khác gắn không tính
+            self.assertNotIn(secret, note)
+            self.assertNotIn(secret, pl._file().read_text(encoding="utf-8"))
+        self.assertEqual(self.api.posts, [])                                                     # chỉ đọc
+        # soạn tin dùng bản đã học + câu gần giống; câu có giá của Page khác thì không dùng
+        self.assertIn("chống nước nhẹ", pl.examples("P2", "có chống nước không"))
+        self.assertEqual(pl.examples("P2", "[SĐT] [ĐỊA CHỈ]"), "")
+        self.load()
+        seen.clear()
+        pc.draft("P1", "c1")
+        self.assertIn("- ngắn", seen[0])
+        self.assertIn("CÂU GẦN GIỐNG", seen[0])
+        self.assertEqual(pl.save_book(" sửa tay ")["book"], "sửa tay")
+
+    def test_learn_errors_keep_old_book(self):
+        self.shop(3)
+        seen = self.ai("x")
+        pl.save_book("bản cũ")
+        with self.assertRaisesRegex(pk.PancakeError, "tên nhân viên"):
+            pl.start({"names": " , "})
+        r = self.learn(names="Không Có")
+        self.assertIn("Lan Trần", r["error"])                                                    # gợi ý tên thật trên Pancake
+        self.assertEqual((r["book"], seen), ("bản cũ", []))
+
+    def test_mask_and_amounts(self):
+        self.assertEqual(pl.mask("sđt +84 912.345.678 nhé\nSTK 1903 5566 7788\nxã A huyện B"), "sđt [SĐT] nhé\nSTK [SỐ]\nxã A huyện B")
+        self.assertEqual(pl.mask("số 5 thôn Đông xã An Bình huyện B"), "[ĐỊA CHỈ]")
+        self.assertEqual(pl.mask("ở huyện có ship tận xã không?"), "ở huyện có ship tận xã không?")
+        self.assertEqual(pl.amounts("259k, 2 túi 519.000đ, 30 ngàn, cao 25 cm"), {259, 519, 30})
 
 
 if __name__ == "__main__":

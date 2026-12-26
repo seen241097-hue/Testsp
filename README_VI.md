@@ -717,3 +717,9 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 ## v1.3.138 – Gộp Page, sửa gắn thẻ
 - Chat Pancake: bấm ô chọn Page để tick nhiều Page xem gộp, đặt tên nhóm để lần sau bấm một cái là mở.
 - Sửa lỗi 404 khi gắn thẻ, đổi luôn cách gửi tin cho đúng cách web Pancake đang dùng.
+
+## v1.3.139 – Dạy AI theo cách chat của nhân viên
+- Chat Pancake → **🎓 Dạy AI**: nhập tên nhân viên, chọn số ngày và số đoạn chat. App đọc các đoạn chat họ đã trả lời, câu nhanh họ dùng, cách chốt đơn và lúc gắn thẻ, rồi viết thành bản hướng dẫn sửa được.
+- App chỉ đọc, không gửi tin, không đổi thẻ. Số điện thoại, số tài khoản và địa chỉ nhận ra được thì che trước khi đưa cho AI.
+- **✨ AI soạn** làm theo bản đã học, đọc đơn (số điện thoại, địa chỉ, màu, số lượng, còn thiếu gì) và gợi ý thẻ.
+- Có bảng so câu AI soạn với câu nhân viên đã trả lời. AI vẫn chưa tự gửi.

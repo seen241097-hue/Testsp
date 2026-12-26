@@ -26,12 +26,24 @@ HTML = r"""<div id="v_pkchat" class="hide">
 #pc_qk div{padding:8px 12px;cursor:pointer;border-bottom:1px solid #26292e;font-size:13px}#pc_qk div:hover,#pc_qk div.on{background:#1f3a2c}#pc_qk span{color:#9aa0a6;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #pc_info{overflow:auto;padding:14px;font-size:13.5px}#pc_info h4{margin:16px 0 6px;font-size:13px;color:#9aa0a6}#pc_info .pctg{cursor:pointer;opacity:.38;font-size:12px;padding:4px 9px}#pc_info .pctg.on{opacity:1}
 #pc_note{padding:8px 12px;margin-bottom:8px;border-radius:8px;background:#3a2f14;color:#f5c26b;font-size:13px}
+#pc_lr{max-height:calc(100vh - 128px);overflow:auto}#pc_lr:not(.hide)+.pc{display:none}.lrr{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px}#v_pkchat .lrr select{width:auto}.lrr button{width:auto;margin:0;padding:9px 16px}.lrr label{margin:0}
+.lrt{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;border-top:1px solid var(--line);padding:10px 0;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}.lrt b{display:block;font-size:12px;color:#9aa0a6}
+#pc_ord{background:#1b1d21;border-radius:8px;padding:10px;margin-top:12px;font-size:13px}#pc_ord a{color:var(--acc);cursor:pointer;font-weight:700}
 @media(max-width:1250px){#v_pkchat .pc{grid-template-columns:290px minmax(0,1fr)}#pc_info{display:none}}
 </style>
+<div id="pc_lr" class="hide card" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center"><b style="flex:1">🎓 Dạy AI theo cách chat của nhân viên</b><a id="lr_x" style="cursor:pointer;color:var(--acc)">Đóng</a></div>
+ <div class="muted" style="margin:6px 0 10px">App chỉ đọc các đoạn chat cũ, không gửi tin và không đổi thẻ. Học theo các Page đang chọn ở ô chọn Page.</div>
+ <label>Tên nhân viên cần học (đúng tên trên Pancake, cách nhau bằng dấu phẩy)</label><input id="lr_names" maxlength="500" placeholder="Nguyễn Văn A, Trần Thị B">
+ <div class="lrr"><label>Trong <select id="lr_days"><option value="3">3 ngày</option><option value="7" selected>7 ngày</option><option value="14">14 ngày</option><option value="30">30 ngày</option></select></label>
+ <label>Số đoạn chat <select id="lr_lim"><option value="50">50 (chạy thử)</option><option value="200" selected>200</option><option value="500">500</option></select></label>
+ <button id="lr_go">Bắt đầu học</button><button class="ghost hide" id="lr_stop">Dừng</button></div>
+ <div id="lr_st" class="muted" style="margin-top:8px"></div>
+ <div id="lr_res" class="hide"><h4>Bản cách chat AI đã học (sửa được, AI làm theo bản này)</h4><textarea id="lr_book" maxlength="16000" style="min-height:260px;font-size:13px"></textarea><div class="lrr"><button class="ghost" id="lr_save">Lưu bản đã sửa</button><span id="lr_msg" class="muted"></span></div>
+ <h4>So câu AI soạn với câu nhân viên đã trả lời</h4><div id="lr_t"></div></div></div>
 <div class="pc">
  <div class="col" style="position:relative"><div id="pc_pg" class="hide"><input id="pg_q" placeholder="Tìm Page"><div id="pg_gr"></div><div id="pg_ls"></div><div class="pgf"><button class="ghost" id="pg_all">Tất cả Page</button><button id="pg_ok">Gộp</button></div><div class="pgf"><input id="pg_nm" maxlength="60" placeholder="Đặt tên nhóm để lưu"><button class="ghost" id="pg_sv">Lưu nhóm</button></div></div><div class="top"><input id="pc_q" placeholder="Tìm tên, số điện thoại, nội dung">
    <div class="two"><button class="ghost" id="pc_page" style="margin:0;padding:8px 10px;font-size:13px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Tất cả Page ▾</button><select id="pc_tag"><option value="">Mọi thẻ</option></select></div>
-   <div id="pc_kind"></div><div class="muted" style="font-size:12px;display:flex;gap:8px"><span id="pc_st" style="flex:1"></span><a id="pc_re" style="color:var(--acc);cursor:pointer">⟳ Làm mới</a></div></div>
+   <div id="pc_kind"></div><div class="muted" style="font-size:12px;display:flex;gap:8px"><span id="pc_st" style="flex:1"></span><a id="pc_teach" style="color:var(--acc);cursor:pointer">🎓 Dạy AI</a><a id="pc_re" style="color:var(--acc);cursor:pointer">⟳ Làm mới</a></div></div>
   <div id="pc_list"></div></div>
  <div class="col"><div id="pc_head" class="muted">Chọn một khách để xem đoạn chat</div><div id="pc_msgs"></div>
   <div id="pc_box" class="hide"><div id="pc_qk" class="hide"></div><div id="pc_note" class="hide"></div>
@@ -85,13 +97,15 @@ async function pcThread(quiet){const k=pcKey(PC.cur),s=++PC.seq;let d;try{d=awai
     return sep+`<div class="pcm ${m.me?"pcme":""}"><div>${m.removed?"<i>Tin đã thu hồi</i>":esc(m.text)}${m.att.map(a=>a.kind==="img"?`<a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(a.url)}"></a>`:`<br><a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">📎 ${esc(a.name)}</a>`).join("")}<small>${m.at?dt.toLocaleTimeString("vi-VN",{hour:"2-digit",minute:"2-digit"}):""}${m.who?" · "+esc(m.who):""}</small></div></div>`}).join("");
   const el=$("pc_msgs");if(el._h!==h){const end=!quiet||el.scrollHeight-el.scrollTop-el.clientHeight<80;el.innerHTML=h||'<div class="muted">Chưa có tin nhắn</div>';el._h=h;if(end)el.scrollTop=el.scrollHeight}
   $("pc_box").classList.remove("hide");$("pc_send").disabled=c.late;if(c.late)$("pc_msg").textContent="Khách nhắn đã quá 24 giờ, Facebook không cho nhắn tiếp";pcInfo()}
+function pcOrd(){const a=PC.sug;if(!a||a.k!==pcKey(PC.cur)||!a.order)return"";const o=a.order,l=(t,v,ok)=>`<div>${ok?"✅":"⬜"} ${t}: ${v?esc(v):'<span class="muted">chưa có</span>'}</div>`;
+  return `<div id="pc_ord"><b>Đơn AI đọc được</b>${l("SĐT",o.phone,o.phone)}${l("Địa chỉ",o.address,o.address_ok)}${l("Màu",o.color,o.color)}${l("Số lượng",o.qty,o.qty)}${o.missing.length?"":"<div><b>Đủ thông tin, có thể chốt đơn</b></div>"}${a.tag&&!PC.d.conv.tags.some(t=>t.id===a.tag.id)?`<div style="margin-top:6px">Gợi ý thẻ: ${esc(a.tag.name)} · <a id="pc_sug">Gắn thẻ này</a></div>`:""}</div>`}
 function pcInfo(){const d=PC.d,c=d.conv,has=new Set(c.tags.map(t=>t.id)),h=`<div style="text-align:center"><div style="display:inline-block">${pcAv(c)}</div><div><b>${esc(c.name)}</b></div><div class="muted" style="font-size:12px">${esc(c.page)}</div></div>
-  <h4>Số điện thoại</h4>${c.phones.length?c.phones.map(p=>`<div>📞 <b>${esc(p)}</b></div>`).join(""):'<span class="muted">Chưa có</span>'}
+  ${pcOrd()}<h4>Số điện thoại</h4>${c.phones.length?c.phones.map(p=>`<div>📞 <b>${esc(p)}</b></div>`).join(""):'<span class="muted">Chưa có</span>'}
   <h4>Khách nhắn lần cuối</h4>${c.last_cus?new Date(c.last_cus*1000).toLocaleString("vi-VN"):"Không rõ"}${c.ad?'<div class="muted">Đến từ quảng cáo</div>':""}
   <h4>Thẻ (bấm để gắn hoặc bỏ)</h4>${d.page_tags.map(t=>`<span class="pctag pctg ${has.has(t.id)?"on":""}" data-t="${esc(t.id)}" ${t.color?`style="background:${esc(t.color)}"`:""}>${has.has(t.id)?"✓ ":""}${esc(t.name)}</span>`).join("")||'<span class="muted">Page chưa có thẻ</span>'}
   <h4>Báo giá của Page</h4>${d.quote?`<div style="white-space:pre-wrap;font-size:12.5px;background:#1b1d21;border-radius:8px;padding:10px">${esc(d.quote)}</div>`:'<span class="LỖI">Page chưa có câu báo giá</span>'}`;
   if($("pc_info")._h!==h||!$("pc_info").innerHTML){$("pc_info").innerHTML=h;$("pc_info")._h=h}}
-$("pc_info").addEventListener("click",async e=>{const t=e.target.closest("[data-t]");if(!t||t._b)return;t._b=1;const k=pcKey(PC.cur);t.style.outline="2px solid #fff";
+$("pc_info").addEventListener("click",async e=>{const t=e.target.id==="pc_sug"?[...document.querySelectorAll("#pc_info [data-t]")].find(x=>x.dataset.t===PC.sug.tag.id):e.target.closest("[data-t]");if(!t||t._b)return;t._b=1;const k=pcKey(PC.cur);t.style.outline="2px solid #fff";
   try{const r=await pcCall("chat_tag",{...PC.cur,tag:t.dataset.t,on:!t.classList.contains("on")});if(k===pcKey(PC.cur)){++PC.seq;PC.d.conv=r.conv;$("pc_info")._h="";pcInfo()}pcList()}catch(x){alert(x.message);t.style.outline="";t._b=0}});
 const pcFill=t=>t.replace(/#SEX\{([^}]*)\}/g,(m,x)=>x.split("|").pop().trim()).replace(/#\{FULL_NAME\}/g,PC.d.conv.name);
 let PCQ=[],PCI=0;
@@ -106,11 +120,22 @@ $("pc_text").onkeydown=e=>{const open=!$("pc_qk").classList.contains("hide");
   else if(e.key==="Escape")$("pc_qk").classList.add("hide");
   else if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(open)pcPick(PCI);else $("pc_send").click()}};
 $("pc_ai").onclick=async()=>{const k=pcKey(PC.cur),b=$("pc_ai");if($("pc_text").value.trim()&&!confirm("Thay nội dung đang gõ bằng câu AI soạn?"))return;b.disabled=true;b.textContent="✨ Đang soạn…";pcNote("");
-  try{const r=await pcCall("chat_draft",PC.cur);if(k!==pcKey(PC.cur)){if(r.text&&!(PC.draft[k]||[""])[0])PC.draft[k]=[r.text,r.text];return}if(r.handoff)pcNote("AI để nhân viên trả lời: "+r.handoff);else{$("pc_text").value=r.text;PC.ai=r.text;$("pc_msg").textContent="AI soạn, đọc lại rồi bấm Gửi";$("pc_text").focus()}}
+  try{const r=await pcCall("chat_draft",PC.cur);if(k!==pcKey(PC.cur)){if(r.text&&!(PC.draft[k]||[""])[0])PC.draft[k]=[r.text,r.text];return}PC.sug={k,tag:r.tag,order:r.order};pcInfo();if(r.handoff)pcNote("AI để nhân viên trả lời: "+r.handoff);else{$("pc_text").value=r.text;PC.ai=r.text;pcNote(r.warn);$("pc_msg").textContent="AI soạn, đọc lại rồi bấm Gửi";$("pc_text").focus()}}
   catch(e){if(k===pcKey(PC.cur))pcNote(e.message)}finally{b.disabled=false;b.textContent="✨ AI soạn"}};
 $("pc_send").onclick=async()=>{const text=$("pc_text").value.trim(),cur=PC.cur,k=pcKey(cur);if(!text||!PC.d||$("pc_send").disabled)return;
   if(!PC.okSend&&!confirm(`Gửi tin này cho khách ${PC.d.conv.name}? Khách nhận được ngay, không thu hồi từ app được.\n\n(App chỉ hỏi lần đầu mỗi khi mở)`))return;PC.okSend=true;
   $("pc_send").disabled=true;$("pc_msg").textContent="Đang gửi…";
   try{await pcCall("chat_send",{...cur,text,ai:!!PC.ai});delete PC.draft[k];if(k===pcKey(PC.cur)){$("pc_text").value="";PC.ai="";pcNote("");$("pc_msg").textContent="Đã gửi"}}
   catch(e){if(k===pcKey(PC.cur)){pcNote(e.message);$("pc_msg").textContent=""}else alert(e.message)}finally{$("pc_send").disabled=false;if(k===pcKey(PC.cur)){await pcThread()}pcList()}};
+let LRT=null,LRW=false;
+function lrShow(r,first){$("lr_go").disabled=r.running;$("lr_stop").classList.toggle("hide",!r.running);if(first&&r.names&&!$("lr_names").value)$("lr_names").value=r.names;
+  const ppl=r.people.length?`<br>Tên thấy trên Pancake: ${r.people.map(p=>`${p.learn?"✅ ":""}${esc(p.name)} (${p.convs})`).join(", ")}`:"";
+  $("lr_st").innerHTML=r.running?`<b>${esc(r.step)}</b> ${r.total?`${r.done}/${r.total}`:""}${r.used?` · đã có ${r.used} đoạn dùng được`:""}${ppl}`:(r.error?`<span class="LỖI">${esc(r.error)}</span>`:"")+(r.at?`${r.error?"<br>":""}Lần học gần nhất: ${esc(r.at)}, ${pkN(r.convs)} đoạn chat, ${pkN(r.pairs)} câu hỏi có câu trả lời`:"")+ppl;
+  $("lr_res").classList.toggle("hide",r.running||!r.book&&!r.at);if(!r.running&&(first||LRW)){$("lr_book").value=r.book;
+  $("lr_t").innerHTML=r.tests.map(t=>`<div class="lrt"><div><b>Khách · ${esc(t.page)}</b>${esc(t.chat.join("\n"))}</div><div><b>Nhân viên đã trả lời</b>${esc(t.real)}</div><div><b>AI soạn</b>${esc(t.ai)}</div></div>`).join("")||'<div class="muted">Chưa có (cần ít nhất 5 đoạn chat)</div>'}
+  LRW=r.running;clearTimeout(LRT);if(r.running&&pcOn()&&!$("pc_lr").classList.contains("hide"))LRT=setTimeout(()=>lrCall("state",{}),2000)}
+async function lrCall(a,b,first){try{lrShow(await pcCall("chat_learn_"+a,b),first);return true}catch(e){if(a==="state"&&LRW)LRT=setTimeout(()=>lrCall("state",{}),4000);else alert(e.message)}}
+$("pc_teach").onclick=()=>{$("pc_lr").classList.remove("hide");lrCall("state",{},true)};$("lr_x").onclick=()=>$("pc_lr").classList.add("hide");
+$("lr_go").onclick=()=>{if($("lr_book").value.trim()&&!confirm("Học lại sẽ thay bản cách chat đang có. Tiếp tục?"))return;lrCall("start",{names:$("lr_names").value,days:$("lr_days").value,limit:$("lr_lim").value,pages:PCG.sel})};
+$("lr_stop").onclick=()=>lrCall("stop",{});$("lr_save").onclick=async()=>{if(await lrCall("book",{text:$("lr_book").value}))$("lr_msg").textContent="Đã lưu"};
 """
