@@ -512,9 +512,11 @@ def draft(pid: str, cid: str) -> dict:
 def api(act: str, body: dict, by: str = "") -> dict:
     if act.startswith("chat_learn_"):
         from . import pancake_learn
-        return pancake_learn.api(act[11:], body)
+        return pancake_learn.api(act[11:], body, by)
     pid, cid = str(body.get("pid") or ""), str(body.get("cid") or "")
     if act == "chat_list":
+        from . import pancake_share
+        pancake_share.check()                                    # máy khác học xong, chia sẻ → máy này tự lấy về
         return listing(body)
     if act == "chat_group":
         return save_group(body.get("name"), body.get("pages"), bool(body.get("remove")))

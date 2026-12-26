@@ -76,15 +76,16 @@ def save_book(text) -> dict:
     with LOCK:
         if STATE["running"]:
             raise pk.PancakeError("Đang học, chờ xong rồi sửa")
-        _save({**load(), "book": str(text or "").strip()[:BOOK_MAX]})
+        _save({**load(), "book": str(text or "").strip()[:BOOK_MAX], "edited": True})
     return public()
 
 
 def public() -> dict:
+    from . import pancake_share
     d = load()
     with LOCK:
         st = dict(STATE)
-    return {**st, "at": d["at"], "names": d["names"], "convs": d["convs"], "book": d["book"], "pairs": len(d["pairs"]), "tests": d["tests"], "scan": d.get("scan")}
+    return {**st, "at": d["at"], "names": d["names"], "convs": d["convs"], "book": d["book"], "pairs": len(d["pairs"]), "tests": d["tests"], "scan": d.get("scan"), "share": pancake_share.public(d)}
 
 
 # ------------------------------------------------------------ các đoạn đã đọc (để đọc tiếp)
@@ -572,11 +573,18 @@ def examples(pid: str, question: str, k: int = 6) -> str:
     return "\n\n".join(f"Khách: {p['q']}\nNhân viên: {p['a']}" for _, p in best[:k])
 
 
-def api(act: str, body: dict) -> dict:
+def api(act: str, body: dict, by: str = "") -> dict:
+    from . import pancake_share
     if act == "start":
         return start(body)
     if act == "stop":
         CANCEL.set()
+    elif act == "share":
+        return pancake_share.push(by)
+    elif act == "pull":
+        pancake_share.check(force=True, wait=True)
+        if pancake_share.STATE["error"]:
+            raise pk.PancakeError(pancake_share.STATE["error"])
     elif act == "enough":
         ENOUGH.set()
     elif act == "book":

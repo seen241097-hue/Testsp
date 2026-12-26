@@ -728,3 +728,8 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - 🎓 Dạy AI: chọn được **3 tháng** và **Tất cả** đoạn chat. App đọc hết, hiện số đoạn đã đọc và thời gian còn lại.
 - Tạm dừng, tắt app hay mất mạng thì phần đã đọc vẫn giữ, bấm Bắt đầu học là đọc tiếp. Bấm **Học luôn phần đã đọc** nếu không muốn chờ hết.
 - Kết quả ghi rõ Page nào không đọc được.
+
+## v1.3.141 – Một máy học, cả nhóm dùng
+- 🎓 Dạy AI: chủ app bấm **Chia sẻ bản này cho cả nhóm**. Máy nhân viên nối cùng Google Sheet tự lấy bản mới khi mở Chat Pancake (khoảng 10 phút xem một lần).
+- Bản riêng của máy nhân viên được để dành trước khi thay. Máy chủ vừa học hoặc sửa bản mới thì không bị bản chung đè lên.
+- Khoá Pancake và khoá AI không đi theo bản học.
