@@ -672,6 +672,13 @@ class Handler(BaseHTTPRequestHandler):
             from .util import now_vn
             return self._send(200, pancake.export_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                               filename=f"khach_pancake_{now_vn():%Y%m%d_%H%M}.xlsx")
+        if self.path == "/api/pancake/product_template":
+            from . import pancake_products
+            return self._send(200, pancake_products.template(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename="san_pham_cho_AI.xlsx")
+        if self.path.startswith("/api/pancake/product_img/"):
+            from . import pancake_products
+            raw = pancake_products.image(self.path.rsplit("/", 1)[1])
+            return self._send(200, raw, "image/jpeg") if raw else self._send(404, {"error": "not found"})
         if self.path == "/api/pancake/quick_export":
             from . import pancake
             return self._send(200, pancake.quick_xlsx(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -718,7 +725,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self):
         n = int(self.headers.get("Content-Length", 0))
-        if n > (90_000_000 if self.path.startswith(("/api/1688/", "/api/img/", "/api/shopee/")) else 2_000_000):
+        if n > (90_000_000 if self.path.startswith(("/api/1688/", "/api/img/", "/api/shopee/", "/api/pancake/chat_product_")) else 2_000_000):
             raise ValueError("Dữ liệu quá lớn")
         return json.loads(self.rfile.read(n) or b"{}")
 

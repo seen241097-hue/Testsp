@@ -30,7 +30,7 @@ BAD_S = 300                  # Page đang lỗi (hết gói…) 5 phút mới th
 META_S = 600                 # thẻ + câu trả lời nhanh: 10 phút
 WINDOW_S = 24 * 3600         # Facebook cho Page trả lời trong 24 giờ kể từ tin cuối của khách
 MAX_TEXT = 2000
-KB_MAX = 14000
+KB_MAX = 30000               # đủ chứa mọi câu trả lời nhanh của Page dài nhất hiện nay (~20.000)
 LOCK = threading.RLock()
 CONVS: dict[str, dict[str, dict]] = {}
 META: dict[str, tuple[float, dict]] = {}
@@ -156,7 +156,7 @@ def meta(pid: str, auth: dict, fresh: bool = False) -> dict:
              "color": t["color"] if re.fullmatch(r"#[0-9a-fA-F]{3,8}", str(t.get("color") or "")) else ""}
             for t in cfg.get("tags") or [] if isinstance(t, dict) and t.get("id") is not None and not t.get("is_deactive")]
     raw = {str(t["id"]): t for t in cfg.get("tags") or [] if isinstance(t, dict) and t.get("id") is not None}
-    m = {"tags": tags, "quick": pk.find_quick(cfg), "raw": raw}
+    m = {"tags": tags, "quick": pk.find_quick(cfg, True), "raw": raw}
     META[pid] = (time.time(), m)
     return m
 
@@ -290,7 +290,7 @@ def _message(pid: str, m: dict) -> dict:
             continue
         kind, url = str(a.get("type") or "").lower(), _https(a.get("url"))
         if url:
-            att.append({"kind": "img" if kind in ("photo", "image", "sticker") or str(a.get("mime_type") or "").startswith("image/") else "file",
+            att.append({"sticker": kind == "sticker", "kind": "img" if kind in ("photo", "image", "sticker") or str(a.get("mime_type") or "").startswith("image/") else "file",
                         "url": url, "name": str(a.get("title") or a.get("name") or kind or "tệp")[:80]})
     return {"id": str(m.get("id") or ""), "me": str(f.get("id") or "") == pid or bool(f.get("admin_id") or f.get("admin_name")),
             "who": str(f.get("admin_name") or ""), "text": pk._text_of(m.get("original_message") or m.get("message") or ""),
@@ -319,7 +319,7 @@ def thread(pid: str, cid: str) -> dict:
         m = meta(pid, p["auth"])
     except pk.PancakeError:
         m = {"tags": [], "quick": []}
-    return {"conv": _show(_conv(pid, cid), time.time()), "msgs": msgs, "page_tags": m["tags"], "quick": m["quick"], "quote": quote(m["quick"])}
+    return {"conv": _show(_conv(pid, cid), time.time()), "msgs": msgs, "page_tags": m["tags"], "quick": [{k: x[k] for k in ("shortcut", "text", "photos")} for x in m["quick"]], "quote": quote(m["quick"])}
 
 
 def quote(quick: list[dict]) -> str:
@@ -441,7 +441,7 @@ TRIAGE = """
 VIỆC CỦA BẠN: tin mới nhất của khách vừa tới. Chọn 1 cách xử lý, ghi vào "action":
 - "bot": dòng "Bot:" ngay sau câu của khách đã trả lời đúng và đủ điều khách hỏi, hoặc khách chỉ nói "ok", "cảm ơn", thả biểu tượng, không cần nói thêm gì. Để "reply" trống.
 - "reply": bot chưa trả lời, trả lời lệch ý, hoặc khách cần tư vấn, đang mua → soạn "reply" như nhân viên. Không lặp lại điều bot vừa nói.
-- "human": thuộc các trường hợp Chuyển người ở trên, hoặc phải xem ảnh khách gửi mới trả lời được (bạn không xem được ảnh). Để "reply" trống.
+- "human": thuộc các trường hợp Chuyển người ở trên, hoặc phải xem ảnh mới trả lời được mà ảnh chưa nhận ra mẫu. Để "reply" trống.
 "why" ghi lý do chọn, tối đa 15 chữ."""
 
 
@@ -457,8 +457,8 @@ def _ask(system: str, shared: str, body: str) -> dict:
 def compose(pid: str, page: str, customer: str, lines: list[str], m: dict, has: list[str], triage: bool = False) -> dict:
     """Soạn tin tiếp theo từ đoạn chat: {text, handoff, warn, tag, order, action, why, usd}. Không gửi, không gắn thẻ.
     triage = AI chọn trước: để bot / tự trả lời / cần người."""
-    from . import pancake_learn as pl
-    kb = knowledge(m["quick"])
+    from . import pancake_learn as pl, pancake_products
+    kb = "\n\n".join(x for x in (pancake_products.text(pid), knowledge(m["quick"])) if x)
     if not kb:
         return {"text": "", "handoff": "Page này chưa có câu trả lời nhanh trên Pancake nên AI không biết giá", "warn": "", "tag": None, "order": None,
                 "action": "human", "why": "Page chưa có câu trả lời nhanh nên AI không biết giá", "usd": 0.0}
@@ -470,7 +470,9 @@ def compose(pid: str, page: str, customer: str, lines: list[str], m: dict, has: 
     shared = f"""Soạn 1 tin nhắn tiếp theo của shop trên Fanpage gửi khách.
 
 Quy tắc bắt buộc (thắng mọi tài liệu bên dưới):
-- Sản phẩm chủ lực của Page là sản phẩm trong câu [baogiakhach] hoặc [chotdon1]. Khách không nói rõ mã thì tư vấn sản phẩm này.
+- Sản phẩm chủ lực của Page là sản phẩm trong câu [baogiakhach] hoặc [chotdon1]. Khách không nói rõ mã và không gửi ảnh thì tư vấn sản phẩm này.
+- Dòng [Ảnh khách gửi: …] là kết quả app xem ảnh giúp bạn. Ghi rõ 1 mẫu: tư vấn, báo giá đúng mẫu đó theo tài liệu. Chưa chắc: hỏi lại khách là mẫu nào, chưa báo giá.
+  Không khớp mẫu nào, hoặc chỉ ghi "(gửi ảnh/tệp)" mà khách đang hỏi về ảnh: chuyển người, không đoán.
 - Giá, ship, màu, kích thước, chất liệu CHỈ lấy trong TÀI LIỆU CỦA PAGE. Sản phẩm chủ lực lấy giá ở câu báo giá / chốt đơn. Không có thì chuyển người, không đoán.
 - Khách chê đắt: nói về chất lượng trước; vẫn phân vân thì đưa mức ưu đãi trong câu [mienship]. Không giảm thấp hơn mức đó.
 - Đơn cần đủ 4 thứ: số điện thoại, địa chỉ 3 cấp trước sáp nhập (xã/phường, quận/huyện, tỉnh/thành), màu, số lượng. Thiếu gì hỏi đúng cái đó, đừng hỏi lại cái khách đã cho.
@@ -536,7 +538,9 @@ def draft(pid: str, cid: str) -> dict:
         raise pk.PancakeError("Đoạn chat chưa có nội dung")
     m = meta(pid, p["auth"])
     names = _names(pid)
-    lines = [f"{'Shop' if x['me'] else 'Khách'}: {x['text'] or '(gửi ảnh/tệp)'}" for x in msgs]
+    from . import pancake_products as pp
+    seen, _ = pp.notes(pid, m["quick"], msgs)
+    lines = [pp.line("Shop" if x["me"] else "Khách", x, seen) for x in msgs]
     return compose(pid, c["page"], c["name"], lines, m, [names[t]["name"] for t in c["tags"] if t in names])
 
 
@@ -544,6 +548,9 @@ def api(act: str, body: dict, by: str = "") -> dict:
     if act.startswith("chat_learn_"):
         from . import pancake_learn
         return pancake_learn.api(act[11:], body, by)
+    if act.startswith("chat_product_"):
+        from . import pancake_products
+        return pancake_products.api(act[13:], body)
     if act.startswith("chat_trial_"):
         from . import pancake_trial
         return pancake_trial.api(act[11:], body)

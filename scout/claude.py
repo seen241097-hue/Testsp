@@ -31,13 +31,13 @@ def _post(body: dict) -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
-def turn(system: str, prompt: str, shared: str = "", max_tokens: int = 6000, sleep=time.sleep) -> dict:
+def turn(system: str, prompt: str | list, shared: str = "", max_tokens: int = 6000, sleep=time.sleep, effort: str = "low") -> dict:
     """shared = phần giống nhau ở mọi câu hỏi (quy tắc, bản cách chat): được nhớ sẵn nên rẻ và nhanh hơn. → {text, usd}"""
     from .assistant import AssistantError
     blocks = [{"type": "text", "text": system + ("\n\n" + shared if shared else "")}]
     if shared:
         blocks[0]["cache_control"] = {"type": "ephemeral"}
-    body = {"model": MODEL, "max_tokens": max_tokens, "output_config": {"effort": "low"}, "system": blocks,
+    body = {"model": MODEL, "max_tokens": max_tokens, "output_config": {"effort": effort}, "system": blocks,
             "messages": [{"role": "user", "content": prompt}]}
     for n in range(TRIES):
         try:

@@ -11,7 +11,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import claude, pancake as pk, pancake_chat as pc, pancake_learn as pl
+from . import claude, pancake as pk, pancake_chat as pc, pancake_learn as pl, pancake_products as pp
 from .paths import data_dir
 from .util import fmt_vn, now_vn
 
@@ -75,8 +75,8 @@ def _who(m: dict) -> str:
     return "Nhân viên" if m["who"] and pk.norm(m["who"]) != "botcake" else "Bot"
 
 
-def _line(m: dict) -> str:
-    return f"{_who(m)}: {m['text'] or '(gửi ảnh/tệp)'}"
+def _line(m: dict, seen: dict) -> str:
+    return pp.line(_who(m), m, seen)
 
 
 def split(msgs: list[dict]) -> tuple[list[dict], list[dict], float]:
@@ -94,6 +94,12 @@ def _real(msgs: list[dict]) -> str:
     return pl.mask("\n".join(m["text"] or "(gửi ảnh)" for m in msgs[:6]))[:900]
 
 
+def _spend(usd: float):
+    d, day = data(), f"{now_vn():%Y-%m-%d}"
+    d["usd"] += usd
+    d["days"] = {day: d["days"].get(day, 0) + usd}
+
+
 def judge(pid: str, cid: str) -> bool:
     """Hỏi AI 1 lượt rồi ghi lại. False = chưa tới lúc hoặc không có tin mới."""
     key = (pid, cid)
@@ -107,19 +113,21 @@ def judge(pid: str, cid: str) -> bool:
         return False
     m, c, names = pc.meta(pid, p["auth"]), pc._conv(pid, cid), pc._names(pid)
     t0 = time.time()
-    a = pc.compose(pid, c["page"], c["name"], [_line(x) for x in see], m, [names[t]["name"] for t in c["tags"] if t in names], triage=True)
+    seen, usd = pp.notes(pid, m["quick"], see)
+    with LOCK:                                                   # tiền xem ảnh tính ngay, kể cả khi bước sau lỗi
+        _spend(usd)
+    a = pc.compose(pid, c["page"], c["name"], [_line(x, seen) for x in see], m, [names[t]["name"] for t in c["tags"] if t in names], triage=True)
     row = {"id": f"{pid}|{cid}|{at:.0f}", "pid": pid, "cid": cid, "page": c["page"], "t": at, "at": fmt_vn(now_vn()), "act": a["action"],
-           "chat": [pl.mask(_line(x))[:400] for x in see[-6:]], "text": pl.mask(a["text"])[:1500], "why": pl.mask(a["why"])[:300], "warn": a["warn"],
-           "tag": (a["tag"] or {}).get("name", ""), "real": _real(real), "sec": round(time.time() - t0, 1), "usd": a["usd"], "mark": "",
+           "chat": [pl.mask(_line(x, seen))[:400] for x in see[-6:]], "text": pl.mask(a["text"])[:1500], "why": pl.mask(a["why"])[:300], "warn": a["warn"],
+           "tag": (a["tag"] or {}).get("name", ""), "real": _real(real), "sec": round(time.time() - t0, 1), "usd": a["usd"] + usd, "mark": "",
            "staff": any(_who(x) == "Nhân viên" and at - x["at"] < STAFF_S for x in see)}
     with LOCK:
-        d, day = data(), f"{now_vn():%Y-%m-%d}"
+        d = data()
         SEEN[key] = at
         TRIED.pop(key, None)
         d["rows"] = [*d["rows"], row][-KEEP:]
-        d["usd"] += a["usd"]
         d["turns"] += 1
-        d["days"] = {day: d["days"].get(day, 0) + a["usd"]}
+        _spend(a["usd"])
         _save()
     return True
 

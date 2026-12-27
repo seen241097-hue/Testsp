@@ -739,6 +739,15 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - AI lỗi giữa chừng thì phần đã đọc và đã ghi chép vẫn giữ, bấm Bắt đầu học là làm tiếp.
 - Tên gõ thiếu một chữ cái cuối vẫn nhận ra. Đổi danh sách tên chỉ phải đọc lại các đoạn của người thêm hoặc bớt.
 
+## v1.3.144 – AI nhận ra mẫu túi trong ảnh khách gửi
+Mở **Chat Pancake → 📦 Sản phẩm** (cần khoá Claude trong Cài đặt).
+1. **Học ảnh từ câu trả lời nhanh:** app lấy ảnh kèm câu báo giá của từng Page và gắn với mã túi. Mẫu chưa có ảnh hiện lên đầu danh sách.
+2. **Tải file để điền mã và ảnh:** mỗi dòng 1 mã (giá, màu, kích thước, ưu đãi, Page áp dụng), dán ảnh nổi trên đúng dòng, rồi bấm **Nạp file đã điền**. Hoặc bấm **Thêm ảnh đặt tên theo mã** (`TDC05.jpg`, `TDC05 (2).jpg`).
+3. **Thử nhận diện 1 ảnh:** chọn Page, đưa 1 ảnh, xem AI nhận ra mẫu nào.
+- Khách gửi ảnh: khớp rõ thì AI tư vấn đúng mẫu; chưa chắc thì hỏi lại khách; không khớp thì chuyển cho người. Áp dụng cho **AI soạn** và **🤖 Chạy thử** (vẫn chỉ ghi lại, không gửi).
+- Tài liệu mỗi Page AI đọc tăng từ 14.000 lên 30.000 chữ cái. Thông số tự nạp luôn được đọc trước.
+- Kho mẫu lưu trên từng máy.
+
 ## v1.3.143 – Chạy thử AI trực Page
 - Chat Pancake có thêm 🤖 Chạy thử: khách nhắn tới, AI chọn để bot lo, tự trả lời hay cần người, rồi ghi lại để so với nhân viên. Không gửi tin, không gắn thẻ.
 - Chấm đúng/sai từng dòng, xem tỷ lệ đúng, tốc độ và tiền AI thật. Có mức tiền tối đa mỗi ngày.

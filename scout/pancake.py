@@ -442,7 +442,38 @@ def _count_photos(v, depth: int = 0) -> int:
     return 0
 
 
-def find_quick(settings: dict) -> list[dict]:
+def _photo_urls(v, depth: int = 0, inside: bool = False) -> list[str]:
+    """Địa chỉ ảnh kèm câu trả lời nhanh. Pancake không ghi tài liệu nên dò: ưu tiên trường url gốc, không có thì địa chỉ https đầu tiên."""
+    if depth > 6:
+        return []
+    if isinstance(v, str):
+        return [v] if inside and v.startswith("https://") else []
+    if isinstance(v, list):
+        return [u for x in v for u in _photo_urls(x, depth + 1, inside)]
+    if isinstance(v, dict):
+        if inside:
+            keys = [k for k in ("url", "content_url", "original_url", "image_url", "src", "preview_url", "thumbnail_url") if str(v.get(k) or "").startswith("https://")]
+            got = [str(v[k]) for k in keys[:1]] or [u for x in v.values() for u in _photo_urls(x, depth + 1, True)][:1]
+            return got
+        return [u for k, x in v.items() for u in _photo_urls(x, depth + 1, k in ("photos", "images", "attachments", "files"))]
+    return []
+
+
+def _photo_shape(v, depth: int = 0) -> list[str]:
+    """Tên các trường của 1 ảnh (không kèm giá trị) để biết vì sao không lấy được ảnh."""
+    if depth > 6:
+        return []
+    if isinstance(v, list):
+        return next((s for x in v if (s := _photo_shape(x, depth + 1))), [])
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if k in ("photos", "images", "attachments", "files") and isinstance(x, list) and x:
+                return sorted(map(str, x[0]))[:20] if isinstance(x[0], dict) else [type(x[0]).__name__]
+        return next((s for x in v.values() if (s := _photo_shape(x, depth + 1))), [])
+    return []
+
+
+def find_quick(settings: dict, photos_too: bool = False) -> list[dict]:
     """Câu trả lời nhanh trong phần cài đặt Page. Tài liệu Pancake không ghi tên trường nên dò theo tên."""
     out = []
     for key, v in settings.items():
@@ -455,6 +486,8 @@ def find_quick(settings: dict) -> list[dict]:
             if text or photos:
                 name = next((str(x[k]) for k in ("shortcut", "short_cut", "title", "name", "key") if isinstance(x.get(k), (str, int))), "")
                 out.append({"shortcut": name.strip()[:200], "text": text[:5000], "photos": photos})
+                if photos_too and photos:
+                    out[-1].update(imgs=list(dict.fromkeys(_photo_urls(x)))[:8], shape=_photo_shape(x))
     return out
 
 

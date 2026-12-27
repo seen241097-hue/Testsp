@@ -104,6 +104,9 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).
+  Products + photo matching (v1.3.144, `scout/pancake_products.py`, `/api/pancake/chat_product_*`): reference photos per bag code from quick-reply images (`find_quick(…, True)` adds `imgs`)
+  plus the user's Excel/named images (`pancake_san_pham.json`, `pancake_anh_mau/`). `notes()` turns a customer photo into a `[Ảnh khách gửi: …]` line (one Claude vision call per message, only that Page's models);
+  unsure = ask, no match = hand over. Real Pancake photo field names are unverified: on failure the panel shows the field names (`scan.shape`).
 - Shopee (v1.3.124, `scout/shopee.py` logic + `scout/shopee_ui.py` HTML/JS spliced into `PAGE`, perm `shopee`): merges the owner's Claude skills. Works only on
   files the seller exports (column guess → user confirms mapping), stores `shopee.json` locally, never touches Shopee. Listing export fills the shop's own
   mass-upload template by hidden row-1 keys (`ps_*`), data from row 7. Images come from the Muse studio. File layouts other than that template are assumed from
