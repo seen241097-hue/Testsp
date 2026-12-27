@@ -739,6 +739,10 @@ Quyền nhân viên: thêm mục "Trợ lý AI" và "Tin nhắn khách".
 - AI lỗi giữa chừng thì phần đã đọc và đã ghi chép vẫn giữ, bấm Bắt đầu học là làm tiếp.
 - Tên gõ thiếu một chữ cái cuối vẫn nhận ra. Đổi danh sách tên chỉ phải đọc lại các đoạn của người thêm hoặc bớt.
 
+## v1.3.145 – Không đăng bài chỉ có mô tả mà thiếu video
+- Khi đăng bằng trình soạn bài viết (cách dự phòng khi chưa gắn được nút Gửi tin nhắn), app chỉ bấm Chia sẻ sau khi thấy video đã nằm trong bài. Sau 2 phút vẫn không thấy thì báo lỗi "Video chưa gắn được vào bài" và **chưa đăng gì**, thử lại được mà không sợ trùng.
+- Không còn đưa video nhầm vào ô chỉ nhận ảnh.
+
 ## v1.3.144 – AI nhận ra mẫu túi trong ảnh khách gửi
 Mở **Chat Pancake → 📦 Sản phẩm** (cần khoá Claude trong Cài đặt).
 1. **Học ảnh từ câu trả lời nhanh:** app lấy ảnh kèm câu báo giá của từng Page và gắn với mã túi. Mẫu chưa có ảnh hiện lên đầu danh sách.

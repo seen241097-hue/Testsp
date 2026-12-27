@@ -613,7 +613,9 @@ FAKE_POST_COMPOSER = """<html><body><h3>Tạo bài viết</h3><div contenteditab
 const f=document.getElementById('f');
 document.getElementById('add').onclick=()=>{f.disabled=false;f.remove();document.body.appendChild(f)};
 // input chỉ "có" sau khi bấm Thêm ảnh/video
-f.onchange=()=>setTimeout(()=>{document.getElementById('pub').disabled=false},800);
+// như Facebook thật: có chữ là nút Đăng sáng, dù video chưa vào bài. Page 603: Facebook bỏ qua file.
+document.getElementById('cap').oninput=()=>{document.getElementById('pub').disabled=false};
+f.onchange=()=>setTimeout(()=>{if(location.search.includes('603'))return;const d=document.createElement('div');d.innerText=f.files[0].name;document.body.prepend(d);document.getElementById('pub').disabled=false},3000);
 document.getElementById('pub').onclick=()=>{fetch('/posted',{method:'POST',body:JSON.stringify({kind:'video',file:f.files[0].name,caption:document.getElementById('cap').innerText})})
   .then(()=>{document.getElementById('done').innerText='Bài viết của bạn đã được đăng'})};
 </script></body></html>""".replace("FOOT", FOOT)
@@ -819,6 +821,10 @@ class TestRealBrowser(Base):
         self.assertEqual(list(w._ctxs), [f"fb_{UID}"])                    # 1 Chrome cho tài khoản, dùng lại cho mọi việc
         self.assertLessEqual(len(w._ctxs[f"fb_{UID}"].pages), 2)             # mỗi việc 1 tab, xong tự đóng
         self.assertEqual(FakeFB.posted[-1], {"kind": "video", "file": "reel_test.mp4", "caption": "Video bài viết"})
+        n, w.ATTACH_WAIT = len(FakeFB.posted), 5                          # video không vào bài → không được đăng bài chỉ có chữ
+        with self.assertRaisesRegex(fbb.BrowserError, "KHÔNG bấm Chia sẻ"):
+            w.post_video(f"fb_{UID}", "603", str(vid), "Chỉ có chữ reel_test.mp4", headless=True)
+        self.assertEqual(len(FakeFB.posted), n)
 
 
 if __name__ == "__main__":

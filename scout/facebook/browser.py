@@ -75,6 +75,20 @@ FOOTER_JS = """([nextSrc, shareSrc]) => {
   best.e.setAttribute('data-scout-act', '1');
   return {kind: best.k, disabled: best.dis, text: best.t};
 }"""
+# Dấu hiệu video đã nằm trong bài: khung xem trước, tên file, nút xoá/sửa video. Trình soạn BÀI VIẾT cho bấm Đăng khi mới có chữ.
+MEDIA_JS = """(name) => {
+  const big = e => { const r = e.getBoundingClientRect(); return r.width > 30 && r.height > 30 };
+  let n = document.querySelectorAll('video').length;
+  n += [...document.querySelectorAll('img')].filter(e => /^(blob|data):/.test(e.currentSrc || e.src || '') && big(e)).length;
+  const lab = /(xo[áa]|gỡ|chỉnh sửa|thay|remove|delete|edit|replace) (video|file phương tiện|media)/i;
+  n += [...document.querySelectorAll('button,[role=button]')].filter(e => lab.test(e.getAttribute('aria-label') || e.innerText || '')).length;
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) {
+    const e = w.currentNode.parentElement;
+    if (w.currentNode.data.includes(name) && e && !e.closest('[contenteditable=true],script,style')) n++;
+  }
+  return n;
+}"""
 UPLOAD_RE = re.compile(r"(Thêm video|Tải video lên|Tải lên|Chọn video|Chọn tệp|Upload video|Upload|Add video|Select video|Kéo và thả|Drag and drop)", re.I)
 BLOCK_RE = re.compile(r"(checkpoint|two_step_verification|/login)", re.I)
 
@@ -590,7 +604,9 @@ class BrowserWorker:
         """Đưa file video vào trình soạn: ô chọn file có sẵn, hoặc bấm 'Thêm video'/'Tải lên' để hiện ô chọn file."""
         if re.search(r"/login|checkpoint", page.url) or page.locator("input[type=password]").count():
             raise BrowserError("Facebook đang đòi đăng nhập lại – vào Acc FB bấm 'Đăng nhập lại'", self._shot(page, "dang_nhap"))
-        inp = page.locator("input[type=file]")
+        # bỏ ô chỉ nhận ảnh: đưa video vào đó thì Facebook lặng lẽ bỏ qua, bài chỉ còn chữ
+        inp = page.locator("input[type=file]:not([accept]), input[type=file][accept=''], input[type=file][accept*='video'], "
+                           "input[type=file][accept*='*/*'], input[type=file][accept*='.mp4'], input[type=file][accept*='.mov']")
         end = time.time() + 20
         while time.time() < end:
             if inp.count():
@@ -1017,6 +1033,15 @@ class BrowserWorker:
                 break
         return n
 
+    ATTACH_WAIT = 120
+
+    @staticmethod
+    def _media(page, video: str) -> int:
+        try:
+            return int(page.evaluate(MEDIA_JS, Path(video).name))
+        except Exception:  # noqa: BLE001 – trang đang chuyển: coi như chưa thấy
+            return 0
+
     def _footer(self, page) -> dict | None:
         """Nút hành động ở chân trình soạn (Tiếp / Chia sẻ). Bỏ qua chữ 'Chia sẻ' trên thanh các bước phía trên."""
         try:
@@ -1046,6 +1071,7 @@ class BrowserWorker:
                 prog("tai", "done", "", sub=f"Mở trình soạn {label}")
                 step = "tải video lên"
                 prog("tai", "doing", Path(video).name, sub="Chọn video")
+                media0 = self._media(page, video)
                 self._attach(page, video, kind)
                 prog("tai", "done", "", sub="Chọn video")
                 prog("tai", "doing", f"Đang tải {Path(video).name} lên Facebook", sub="Tải video lên")
@@ -1060,11 +1086,18 @@ class BrowserWorker:
                 prog("tai", "doing", "Chờ Facebook xử lý video", sub="Tải video lên")
                 step = "chờ video tải xong"
                 deadline = time.time() + upload_timeout
-                shared, nexts = False, 0
+                shared, nexts, bare = False, 0, 0.0
                 while time.time() < deadline:
                     self._dismiss_popups(page)
                     f = self._footer(page)
                     if f and not f["disabled"]:
+                        if kind != "reel" and not nexts and self._media(page, video) <= media0:
+                            bare = bare or time.time()       # nút đã sáng nhưng trong bài mới có chữ → chưa được bấm
+                            if time.time() - bare > self.ATTACH_WAIT:
+                                raise BrowserError("Video chưa gắn được vào bài nên app KHÔNG bấm Chia sẻ, chưa đăng gì lên Page. Thử lại được, không sợ trùng"
+                                                   + self._where(page), self._shot(page, "thieu_video"))
+                            self._wait(page, 2000)
+                            continue
                         if f["kind"] == "next":
                             step = "bấm Tiếp"
                             if nexts == 0:
