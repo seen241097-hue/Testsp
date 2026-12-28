@@ -760,3 +760,11 @@ Mở **Chat Pancake → 📦 Sản phẩm** (cần khoá Claude trong Cài đặ
 ## v1.3.146 – Bỏ thông báo đỏ khi tạm dừng đăng
 - Khi tạm dừng đăng, app không còn hiện dải thông báo đỏ lớn trong từng mục. Nút đỏ góc trên ghi "Đang tạm dừng · Tiếp tục đăng".
 - Rê chuột lên nút để xem lý do, thời điểm dừng, số bài đang chờ và số bài đã hẹn trên Facebook.
+
+## v1.3.147 – AI tự trả lời khách trên Page được bật
+Chọn Page ở **Chat Pancake**, mở **🤖 AI trực Page**, bấm **Bật tự trả lời**. Mặc định tắt, chỉ tài khoản chủ bật được, ai cũng tắt được.
+- AI trả lời theo cách chat đã học và giá trong câu trả lời nhanh của Page, chỉ với tin khách nhắn sau khi bật. App phải đang mở, chỉ bật trên 1 máy.
+- AI để lại cho người: khiếu nại, huỷ đơn, đổi trả, cọc, mua sỉ, đòi gặp nhân viên, hoặc AI không chắc. Xem ở **⚠ Cần người xem**.
+- Nhân viên đã chat với khách trong 2 giờ gần đây thì AI đứng ngoài. AI không gửi số tài khoản, không gửi giá lạ, không gắn thẻ, không tạo đơn.
+- **Đủ thông tin đơn**: khách đã cho đủ số điện thoại, địa chỉ, màu, số lượng, nhân viên vào lên đơn.
+- Mỗi khách tối đa 15 tin AI trong 24 giờ. Gửi lỗi 3 lần liền thì app tự tắt tự trả lời.

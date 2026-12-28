@@ -1,4 +1,7 @@
-"""Chạy thử AI trực Page: mỗi tin mới của khách, AI chọn để bot / tự trả lời / cần người. CHỈ GHI LẠI, không gửi tin, không gắn thẻ.
+"""AI trực Page: mỗi tin mới của khách, AI chọn để bot / tự trả lời / cần người.
+
+- Page chạy thử: CHỈ GHI LẠI. Page nằm trong "auto" (chủ bật từng Page, mặc định trống): câu "tự trả lời" được gửi thật cho khách. Không bao giờ gắn thẻ.
+- Trước khi gửi thật luôn đọc lại đoạn chat (_block + _auto); nghi ngờ gì thì giữ lại cho người. Mỗi lượt gửi đúng 1 lần, lỗi không gửi lại.
 
 - Chờ SETTLE_S giây sau tin cuối của khách để Botcake trả lời và khách nhắn hết ý, rồi mới hỏi AI (Claude Haiku) đúng 1 lần cho lượt đó.
 - Sau đó lấy câu nhân viên trả lời thật để người quản lý so sánh, chấm đúng/sai.
@@ -6,7 +9,9 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -21,11 +26,14 @@ STAFF_S = 2 * 3600           # nhân viên vừa chat trong 2 giờ → khi ch�
 REAL_S = 24 * 3600           # chờ câu trả lời thật của nhân viên tối đa 24 giờ
 PAUSE_S = 300                # khoá sai, hết tiền → nghỉ rồi thử lại
 KEEP = 1500
+MAX_DAY = 15                 # tối đa số tin AI tự gửi cho 1 khách trong 24 giờ (chặn 2 máy nói qua nói lại)
+MAX_FAIL = 3                 # gửi lỗi liền mấy lần thì tự tắt tự trả lời
 VND = 26300                  # 1 USD, tạm tính
 ACTS = ("bot", "reply", "human")
 LOCK = threading.RLock()
 STOP = threading.Event()
-STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0}
+STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0, "fails": 0, "off": "", "from": {}}
+SEND = threading.Lock()
 SEEN: dict[tuple, float] = {}
 TRIED: dict[tuple, int] = {}
 DATA: dict = {}
@@ -36,7 +44,7 @@ def _file():
 
 
 def _blank() -> dict:
-    return {"on": False, "pages": [], "cap": 100, "days": {}, "rows": [], "usd": 0.0, "turns": 0}
+    return {"on": False, "pages": [], "cap": 100, "days": {}, "rows": [], "usd": 0.0, "turns": 0, "auto": [], "mine": {}}
 
 
 def data() -> dict:
@@ -62,7 +70,8 @@ def _save():
 def reset():
     STOP.set()
     with LOCK:
-        STATE.update(running=False, error="", until=0.0, since=0.0, gen=STATE["gen"] + 1)
+        STATE.update(running=False, error="", until=0.0, since=0.0, fails=0, off="", gen=STATE["gen"] + 1)
+        STATE["from"] = {}
         SEEN.clear()
         TRIED.clear()
         DATA.clear()
@@ -72,7 +81,23 @@ def reset():
 def _who(m: dict) -> str:
     if not m["me"]:
         return "Khách"
+    if m.get("ai"):
+        return "Shop"                                            # tin AI tự gửi: hiện dưới tên chủ khoá nhưng không phải nhân viên
     return "Nhân viên" if m["who"] and pk.norm(m["who"]) != "botcake" else "Bot"
+
+
+def _sign(text: str) -> str:
+    return hashlib.sha1(re.sub(r"\W+", "", pk.norm(text)).encode()).hexdigest()[:16]
+
+
+def _read(pid: str, cid: str) -> list[dict]:
+    """Đọc đoạn chat, đánh dấu tin do AI tự gửi."""
+    msgs = pc.messages(pid, cid)
+    with LOCK:
+        mine = {x[0] for x in data()["mine"].get(f"{pid}|{cid}", [])}
+    for m in msgs:
+        m["ai"] = m["me"] and bool(m["text"]) and _sign(m["text"]) in mine
+    return msgs
 
 
 def _line(m: dict, seen: dict) -> str:
@@ -105,8 +130,8 @@ def judge(pid: str, cid: str) -> bool:
     key = (pid, cid)
     p = pc._page(pid)
     pl._pace(pid)
-    see, real, at = split(pc.messages(pid, cid))
-    if at <= max(SEEN.get(key, 0), STATE["since"]):
+    see, real, at = split(_read(pid, cid))
+    if at <= max(SEEN.get(key, 0), _since(pid)):
         SEEN[key] = max(at, _asked(pc._conv(pid, cid)), SEEN.get(key, 0))                    # khách chỉ bấm/xem, không có tin mới
         return False
     if time.time() - at < SETTLE_S:
@@ -116,11 +141,12 @@ def judge(pid: str, cid: str) -> bool:
     seen, usd = pp.notes(pid, m["quick"], see)
     with LOCK:                                                   # tiền xem ảnh tính ngay, kể cả khi bước sau lỗi
         _spend(usd)
-    a = pc.compose(pid, c["page"], c["name"], [_line(x, seen) for x in see], m, [names[t]["name"] for t in c["tags"] if t in names], triage=True)
+    a = pc.compose(pid, c["page"], c["name"], [_line(x, seen) for x in see], m, [names[t]["name"] for t in c["tags"] if t in names], triage=True, auto=pid in data()["auto"])
     row = {"id": f"{pid}|{cid}|{at:.0f}", "pid": pid, "cid": cid, "page": c["page"], "t": at, "at": fmt_vn(now_vn()), "act": a["action"],
            "chat": [pl.mask(_line(x, seen))[:400] for x in see[-6:]], "text": pl.mask(a["text"])[:1500], "why": pl.mask(a["why"])[:300], "warn": a["warn"],
            "tag": (a["tag"] or {}).get("name", ""), "real": _real(real), "sec": round(time.time() - t0, 1), "usd": a["usd"] + usd, "mark": "",
-           "staff": any(_who(x) == "Nhân viên" and at - x["at"] < STAFF_S for x in see)}
+           "staff": any(_who(x) == "Nhân viên" and at - x["at"] < STAFF_S for x in see),
+           "order": bool(a["order"]) and not a["order"]["missing"], "sent": "", "hold": ""}
     with LOCK:
         d = data()
         SEEN[key] = at
@@ -129,7 +155,98 @@ def judge(pid: str, cid: str) -> bool:
         d["turns"] += 1
         _spend(a["usd"])
         _save()
+    if pid in data()["auto"]:
+        _auto(row, a["text"])
     return True
+
+
+# ------------------------------------------------------------ tự trả lời khách (chỉ Page chủ đã bật)
+def _block(row: dict, text: str, msgs: list[dict]) -> str:
+    """Lý do KHÔNG gửi, rỗng = được gửi. msgs vừa đọc lại ngay trước khi gửi."""
+    pid, cid, at, now = row["pid"], row["cid"], row["t"], time.time()
+    msgs = [m for m in msgs if not m["removed"] and (m["text"] or m["att"])]
+    cus = max((m["at"] for m in msgs if not m["me"]), default=0)
+    if cus > at:
+        return "Khách vừa nhắn thêm, AI trả lời ở lượt sau"
+    if cus < at:
+        return "Không đọc lại được tin của khách"
+    if any(m["at"] >= at and _who(m) in ("Nhân viên", "Shop") for m in msgs):
+        return "Đã có người trả lời trước"
+    if any(_who(m) == "Nhân viên" and at - m["at"] < STAFF_S for m in msgs):
+        return "Nhân viên vừa chat với khách này, AI không chen vào"
+    if row["warn"]:
+        return row["warn"]
+    if re.search(r"https?://|www\.|[\[\]{}<>]", text):
+        return "Câu trả lời có đường link hoặc ký hiệu lạ"
+    with LOCK:
+        d = data()
+        if any(r["pid"] == pid and r["cid"] == cid and r["act"] == "human" and r["t"] < at and now - r["t"] < REAL_S
+               and not any(_who(m) == "Nhân viên" and m["at"] > r["t"] for m in msgs) for r in d["rows"]):
+            return "Khách này đang chờ nhân viên xử lý việc trước đó"
+        if sum(now - x[1] < REAL_S for x in d["mine"].get(f"{pid}|{cid}", [])) >= MAX_DAY:
+            return f"AI đã gửi {MAX_DAY} tin cho khách này trong 24 giờ, để người xem"
+    return ""
+
+
+def _auto(row: dict, text: str):
+    """Gửi thật câu AI vừa soạn. Không ném lỗi: lượt này đã ghi, không hỏi AI lại, không gửi lại."""
+    if row["act"] != "reply" or not text:
+        return
+    pid, cid, gen, hold, sent = row["pid"], row["cid"], STATE["gen"], "", ""
+    try:
+        hold = _block(row, text, _read(pid, cid))
+        if not hold:
+            with SEND:
+                with LOCK:
+                    d = data()
+                    if STOP.is_set() or STATE["gen"] != gen or pid not in d["auto"]:
+                        hold = "Đã tắt tự trả lời"
+                    else:                                        # ghi trước khi gửi: lỡ mất mạng vẫn nhận ra tin của mình
+                        d["mine"][f"{pid}|{cid}"] = [*d["mine"].get(f"{pid}|{cid}", []), [_sign(text), time.time()]][-40:]
+                        d["mine"] = {k: v for k, v in d["mine"].items() if time.time() - v[-1][1] < 7 * 24 * 3600}
+                        _save()
+                if not hold:
+                    pc.send(pid, cid, text, by="AI tự trả lời", ai=True)
+                    sent = fmt_vn(now_vn())
+                    STATE["fails"] = 0
+    except pk.PancakeError as e:
+        hold = f"Gửi lỗi: {e}"
+        with LOCK:
+            STATE["fails"] += 1
+            if STATE["fails"] >= MAX_FAIL and data()["auto"]:
+                data()["auto"] = []
+                STATE["off"] = f"Gửi lỗi {MAX_FAIL} lần liền nên app đã tự tắt tự trả lời. Lỗi: {e}"
+    with LOCK:
+        row.update(sent=sent, hold=hold)
+        _save()
+
+
+def auto(body: dict) -> dict:
+    """Bật/tắt gửi thật cho đúng các Page được chọn. Không có kiểu "mọi Page" ngầm."""
+    if not body.get("on"):
+        with SEND, LOCK:                                         # chờ tin đang gửi dở xong rồi mới báo đã tắt
+            data()["auto"] = []
+            STATE["off"] = ""
+            _save()
+        return public(body)
+    known = pc._pages()
+    want = body.get("pages") if isinstance(body.get("pages"), list) else []
+    pages = [p for p in dict.fromkeys(map(str, want)) if p in known]
+    if not pages:
+        raise pk.PancakeError("Chọn Page ở ô chọn Page trước, rồi bật tự trả lời cho Page đó")
+    if not pl.load()["book"]:
+        raise pk.PancakeError("AI chưa học cách chat của nhân viên. Chạy 🎓 Dạy AI trước đã")
+    with LOCK:
+        run = STATE["running"]
+        old = data()["pages"] if run else []
+    if not run:
+        start({"pages": pages, "cap": body.get("cap")})
+    with LOCK:
+        data().update(auto=pages, pages=list(dict.fromkeys([*old, *pages])))
+        STATE.update(fails=0, off="")
+        STATE["from"] = {**STATE["from"], **{p: time.time() for p in pages}}
+        _save()
+    return public(body)
 
 
 def fill():
@@ -146,7 +263,7 @@ def fill():
             return
         pl._pace(pid)
         up = pc._conv(pid, cid)["at"]
-        msgs = pc.messages(pid, cid)
+        msgs = _read(pid, cid)
         for r in rows:
             end = min((m["at"] for m in msgs if not m["me"] and m["at"] > r["t"] + 1), default=float("inf"))
             got = [m for m in msgs if r["t"] < m["at"] < end and _who(m) == "Nhân viên" and (m["text"] or m["att"])]
@@ -157,6 +274,11 @@ def fill():
 
 
 # ------------------------------------------------------------ vòng chạy
+def _since(pid: str) -> float:
+    """Chỉ tính tin khách nhắn sau mốc này: lúc bấm chạy, hoặc lúc bật tự trả lời cho Page."""
+    return max(STATE["since"], STATE["from"].get(pid, 0))
+
+
 def _asked(c: dict) -> float:
     """Giờ khách nhắn gần nhất theo danh sách hội thoại."""
     return c["last_cus"] or (c["at"] if c["wait"] else 0.0)
@@ -179,7 +301,7 @@ def tick():
     pc.refresh(only=pages)
     with LOCK:
         due = [(c["pid"], c["cid"]) for p in pages for c in (pc.CONVS.get(p) or {}).values()
-               if max(SEEN.get((c["pid"], c["cid"]), 0), STATE["since"]) < _asked(c) <= now - SETTLE_S]
+               if max(SEEN.get((c["pid"], c["cid"]), 0), _since(p)) < _asked(c) <= now - SETTLE_S]
 
     def one(k):
         if STOP.is_set() or time.time() < STATE["until"] or _over():
@@ -245,7 +367,7 @@ def start(body: dict) -> dict:
     with LOCK:
         if STATE["running"]:
             raise pk.PancakeError("Đang chạy thử rồi")
-        data().update(on=True, pages=pages, cap=cap)
+        data().update(on=True, pages=pages, cap=cap, auto=[])
         _save()
         _launch()
     return public(body)
@@ -255,7 +377,7 @@ def stop() -> dict:
     STOP.set()
     with LOCK:
         STATE.update(running=False, error="", gen=STATE["gen"] + 1)
-        data()["on"] = False
+        data().update(on=False, auto=[])                         # chạy thử lại sau này không tự gửi nếu chưa bật lại
         _save()
     return public({})
 
@@ -279,19 +401,33 @@ def mark(rid: str, v: str) -> dict:
     return public({})
 
 
+def _need(r: dict) -> bool:
+    """Người cần xem: AI chuyển người, hoặc Page tự trả lời mà AI giữ lại không gửi."""
+    return not r["real"] and (r["act"] == "human" or bool(r.get("hold")) and "lượt sau" not in r["hold"])
+
+
+def _names(ids: list) -> list[str]:
+    try:
+        known = pc._pages()
+    except pk.PancakeError:
+        known = {}
+    return [(known.get(p) or {}).get("name") or p for p in ids]
+
+
 def public(body: dict) -> dict:
     with LOCK:
         d = data()
         rows = d["rows"]
         kind = str(body.get("kind") or "all")
-        show = [r for r in reversed(rows) if kind == "all" or r["act"] == kind or r["mark"] == kind or (kind == "todo" and not r["mark"])]
+        show = [r for r in reversed(rows) if kind == "all" or r["act"] == kind or r["mark"] == kind or (kind == "sent" and r.get("sent")) or (kind == "order" and r.get("order")) or (kind == "need" and _need(r)) or (kind == "todo" and not r["mark"])]
         ok, bad = (sum(r["mark"] == k for r in rows) for k in ("ok", "bad"))
         secs = sorted(r["sec"] for r in rows)
         return {"running": STATE["running"], "error": STATE["error"], "key": claude.ready(), "pages": len(d["pages"]), "cap": d["cap"],
-                "taught": bool(pl.load()["book"]), "turns": d["turns"], "ok": ok, "bad": bad, "counts": {"all": len(rows), **{a: sum(r["act"] == a for r in rows) for a in ACTS}},
+                "auto": _names(d["auto"]), "off": STATE["off"], "sent": sum(bool(r.get("sent")) for r in rows), "taught": bool(pl.load()["book"]), "turns": d["turns"], "ok": ok, "bad": bad, "counts": {"all": len(rows), **{a: sum(r["act"] == a for r in rows) for a in ACTS},
+                           "sent": sum(bool(r.get("sent")) for r in rows), "order": sum(bool(r.get("order")) for r in rows), "need": sum(map(_need, rows))},
                 "vnd": round(d["usd"] * VND), "today": round(d["days"].get(f"{now_vn():%Y-%m-%d}", 0) * VND), "each": round(d["usd"] * VND / d["turns"]) if d["turns"] else 0,
                 "sec": secs[len(secs) // 2] if secs else 0, "total": len(show),
-                "rows": [{k: r[k] for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark")} for r in show[:150]]}
+                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold")} for r in show[:150]]}
 
 
 def api(act: str, body: dict) -> dict:
@@ -299,6 +435,8 @@ def api(act: str, body: dict) -> dict:
         return start(body)
     if act == "stop":
         return stop()
+    if act == "auto":
+        return auto(body)
     if act == "mark":
         mark(str(body.get("id") or ""), str(body.get("mark") or ""))
     return public(body)

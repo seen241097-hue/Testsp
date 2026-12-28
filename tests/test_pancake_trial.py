@@ -100,6 +100,85 @@ class TestTrial(Base):
             x = self.tick()["rows"][0]
             self.assertEqual((x["act"], bool(x["text"])), (act, act == "reply"))
 
+    def say(self, who, text):
+        """Mỗi câu cách nhau 2 giây (Pancake chỉ ghi giờ tới giây)."""
+        self.n = getattr(self, "n", 0) + 1
+        self.api.msgs.append({"id": f"x{self.n}", "from": who, "message": text, "inserted_at": ago((50 - 2 * self.n) * S)})
+
+    def turn(self, text, **out):
+        """Khách nhắn thêm 1 câu, AI trả lời theo out → dòng mới nhất."""
+        self.out = {"action": "reply", "why": "x", **out}
+        self.say(CUS, text)
+        pc._conv("P1", "c1")["last_cus"] = time.time() - 49 + 2 * self.n
+        with mock.patch.object(pt, "SETTLE_S", 0):
+            return self.tick()["rows"][0]
+
+    def test_auto_reply(self):
+        sent = lambda: [p[3]["message"] for p in self.api.posts]  # noqa: E731
+        with self.assertRaisesRegex(pk.PancakeError, "chưa học"):
+            pt.auto({"on": True, "pages": ["P1"]})
+        book = mock.patch.object(pl, "load", lambda: {"book": "xưng em", "pairs": []})
+        book.start()
+        self.addCleanup(book.stop)
+        for pages in ([], ["la"], None):                                                         # không chọn Page thì không hiểu ngầm là mọi Page
+            with self.assertRaisesRegex(pk.PancakeError, "Chọn Page"):
+                pt.auto({"on": True, "pages": pages})
+        pt.STATE["running"] = True
+        self.assertEqual(len(pc.api("chat_trial_auto", {"on": True, "pages": ["P1"]})["auto"]), 1)
+        self.tick()
+        self.assertEqual((self.asked, sent()), ([], []))                                         # tin có trước lúc bật thì không trả lời
+        pt.STATE["from"] = {}
+        pt.SEEN["P1", "c1"] = time.time() - 52
+
+        x = self.turn("còn màu đen không", reply="Dạ còn ạ, chị lấy mấy túi?")
+        self.assertEqual((sent(), bool(x["sent"]), x["hold"]), (["Dạ còn ạ, chị lấy mấy túi?"], True, ""))
+        self.assertIn("GỬI THẲNG", self.asked[-1]["system"][0]["text"])
+        self.assertTrue(pc.log()[-1]["ai"])
+        self.tick()
+        self.assertEqual(len(sent()), 1)
+        # tin của AI hiện dưới tên chủ khoá: không bị coi là nhân viên
+        self.say(SHOP, "<div>Dạ còn ạ, chị lấy mấy túi?</div>")
+        x = self.turn("1 túi", reply="Dạ chị cho em xin SĐT và địa chỉ ạ")
+        self.assertEqual((len(sent()), x["staff"], x["real"]), (2, False, ""))
+        # giữ lại, không gửi
+        for reply, why in (("Dạ túi 199k ạ", "số tiền"), ("Dạ gọi [SĐT] ạ", "ký hiệu"), ("Dạ xem https://x.vn", "link")):
+            self.assertIn(why, self.turn("hỏi", reply=reply)["hold"])
+        x = self.turn("tôi muốn huỷ đơn", action="human", reply="")
+        self.assertEqual((x["act"], x["sent"]), ("human", ""))
+        self.assertIn("đang chờ nhân viên", self.turn("sao chưa ai trả lời", reply="Dạ em đây ạ")["hold"])
+        self.assertGreaterEqual(pt.public({"kind": "need"})["counts"]["need"], 5)
+        # nhân viên vào chat → AI đứng ngoài
+        self.say(SHOP, "Em xử lý cho mình rồi ạ")
+        self.assertIn("Nhân viên vừa chat", self.turn("ok em", reply="Dạ vâng ạ")["hold"])
+        self.assertEqual(len(sent()), 2)
+
+    def test_auto_reply_brakes(self):
+        pt.data()["auto"] = ["P1"]
+        pt.SEEN["P1", "c1"] = time.time() - 52
+        real, n = pc.messages, []
+
+        def late(pid, cid):                                                                      # khách nhắn thêm trong lúc AI đang nghĩ
+            n.append(1)
+            if len(n) == 2:
+                self.say(CUS, "à thôi")
+            return real(pid, cid)
+        with mock.patch.object(pc, "messages", late):
+            self.assertIn("lượt sau", self.turn("a", reply="Dạ vâng ạ")["hold"])
+        self.assertEqual(self.api.posts, [])
+        pt.data()["mine"] = {"P1|c1": [["x", time.time()]] * pt.MAX_DAY}
+        self.assertIn("15 tin", self.turn("b", reply="Dạ vâng ạ")["hold"])
+        pt.data()["mine"] = {}
+        self.api.post_fail = TimeoutError()
+        for i in range(pt.MAX_FAIL):
+            self.assertIn("Gửi lỗi", self.turn(f"c{i}", reply=f"Dạ {i} ạ")["hold"])
+        r = pt.public({})
+        self.assertEqual((len(self.api.posts), r["auto"]), (pt.MAX_FAIL, []))                    # mỗi lượt gửi đúng 1 lần, lỗi 3 lần thì tự tắt
+        self.assertIn("tự tắt", r["off"])
+        self.turn("d", reply="Dạ ạ")
+        self.assertEqual(len(self.api.posts), pt.MAX_FAIL)
+        pt.data()["auto"] = ["P1"]
+        self.assertEqual(pt.stop()["auto"], [])                                                  # dừng hết thì lần sau chạy thử không tự gửi
+
     def test_errors_do_not_burn_money(self):
         self.out = http(401, "invalid x-api-key")
         self.assertIn("Khoá Claude sai", self.tick()["error"])

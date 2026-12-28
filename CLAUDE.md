@@ -102,6 +102,10 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   v1.3.142: AI phase resumes from `pancake_hoc_do.json`; Gemini 429/5xx/timeout falls through to the next model (`LLM._gemini`), slow batches are split.
   Trial (v1.3.143, `scout/pancake_trial.py`, `/api/pancake/chat_trial_*`): per new customer turn the AI picks bot/reply/human and only LOGS it (never sends or tags),
   compares with the real staff reply, daily money cap, resumes on app start. `scout/claude.py` = Haiku client (key from Settings) used by trial, learning and drafts.
+  Auto reply (v1.3.147, `pancake_trial.auto/_auto/_block`, `/api/pancake/chat_trial_auto`, switching on is owner-only): pages in `data()["auto"]` really send the AI's "reply" turns (never tags,
+  never orders). Default empty; no implicit "all Pages"; Stop / a new trial start clears it. Before each send the thread is re-read; held for people when: newer customer message, staff chatted < 2 h,
+  earlier "human" turn still open, odd price, link/brackets, 15 AI messages/24 h. One send per turn, never retried; 3 failures in a row switch it off. AI's own messages show under the token owner's
+  name, so they are recognised by hash (`mine`). Real send not yet confirmed on live data; no alert (Telegram/sound) for "Cần người xem" yet.
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).

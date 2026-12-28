@@ -1704,6 +1704,8 @@ class Handler(BaseHTTPRequestHandler):
                 by = ((st.get("user") or {}).get("email") or "") if st.get("enabled") else ""
             except Exception:  # noqa: BLE001 – chỉ để ghi nhật ký ai gửi
                 pass
+            if act == "chat_trial_auto" and body.get("on") and self._not_owner():      # cho AI nhắn khách thật: chỉ chủ bật được, ai cũng tắt được
+                return None
             try:
                 return self._send(200, pancake_chat.api(act, body, by))
             except (pancake.PancakeError, AssistantError, OpenAIErrorAlias) as e:
@@ -1845,7 +1847,7 @@ def start_services(cfg_path=None):
         print("Không khởi động được lịch tự đăng:", e)
     try:
         from . import pancake_trial
-        pancake_trial.resume()                  # đang bật chạy thử AI trực Page thì chạy tiếp (chỉ ghi lại, không gửi)
+        pancake_trial.resume()                  # đang bật chạy thử AI trực Page thì chạy tiếp (chỉ gửi ở Page chủ đã bật tự trả lời)
     except Exception as e:  # noqa: BLE001
         print("Không chạy tiếp được phần chạy thử AI:", e)
     try:
