@@ -2776,7 +2776,6 @@ table.ut td{padding:8px;border-bottom:1px solid #24262b;vertical-align:top}.pchi
  </div>
 </div>
 <div id="bpanel" class="hide"></div><div id="bpill" class="hide"></div><div id="swarn" class="hide"></div>
-<div id="pausebar" class="hide" style="position:sticky;top:0;z-index:30;background:#7a1f1f;color:#fff;padding:10px 16px;border-radius:10px;margin:0 0 12px;display:flex;gap:12px;align-items:center"></div>
 <div id="v_ag" class="hide">
  <div class="note" style="margin:0 0 14px" id="agnote"></div>
  <div class="ag" id="aglist"></div>
@@ -3286,14 +3285,11 @@ function tgRender(d){const b=$("tg_body");let h="";
 window.tgConnect=async sw=>{if(sw&&!confirm("Chuyển sang bot chung? Máy này sẽ ngừng dùng bot hiện tại, bấm Start ở bot mới là xong."))return;
  let d;try{d=await fbpost("telegram/connect",{})}catch(e){return}tgRender(d);if(d.link)window.open(d.link,"_blank","noopener")};
 window.tgDo=async a=>{if(a==="remove"&&!confirm("Xoá bot Telegram khỏi app? (Có thể thêm lại bằng mã bot)"))return;const d=await fbpost("telegram/"+a,{});if(a==="test")alert("Đã gửi tin thử – kiểm tra Telegram");if(a==="avatar")alert(d.msg||"Xong");tgRender(d)};
-function pauseRender(d){const p=d.pause||{};const bar=$("pausebar"),btn=$("pausebtn");if(!bar||!btn)return;
-  btn.textContent=p.paused?"▶ Tiếp tục đăng":"⏸ Tạm dừng đăng";btn.classList.toggle("danger",!!p.paused);
-  if(!p.paused){bar.classList.add("hide");return}
+function pauseRender(d){const p=d.pause||{},btn=$("pausebtn");if(!btn)return;       // chỉ báo ở nút góc trên, chi tiết khi rê chuột
+  btn.textContent=p.paused?"⏸ Đang tạm dừng · ▶ Tiếp tục đăng":"⏸ Tạm dừng đăng";btn.classList.toggle("danger",!!p.paused);
+  if(!p.paused){btn.title="Tạm dừng mọi việc đăng bài, hẹn lịch, Story (vd khi tài khoản Facebook bị hạn chế)";return}
   const wait=(d.queue||[]).filter(q=>q.status==="Đã duyệt – chờ đăng").length,fb=(d.queue||[]).filter(q=>q.status==="Đã hẹn trên Facebook").length;
-  bar.classList.remove("hide");bar.style.display="flex";
-  bar.innerHTML=`<span>⏸ <b>ĐANG TẠM DỪNG MỌI VIỆC ĐĂNG</b>${p.reason?" – "+esc(p.reason):""} · từ ${esc(p.at||"")}${p.by?" ("+esc(p.by)+")":""}${p.until?` · tự tiếp tục lúc ${new Date(p.until*1000).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"})}`:""}.
-   App không đăng, không hẹn, không đăng Story. ${wait} bài đang chờ giữ nguyên.${fb?` <b>${fb} bài đã hẹn trên Facebook vẫn sẽ tự lên</b> – vào Lịch đăng chọn và bấm Huỷ lịch nếu muốn dừng cả các bài này.`:""}</span>
-   <button class="sm" style="width:auto;margin:0 0 0 auto;padding:6px 14px" onclick="pauseToggle()">▶ Tiếp tục đăng</button>`}
+  btn.title=`Đang tạm dừng mọi việc đăng${p.reason?" – "+p.reason:""}\nTừ ${p.at||""}${p.by?" ("+p.by+")":""}${p.until?`\nTự tiếp tục lúc ${new Date(p.until*1000).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"})}`:""}\n${wait} bài đang chờ giữ nguyên.${fb?`\n${fb} bài đã hẹn trên Facebook vẫn sẽ tự lên – vào Lịch đăng chọn và bấm Huỷ lịch nếu muốn dừng.`:""}`}
 window.pauseToggle=async()=>{const p=(F.data||{}).pause||{};
   if(p.paused){if(!confirm("Tiếp tục đăng? Các bài chờ tới giờ sẽ được đăng/hẹn lại bình thường (bài đã quá giờ sẽ đăng ngay)."))return;pauseRender({...F.data,...await fbpost("pause",{on:false}).then(r=>({pause:r}))});loadFb();return}
   const fb=((F.data||{}).queue||[]).filter(q=>q.status==="Đã hẹn trên Facebook").length;

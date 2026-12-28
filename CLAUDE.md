@@ -41,6 +41,7 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
 - Token retry: `browser._with_tokens` tries saved token → cached → fresh tokens from the logged-in browser session.
   `APP_ERR_RE` (retryable) includes `SESSION_ERR_RE` (error 190, "session has been invalidated"); if every token is
   invalidated it raises `RELOGIN_MSG` (user must click "Đăng nhập lại" in Acc FB) – v1.3.106.
+- Posting paused (v1.3.146): shown only by the red `#pausebtn` in the top bar, details in its tooltip (`pauseRender`). The owner asked to remove the big red banner; do not bring it back.
 - `scout/ads/` – Ads Manager: `api.py` (Graph insights, `parse_insights`), `service.py` (token cache persisted with DPAPI,
   read cache + rate-limit cooldown, alerts incl. per-group rules, scheduled on/off, daily breakdown).
   `report.py` (v1.3.133): per product code (regex on campaign, then adset, ad name) leads + spend, Excel export; auto metric =

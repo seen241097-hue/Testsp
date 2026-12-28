@@ -756,3 +756,7 @@ Mở **Chat Pancake → 📦 Sản phẩm** (cần khoá Claude trong Cài đặ
 - Chat Pancake có thêm 🤖 Chạy thử: khách nhắn tới, AI chọn để bot lo, tự trả lời hay cần người, rồi ghi lại để so với nhân viên. Không gửi tin, không gắn thẻ.
 - Chấm đúng/sai từng dòng, xem tỷ lệ đúng, tốc độ và tiền AI thật. Có mức tiền tối đa mỗi ngày.
 - Có khoá Claude trong Cài đặt thì Dạy AI và AI soạn dùng Claude Haiku 5.5, học nhanh hơn.
+
+## v1.3.146 – Bỏ thông báo đỏ khi tạm dừng đăng
+- Khi tạm dừng đăng, app không còn hiện dải thông báo đỏ lớn trong từng mục. Nút đỏ góc trên ghi "Đang tạm dừng · Tiếp tục đăng".
+- Rê chuột lên nút để xem lý do, thời điểm dừng, số bài đang chờ và số bài đã hẹn trên Facebook.
