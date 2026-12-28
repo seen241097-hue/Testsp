@@ -768,3 +768,7 @@ Chọn Page ở **Chat Pancake**, mở **🤖 AI trực Page**, bấm **Bật t�
 - Nhân viên đã chat với khách trong 2 giờ gần đây thì AI đứng ngoài. AI không gửi số tài khoản, không gửi giá lạ, không gắn thẻ, không tạo đơn.
 - **Đủ thông tin đơn**: khách đã cho đủ số điện thoại, địa chỉ, màu, số lượng, nhân viên vào lên đơn.
 - Mỗi khách tối đa 15 tin AI trong 24 giờ. Gửi lỗi 3 lần liền thì app tự tắt tự trả lời.
+
+## v1.3.148 – AI trực Page không bỏ sót khách nhắn trước lúc bật
+- Bật tự trả lời hoặc mở lại app: khách nhắn trong 30 phút vừa rồi mà chưa ai trả lời cũng được AI trả lời.
+- AI lo cùng lúc 10 khách (trước là 4). Đo thử 70 khách nhắn cùng lúc trên 10 Page: trả lời hết trong khoảng 1 phút, cộng thêm 30–60 giây chờ khách nhắn hết ý.

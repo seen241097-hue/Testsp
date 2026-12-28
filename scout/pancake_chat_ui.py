@@ -55,7 +55,7 @@ HTML = r"""<div id="v_pkchat" class="hide">
  <h4>Thử nhận diện 1 ảnh</h4><div class="lrr" style="margin-top:0"><select id="sp_pg" style="max-width:320px"></select><button class="ghost" id="sp_try">Chọn ảnh để thử</button><input type="file" id="sp_ft" accept="image/*" class="hide"></div><div id="sp_out"></div>
  <h4 id="sp_h"></h4><input id="sp_q" placeholder="Tìm mã" style="max-width:260px"><div id="sp_ls"></div></div>
 <div id="pc_tr" class="hide card" style="margin-bottom:12px"><div style="display:flex;gap:10px;align-items:center"><b style="flex:1">🤖 AI trực Page</b><a id="tr_x" style="cursor:pointer;color:var(--acc)">Đóng</a></div>
- <div class="muted" style="margin:6px 0 10px">Mỗi khi khách nhắn, AI đọc đoạn chat rồi ghi ra nó sẽ làm gì. <b>Chạy thử</b> thì AI chỉ ghi lại, không gửi. <b>Tự trả lời</b> thì AI gửi thật cho khách ở Page được bật. App phải đang mở, chỉ tính tin khách nhắn sau khi bấm.</div>
+ <div class="muted" style="margin:6px 0 10px">Mỗi khi khách nhắn, AI đọc đoạn chat rồi ghi ra nó sẽ làm gì. <b>Chạy thử</b> thì AI chỉ ghi lại, không gửi. <b>Tự trả lời</b> thì AI gửi thật cho khách ở Page được bật. App phải đang mở.</div>
  <div class="lrr"><label>Mỗi ngày dùng tối đa <input id="tr_cap" type="number" min="5" max="5000" value="100" style="width:90px;display:inline-block"> nghìn đồng tiền AI</label><button id="tr_go">Bắt đầu chạy thử</button><button class="ghost hide" id="tr_stop">Dừng tất cả</button></div>
  <div class="lrr" id="tr_auto"></div>
  <div id="tr_st" class="muted" style="margin-top:8px"></div><div id="tr_sum"></div><div id="tr_kind"></div><div id="tr_ls"></div></div>
@@ -182,7 +182,7 @@ async function trCall(a,b,first){const s=++TR.s;try{const r=await pcCall("chat_t
 $("pc_try").onclick=()=>{$("pc_tr").classList.remove("hide");trCall("state",{},true)};$("tr_x").onclick=()=>$("pc_tr").classList.add("hide");
 $("tr_go").onclick=()=>{const n=PCG.sel.length;if(confirm(`Chạy thử ${n?n+" Page đang chọn":"tất cả Page"}? AI chỉ ghi lại, không gửi tin cho khách. Tiền AI trừ vào tài khoản Claude, tối đa ${$("tr_cap").value} nghìn đồng mỗi ngày.`))trCall("start",{pages:PCG.sel,cap:$("tr_cap").value})};
 $("tr_auto").addEventListener("click",e=>{const a=e.target.dataset.a;if(a==="off")return trCall("auto",{on:false});if(a!=="on")return;const ns=trPages();if(!ns.length){alert("Bấm Đóng, chọn Page ở ô chọn Page, rồi mở lại mục này. Nên bắt đầu với 1 Page.");return}
-  if(confirm(`AI sẽ GỬI TIN THẬT cho khách ở ${ns.length} Page:\n${ns.slice(0,8).join("\n")}${ns.length>8?"\n…":""}\n\nKhông ai đọc lại trước khi gửi. Khiếu nại, huỷ đơn, đổi trả, cọc, mua sỉ sẽ để cho nhân viên. Chỉ bật trên 1 máy.\n\nBật tự trả lời?`))trCall("auto",{on:true,pages:PCG.sel,cap:$("tr_cap").value})});
+  if(confirm(`AI sẽ GỬI TIN THẬT cho khách ở ${ns.length} Page:\n${ns.slice(0,8).join("\n")}${ns.length>8?"\n…":""}\n\nKhông ai đọc lại trước khi gửi. Khiếu nại, huỷ đơn, đổi trả, cọc, mua sỉ sẽ để cho nhân viên. Khách nhắn trong 30 phút vừa rồi mà chưa ai trả lời cũng được AI trả lời luôn. Chỉ bật trên 1 máy.\n\nBật tự trả lời?`))trCall("auto",{on:true,pages:PCG.sel,cap:$("tr_cap").value})});
 $("tr_stop").onclick=()=>trCall("stop",{});$("tr_kind").addEventListener("click",e=>{const b=e.target.closest("b");if(b){TR.kind=b.dataset.k;trCall("state",{})}});
 $("tr_ls").addEventListener("click",e=>{const b=e.target.closest("[data-m]");if(b)trCall("mark",{id:b.parentNode.dataset.id,mark:b.classList.contains("ghost")?b.dataset.m:""})});
 let LRT=null,LRW=false;

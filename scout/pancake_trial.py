@@ -21,7 +21,9 @@ from .paths import data_dir
 from .util import fmt_vn, now_vn
 
 SETTLE_S = 25
-TICK_S = 10
+TICK_S = 5
+WORKERS = 10                 # số khách AI lo cùng lúc: 70 khách nhắn dồn thì xong trong khoảng 1–2 phút
+BACK_S = 30 * 60             # bật tự trả lời / mở lại app: lo luôn khách đang chờ trong 30 phút gần nhất
 STAFF_S = 2 * 3600           # nhân viên vừa chat trong 2 giờ → khi chạy thật AI không chen vào
 REAL_S = 24 * 3600           # chờ câu trả lời thật của nhân viên tối đa 24 giờ
 PAUSE_S = 300                # khoá sai, hết tiền → nghỉ rồi thử lại
@@ -32,8 +34,7 @@ VND = 26300                  # 1 USD, tạm tính
 ACTS = ("bot", "reply", "human")
 LOCK = threading.RLock()
 STOP = threading.Event()
-STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0, "fails": 0, "off": "", "from": {}}
-SEND = threading.Lock()
+STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0, "fails": 0, "off": "", "from": {}, "on_at": 0.0, "busy": 0}
 SEEN: dict[tuple, float] = {}
 TRIED: dict[tuple, int] = {}
 DATA: dict = {}
@@ -70,7 +71,7 @@ def _save():
 def reset():
     STOP.set()
     with LOCK:
-        STATE.update(running=False, error="", until=0.0, since=0.0, fails=0, off="", gen=STATE["gen"] + 1)
+        STATE.update(running=False, error="", until=0.0, since=0.0, fails=0, off="", on_at=0.0, gen=STATE["gen"] + 1)
         STATE["from"] = {}
         SEEN.clear()
         TRIED.clear()
@@ -151,7 +152,7 @@ def judge(pid: str, cid: str) -> bool:
         d = data()
         SEEN[key] = at
         TRIED.pop(key, None)
-        d["rows"] = [*d["rows"], row][-KEEP:]
+        d["rows"] = [*(r for r in d["rows"] if r["id"] != row["id"]), row][-KEEP:]
         d["turns"] += 1
         _spend(a["usd"])
         _save()
@@ -196,19 +197,23 @@ def _auto(row: dict, text: str):
     try:
         hold = _block(row, text, _read(pid, cid))
         if not hold:
-            with SEND:
-                with LOCK:
-                    d = data()
-                    if STOP.is_set() or STATE["gen"] != gen or pid not in d["auto"]:
-                        hold = "Đã tắt tự trả lời"
-                    else:                                        # ghi trước khi gửi: lỡ mất mạng vẫn nhận ra tin của mình
-                        d["mine"][f"{pid}|{cid}"] = [*d["mine"].get(f"{pid}|{cid}", []), [_sign(text), time.time()]][-40:]
-                        d["mine"] = {k: v for k, v in d["mine"].items() if time.time() - v[-1][1] < 7 * 24 * 3600}
-                        _save()
-                if not hold:
+            with LOCK:
+                d = data()
+                if STOP.is_set() or STATE["gen"] != gen or pid not in d["auto"]:
+                    hold = "Đã tắt tự trả lời"
+                else:                                            # ghi trước khi gửi: lỡ mất mạng vẫn nhận ra tin của mình
+                    d["mine"][f"{pid}|{cid}"] = [*d["mine"].get(f"{pid}|{cid}", []), [_sign(text), time.time()]][-40:]
+                    d["mine"] = {k: v for k, v in d["mine"].items() if time.time() - v[-1][1] < 7 * 24 * 3600}
+                    _save()
+                    STATE["busy"] += 1
+            if not hold:
+                try:
                     pc.send(pid, cid, text, by="AI tự trả lời", ai=True)
-                    sent = fmt_vn(now_vn())
-                    STATE["fails"] = 0
+                finally:
+                    with LOCK:
+                        STATE["busy"] -= 1
+                sent = fmt_vn(now_vn())
+                STATE["fails"] = 0
     except pk.PancakeError as e:
         hold = f"Gửi lỗi: {e}"
         with LOCK:
@@ -224,10 +229,13 @@ def _auto(row: dict, text: str):
 def auto(body: dict) -> dict:
     """Bật/tắt gửi thật cho đúng các Page được chọn. Không có kiểu "mọi Page" ngầm."""
     if not body.get("on"):
-        with SEND, LOCK:                                         # chờ tin đang gửi dở xong rồi mới báo đã tắt
+        with LOCK:
             data()["auto"] = []
             STATE["off"] = ""
             _save()
+        end = time.time() + 30                                   # chờ tin đang gửi dở xong rồi mới báo đã tắt
+        while STATE["busy"] and time.time() < end:
+            time.sleep(.1)
         return public(body)
     known = pc._pages()
     want = body.get("pages") if isinstance(body.get("pages"), list) else []
@@ -244,7 +252,10 @@ def auto(body: dict) -> dict:
     with LOCK:
         data().update(auto=pages, pages=list(dict.fromkeys([*old, *pages])))
         STATE.update(fails=0, off="")
-        STATE["from"] = {**STATE["from"], **{p: time.time() for p in pages}}
+        done = {(r["pid"], r["cid"]) for r in data()["rows"] if r.get("sent")}
+        for k in [k for k in SEEN if k[0] in pages and k not in done]:                           # đã xem lúc chạy thử nhưng chưa gửi → xem lại
+            SEEN.pop(k)
+        _lookback()
         _save()
     return public(body)
 
@@ -275,8 +286,8 @@ def fill():
 
 # ------------------------------------------------------------ vòng chạy
 def _since(pid: str) -> float:
-    """Chỉ tính tin khách nhắn sau mốc này: lúc bấm chạy, hoặc lúc bật tự trả lời cho Page."""
-    return max(STATE["since"], STATE["from"].get(pid, 0))
+    """Chỉ tính tin khách nhắn sau mốc này: lúc bấm chạy, Page tự trả lời thì lùi lại BACK_S."""
+    return STATE["from"].get(pid, STATE["since"])
 
 
 def _asked(c: dict) -> float:
@@ -301,7 +312,8 @@ def tick():
     pc.refresh(only=pages)
     with LOCK:
         due = [(c["pid"], c["cid"]) for p in pages for c in (pc.CONVS.get(p) or {}).values()
-               if max(SEEN.get((c["pid"], c["cid"]), 0), _since(p)) < _asked(c) <= now - SETTLE_S]
+               if max(SEEN.get((c["pid"], c["cid"]), 0), _since(p)) < _asked(c) <= now - SETTLE_S
+               and (c["wait"] or _asked(c) > STATE["on_at"])]                                       # tin có trước lúc bật: chỉ lo khách chưa ai trả lời
 
     def one(k):
         if STOP.is_set() or time.time() < STATE["until"] or _over():
@@ -321,7 +333,7 @@ def tick():
                     TRIED.pop(k, None)
         else:
             STATE["error"] = ""
-    with ThreadPoolExecutor(4) as ex:
+    with ThreadPoolExecutor(WORKERS) as ex:
         list(ex.map(one, due))
     try:
         fill()
@@ -347,10 +359,18 @@ def _run(gen: int):
                 STATE["running"] = False
 
 
+def _lookback():
+    STATE.update(on_at=time.time())
+    STATE["from"] = {p: time.time() - BACK_S for p in data()["auto"]}
+
+
 def _launch():
     with LOCK:
         STOP.clear()
         STATE.update(running=True, error="", until=0.0, since=time.time(), gen=STATE["gen"] + 1)
+        for r in data()["rows"]:                                 # mở lại app: lượt đã xem thì thôi
+            SEEN[r["pid"], r["cid"]] = max(SEEN.get((r["pid"], r["cid"]), 0), r["t"])
+        _lookback()
         threading.Thread(target=_run, args=(STATE["gen"],), daemon=True, name="pancake-trial").start()
 
 
@@ -383,7 +403,7 @@ def stop() -> dict:
 
 
 def resume():
-    """Mở lại app: đang bật chạy thử thì chạy tiếp (chỉ tính tin mới từ lúc mở)."""
+    """Mở lại app: đang bật chạy thử thì chạy tiếp (tin mới từ lúc mở; Page tự trả lời thì cả khách đang chờ trong BACK_S)."""
     with LOCK:
         if data()["on"] and not STATE["running"] and claude.ready():
             _launch()

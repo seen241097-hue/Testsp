@@ -125,9 +125,29 @@ class TestTrial(Base):
                 pt.auto({"on": True, "pages": pages})
         pt.STATE["running"] = True
         self.assertEqual(len(pc.api("chat_trial_auto", {"on": True, "pages": ["P1"]})["auto"]), 1)
+        c = pc._conv("P1", "c1")
+        c["wait"] = False
         self.tick()
-        self.assertEqual((self.asked, sent()), ([], []))                                         # tin có trước lúc bật thì không trả lời
-        pt.STATE["from"] = {}
+        self.assertEqual((self.asked, sent()), ([], []))                                         # khách cũ đã có người trả lời thì thôi
+        c["wait"], c["last_cus"] = True, time.time() - pt.BACK_S - 60
+        self.tick()
+        self.assertEqual(self.asked, [])                                                         # chờ quá lâu rồi cũng thôi
+        # vừa xem lúc chạy thử, nhắn 34 giây trước khi bật → vẫn được trả lời
+        self.out = {"action": "reply", "reply": "Dạ em chào chị ạ"}
+        pt.SEEN["P1", "c1"] = c["last_cus"] = time.time() - 59
+        self.tick()
+        self.assertEqual(self.asked, [])
+        pt.auto({"on": True, "pages": ["P1"]})
+        r = self.tick()
+        self.assertEqual((len(r["rows"]), len(sent()), r["sent"]), (1, 1, 1))
+        pt.auto({"on": False})
+        pt.auto({"on": True, "pages": ["P1"]})                                                   # tắt bật lại không gửi lần 2
+        c["wait"] = True
+        self.tick()
+        self.assertEqual(len(sent()), 1)
+        self.api.posts.clear()
+        pt.data()["mine"].clear()
+        pt.STATE["on_at"] = 0                                                                    # các câu giả bên dưới ghi giờ lùi lại vài chục giây
         pt.SEEN["P1", "c1"] = time.time() - 52
 
         x = self.turn("còn màu đen không", reply="Dạ còn ạ, chị lấy mấy túi?")
@@ -176,6 +196,7 @@ class TestTrial(Base):
         self.assertIn("tự tắt", r["off"])
         self.turn("d", reply="Dạ ạ")
         self.assertEqual(len(self.api.posts), pt.MAX_FAIL)
+        self.assertEqual(pt.STATE["busy"], 0)
         pt.data()["auto"] = ["P1"]
         self.assertEqual(pt.stop()["auto"], [])                                                  # dừng hết thì lần sau chạy thử không tự gửi
 

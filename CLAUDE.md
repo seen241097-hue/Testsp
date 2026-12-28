@@ -106,6 +106,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   never orders). Default empty; no implicit "all Pages"; Stop / a new trial start clears it. Before each send the thread is re-read; held for people when: newer customer message, staff chatted < 2 h,
   earlier "human" turn still open, odd price, link/brackets, 15 AI messages/24 h. One send per turn, never retried; 3 failures in a row switch it off. AI's own messages show under the token owner's
   name, so they are recognised by hash (`mine`). Real send not yet confirmed on live data; no alert (Telegram/sound) for "Cần người xem" yet.
+  v1.3.148: switching auto on / reopening the app looks back `BACK_S` = 30 min, only at customers still waiting (owner twice wrote seconds before pressing the button); 10 parallel workers
+  (simulated 70 customers on 10 Pages: 58 s). Claude Haiku 5.5 limit on the Start tier is 4,000 requests and 2M input tokens/min, so it is not the bottleneck.
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).
