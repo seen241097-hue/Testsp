@@ -772,3 +772,9 @@ Chọn Page ở **Chat Pancake**, mở **🤖 AI trực Page**, bấm **Bật t�
 ## v1.3.148 – AI trực Page không bỏ sót khách nhắn trước lúc bật
 - Bật tự trả lời hoặc mở lại app: khách nhắn trong 30 phút vừa rồi mà chưa ai trả lời cũng được AI trả lời.
 - AI lo cùng lúc 10 khách (trước là 4). Đo thử 70 khách nhắn cùng lúc trên 10 Page: trả lời hết trong khoảng 1 phút, cộng thêm 30–60 giây chờ khách nhắn hết ý.
+
+## v1.3.149 – AI gửi nguyên câu trả lời nhanh kèm ảnh
+- Khách hỏi giá, hỏi thông tin 1 mẫu: AI gửi **nguyên câu trả lời nhanh** của mẫu đó kèm ảnh. Câu đã gửi cho khách rồi thì không gửi lại.
+- Khách xin hình, hỏi màu: AI trả lời rồi gửi ảnh của mẫu đó. Không lấy được ảnh thì để cho người, không hứa suông.
+- Chỉ thiếu thông tin (như màu) thì câu đó để cho người, khách hỏi câu khác AI vẫn trả lời. Khiếu nại, huỷ đơn, cọc, mua sỉ… vẫn chờ nhân viên xong mới tiếp.
+- Mục 🤖 AI trực Page tách rõ 2 nút: **Bật AI trả lời khách** và **Chỉ chạy thử, không gửi**.

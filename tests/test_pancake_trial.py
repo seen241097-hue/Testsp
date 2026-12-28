@@ -200,6 +200,67 @@ class TestTrial(Base):
         pt.data()["auto"] = ["P1"]
         self.assertEqual(pt.stop()["auto"], [])                                                  # dừng hết thì lần sau chạy thử không tự gửi
 
+    def photos(self, bind=None):
+        """Page có câu TDC01 kèm 2 ảnh + 1 video, câu TDC02 kèm 1 ảnh; giả lập chỗ nạp ảnh."""
+        ph = lambda n: {"id": f"id{n}", "url": f"https://cdn/{n}.jpg", "image_data": {"width": 800, "height": 600}}  # noqa: E731
+        self.api.settings["P1"]["quick_replies"] += [
+            {"shortcut": "TDC01", "messages": [{"message": "Túi TDC01 💥 [HOT] giá 269k miễn ship", "photos": [ph(1), ph(2), {"id": "v", "url": "https://cdn/v.mp4"}]}]},
+            {"shortcut": "TDC02", "messages": [{"message": "Túi TDC02 199k", "photos": [ph(3)]}]}]
+        pc.META.clear()
+        pt.data()["auto"] = ["P1"]
+        pt.SEEN["P1", "c1"] = time.time() - 52
+        self.binds, real = [], self.api.urlopen
+
+        def urlopen(req, timeout=0):
+            if "/contents/facebook" in req.full_url:
+                self.assertIn("is_reusable=true", req.full_url)
+                body = json.loads(req.data)
+                self.binds.append(body)
+                n = len(json.loads(body.get("content_ids") or body["urls"]))
+                return self.api._r(bind(body) if bind else {"success": True, "fb_ids": [f"fb{i}" for i in range(n)]})
+            if req.get_method() == "POST" and "json" in req.get_header("Content-type"):
+                self.api.posts.append(("P1", "c1", "json", json.loads(req.data)))
+                return self.api._r({"success": True})
+            return real(req, timeout)
+        p = mock.patch("urllib.request.urlopen", urlopen)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_quick_reply_with_photos(self):
+        self.photos()
+        x = self.turn("xin giá TDC01", reply="Dạ 269k ạ", quick="tdc01")
+        text, pic = (p[3] for p in self.api.posts)
+        self.assertEqual((text["message"], x["whole"], x["pics"], x["hold"], x["pic_err"]), ("Túi TDC01 💥 [HOT] giá 269k miễn ship", True, 2, "", ""))
+        self.assertEqual(pic, {"action": "reply_inbox", "message": "", "content_ids": ["id1", "id2"], "attachment_ids": ["fb0", "fb1"], "content_urls": ["https://cdn/1.jpg", "https://cdn/2.jpg"],
+                               "dimensions": [{"width": 800, "height": 600}] * 2, "send_by_platform": "web"})
+        self.assertEqual(self.binds, [{"content_ids": '["id1", "id2"]'}])
+        self.assertIn("[TDC01] (kèm 2 ảnh)", self.asked[-1]["messages"][0]["content"])
+        # câu + ảnh AI vừa gửi hiện trong đoạn chat: không bị coi là nhân viên; câu nhanh đã gửi thì không gửi lại nguyên câu
+        self.say(SHOP, text["message"])
+        self.api.msgs.append({"id": "pic", "from": SHOP, "message": "", "inserted_at": self.api.msgs[-1]["inserted_at"], "attachments": [{"type": "photo", "url": "https://cdn/1.jpg"}]})
+        x = self.turn("mẫu TDC02 có màu gì", reply="Dạ em gửi mình hình ạ", quick="TDC01", photos="TDC02")
+        self.assertEqual((x["staff"], x["whole"], x["pics"], x["hold"]), (False, False, 1, ""))
+        one = self.api.posts[-1]
+        self.assertEqual((one[2], one[3]["attachment_id"], one[3]["content_id"], one[3]["width"]), ("messages", "fb0", "id3", "800"))
+        self.assertEqual(self.turn("ok", reply="Dạ vâng ạ", quick="coc", photos="khong co")["pics"], 0)              # câu có tài khoản, câu không tồn tại: không dùng
+
+    def test_photo_errors(self):
+        self.photos(lambda body: {"success": False, "message": "ảnh hỏng"})
+        x = self.turn("cho xem hình TDC01", reply="Dạ em gửi hình ạ", photos="TDC01")
+        self.assertIn("Không nạp được ảnh", x["hold"])                                                              # hứa gửi hình mà không có hình → giữ lại
+        self.assertEqual((self.api.posts, [list(b) for b in self.binds]), ([], [["content_ids"], ["urls"]]))
+        x = self.turn("giá TDC01", reply="Dạ ạ", quick="TDC01")
+        self.assertEqual((len(self.api.posts), bool(x["sent"]), "ảnh hỏng" in x["pic_err"]), (1, True, True))       # nguyên câu vẫn gửi, báo thiếu ảnh
+        self.assertEqual(len(pt.public({"kind": "need"})["rows"]), 2)
+
+    def test_missing_info_does_not_lock_customer(self):
+        pt.data()["auto"] = ["P1"]
+        pt.SEEN["P1", "c1"] = time.time() - 52
+        self.turn("có màu gì", action="human", lock=False)
+        self.assertEqual(self.turn("ship mấy ngày", reply="Dạ shop giao toàn quốc ạ")["hold"], "")
+        self.turn("tôi muốn huỷ", action="human", lock=True)
+        self.assertIn("đang chờ nhân viên", self.turn("alo", reply="Dạ ạ")["hold"])
+
     def test_errors_do_not_burn_money(self):
         self.out = http(401, "invalid x-api-key")
         self.assertIn("Khoá Claude sai", self.tick()["error"])

@@ -78,15 +78,17 @@ def _conv(pid: str, cid: str) -> dict:
 UNSURE = "Mất kết nối lúc đang gửi, chưa rõ khách đã nhận chưa. Xem lại đoạn chat trước khi gửi lại"
 
 
-def _post(pid: str, auth: dict, path: str, body: dict) -> dict:
-    """Ghi lên Pancake đúng 1 lần, không thử lại. Khoá Page: JSON; khoá tài khoản: dạng biểu mẫu như web Pancake."""
+def _post(pid: str, auth: dict, path: str, body: dict, js: bool = False, **query) -> dict:
+    """Ghi lên Pancake đúng 1 lần, không thử lại. Khoá Page: JSON; khoá tài khoản: dạng biểu mẫu như web Pancake (js = web cũng gửi JSON)."""
     q = urllib.parse.quote(pid, safe="")
     if auth.get("token"):
         url = f"{pk.BASE}/public_api/v1/pages/{q}/{path}?" + urllib.parse.urlencode({"page_access_token": auth["token"]})
         data, kind = json.dumps(body).encode(), "application/json"
     else:
-        url = f"{WEB}/pages/{q}/{path}?" + urllib.parse.urlencode({"access_token": auth["account"]})
+        url = f"{WEB}/pages/{q}/{path}?" + urllib.parse.urlencode({"access_token": auth["account"], **query})
         data, kind = urllib.parse.urlencode(body).encode(), "application/x-www-form-urlencoded; charset=UTF-8"
+        if js:
+            data, kind = json.dumps(body).encode(), "application/json"
     req = urllib.request.Request(url, data=data, method="POST", headers={"Accept": "application/json", "Content-Type": kind})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -377,6 +379,42 @@ def send(pid: str, cid: str, text: str, by: str = "", ai: bool = False) -> dict:
     return {"ok": True}
 
 
+def load_photos(pid: str, pics: list[dict]) -> list[str]:
+    """Nạp ảnh của câu trả lời nhanh lên Facebook qua Pancake → mã ảnh để gửi. Chưa gửi gì cho khách."""
+    auth = _page(pid)["auth"]
+    if auth.get("token"):
+        raise pk.PancakeError("Gửi ảnh cần khoá tài khoản Pancake, Page này đang dùng khoá riêng")
+    ways = [{"urls": json.dumps([p["url"] for p in pics])}]
+    if all(p["id"] for p in pics):
+        ways.insert(0, {"content_ids": json.dumps([p["id"] for p in pics])})
+    err = ""
+    for body in ways:
+        try:
+            ids = _post(pid, auth, "contents/facebook", body, js=True, is_reusable="true", **{"async": "false"}).get("fb_ids")
+        except pk.BadToken:
+            raise
+        except pk.PancakeError as e:
+            err = str(e).replace(UNSURE, "Mất kết nối")
+            continue
+        if isinstance(ids, list) and len(ids) == len(pics) and all(ids):
+            return [str(i) for i in ids]
+        err = "Pancake không trả mã ảnh"
+    raise pk.PancakeError(f"Không nạp được ảnh: {err}")
+
+
+def send_photos(pid: str, cid: str, pics: list[dict], ids: list[str]):
+    """Gửi ảnh đã nạp (load_photos), đúng 1 lần, đúng dạng web Pancake: 1 ảnh = biểu mẫu, nhiều ảnh = JSON."""
+    auth = _page(pid)["auth"]
+    path = f"conversations/{urllib.parse.quote(cid, safe='')}/messages"
+    if len(pics) == 1:
+        p = pics[0]
+        body = {"action": "reply_inbox", "message": "", "content_id": p["id"], "attachment_id": ids[0], "content_url": p["url"], "width": p["w"], "height": p["h"], "send_by_platform": "web"}
+        _post(pid, auth, path, {k: v for k, v in body.items() if v or k == "message"})
+    else:
+        _post(pid, auth, path, {"action": "reply_inbox", "message": "", "content_ids": [p["id"] for p in pics], "attachment_ids": ids, "content_urls": [p["url"] for p in pics],
+                                "dimensions": [{"width": p["w"], "height": p["h"]} for p in pics], "send_by_platform": "web"}, js=True)
+
+
 def set_tag(pid: str, cid: str, tag: str, on: bool) -> dict:
     p, c = _page(pid), _conv(pid, cid)
     raw = meta(pid, p["auth"])["raw"].get(tag)
@@ -401,15 +439,25 @@ FIRST = re.compile(r"^(baogia|gia|giam|chot|mienship|mau|kich|chat|\d+ ?ngan|siz
 CODE = re.compile(r"^(tui)?(tdcms?|tdc|tdh|tt|txt|bl)\d")
 
 
+def usable(quick: list[dict]) -> list[dict]:
+    """Câu trả lời nhanh AI được dùng: bỏ câu có tài khoản ngân hàng và câu chào."""
+    return [x for x in quick if (x["text"] or x.get("pics")) and not pk.norm(x["shortcut"]).startswith("chao") and not MONEY.search(pk.norm(x["text"]))]
+
+
+def pick(quick: list[dict], name) -> dict | None:
+    """Câu trả lời nhanh theo tên AI chọn."""
+    n = pk.norm(name).strip("[] ")
+    return next((x for x in usable(quick) if n and pk.norm(x["shortcut"]) == n), None)
+
+
 def knowledge(quick: list[dict]) -> str:
     """Câu trả lời nhanh của Page → tài liệu cho AI. Bỏ câu có tài khoản ngân hàng và câu chào (nhiều Page ghi nhầm sản phẩm)."""
     box: list[tuple[int, str]] = []
-    for x in quick:
-        s, t = pk.norm(x["shortcut"]), x["text"]
-        if not t or s.startswith("chao") or MONEY.search(pk.norm(t)):
-            continue
+    for x in usable(quick):
+        s, t = pk.norm(x["shortcut"]), x["text"] or "(chỉ có ảnh)"
         rank = 0 if s.startswith("baogia") else 1 if FIRST.match(s) else 3 if CODE.match(s) else 2
-        box.append((rank, f"[{x['shortcut'] or 'không tên'}]\n{t}"))
+        pics = f" (kèm {len(x['pics'])} ảnh)" if x.get("pics") else ""
+        box.append((rank, f"[{x['shortcut'] or 'không tên'}]{pics}\n{t}"))
     out, n = [], 0
     for _, t in sorted(box, key=lambda b: b[0]):
         if n + len(t) > KB_MAX:
@@ -444,7 +492,14 @@ VIỆC CỦA BẠN: tin mới nhất của khách vừa tới. Chọn 1 cách x�
 - "bot": dòng "Bot:" ngay sau câu của khách đã trả lời đúng và đủ điều khách hỏi, hoặc khách chỉ nói "ok", "cảm ơn", thả biểu tượng, không cần nói thêm gì. Để "reply" trống.
 - "reply": bot chưa trả lời, trả lời lệch ý, hoặc khách cần tư vấn, đang mua → soạn "reply" như nhân viên. Không lặp lại điều bot vừa nói.
 - "human": thuộc các trường hợp Chuyển người ở trên, hoặc phải xem ảnh mới trả lời được mà ảnh chưa nhận ra mẫu. Để "reply" trống.
-"why" ghi lý do chọn, tối đa 15 chữ."""
+"why" ghi lý do chọn, tối đa 15 chữ.
+"lock" (khi chọn human): true nếu phải có nhân viên giải quyết xong mới nói tiếp được (khiếu nại, huỷ, đổi trả, đơn đang giao, cọc, mua sỉ, đòi gặp người); false nếu chỉ thiếu thông tin để trả lời câu này.
+
+DÙNG CÂU TRẢ LỜI NHANH (khi chọn reply), luôn vẫn soạn "reply":
+- "quick": khách hỏi giá, hỏi thông tin hay xin tư vấn 1 mẫu mà tài liệu có sẵn câu nói về đúng mẫu đó → ghi đúng tên trong ngoặc vuông, app gửi NGUYÊN câu đó kèm ảnh thay cho "reply".
+  Khách chỉ hỏi 1 ý nhỏ, đã nhận câu đó rồi, hoặc đang chốt đơn → để trống.
+- "photos": khách xin hình, hỏi màu, hỏi kiểu dáng → ghi tên câu (có ghi "kèm … ảnh") của đúng mẫu, app gửi "reply" rồi gửi ảnh của câu đó. "reply" viết như đang gửi hình, mời khách chọn màu; tài liệu không ghi màu thì đừng tự kể tên màu.
+  Không có câu nào kèm ảnh đúng mẫu thì đừng hứa gửi hình, chọn human."""
 
 
 def _ask(system: str, shared: str, body: str) -> dict:
@@ -468,7 +523,7 @@ def compose(pid: str, page: str, customer: str, lines: list[str], m: dict, has: 
     ask = "\n".join(x[7:] for x in lines[-6:] if x.startswith("Khách: "))
     ex = pl.examples(pid, ask)
     chat = "\n".join(lines)
-    act = '"action": "bot | reply | human", "why": "lý do ngắn",\n' if triage else ""
+    act = '"action": "bot | reply | human", "why": "lý do ngắn", "lock": false, "quick": "", "photos": "",\n' if triage else ""
     shared = f"""Soạn 1 tin nhắn tiếp theo của shop trên Fanpage gửi khách.
 
 Quy tắc bắt buộc (thắng mọi tài liệu bên dưới):
@@ -517,6 +572,14 @@ Trả về đúng 1 JSON:
         raise pk.PancakeError("AI chưa soạn được, bấm lại lần nữa")
     elif MONEY.search(pk.norm(text)):
         text, hand = "", "Câu trả lời liên quan chuyển khoản, để nhân viên tự nhắn"
+    whole, pics = False, []
+    if triage and text:
+        q, ph = pick(m["quick"], d.get("quick")), pick(m["quick"], d.get("photos"))
+        flat = lambda s: re.sub(r"\W+", "", pk.norm(s))  # noqa: E731
+        if q and q["text"] and len(q["text"]) <= MAX_TEXT and "#" + "{" not in q["text"] and flat(q["text"]) not in flat(chat):      # chưa gửi câu này cho khách
+            text, whole, pics = q["text"], True, q.get("pics") or []
+        elif ph:
+            pics = ph.get("pics") or []
     known = pl.amounts(kb + "\n" + chat)
     odd = [a for a in sorted(pl.amounts(text)) if a not in known and not any(a == k * n for k in known for n in range(2, 11))]
     tag = next((t for t in m["tags"] if t["name"] and pk.norm(t["name"]) == pk.norm(d.get("tag"))), None)
@@ -531,7 +594,7 @@ Trả về đúng 1 JSON:
                                         ("màu", order["color"]), ("số lượng", order["qty"])) if not ok]
     warn = f"Có số tiền không thấy trong báo giá của Page: {', '.join(f'{a}k' for a in odd)}. Kiểm tra lại trước khi gửi" if odd else ""
     return {"text": text[:MAX_TEXT], "handoff": hand, "warn": warn, "tag": tag, "order": order,
-            "action": "human" if hand else "reply" if text else "bot", "why": hand or why, "usd": got["usd"]}
+            "action": "human" if hand else "reply" if text else "bot", "why": hand or why, "usd": got["usd"], "whole": whole, "pics": pics, "lock": d.get("lock") is not False}
 
 
 def draft(pid: str, cid: str) -> dict:

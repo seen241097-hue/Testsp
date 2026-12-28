@@ -459,6 +459,25 @@ def _photo_urls(v, depth: int = 0, inside: bool = False) -> list[str]:
     return []
 
 
+def _photo_items(v, depth: int = 0, inside: bool = False) -> list[dict]:
+    """Ảnh kèm câu trả lời nhanh, đủ để gửi lại cho khách: {id, url, w, h}. Bỏ video và file khác."""
+    if depth > 6:
+        return []
+    if isinstance(v, list):
+        return [p for x in v for p in _photo_items(x, depth + 1, inside)]
+    if not isinstance(v, dict):
+        return []
+    if not inside:
+        return [p for k, x in v.items() for p in _photo_items(x, depth + 1, k in ("photos", "images", "attachments", "files"))]
+    url = next((u for u in _photo_urls(v, depth, True)), "")
+    kind = f"{v.get('type') or ''} {v.get('mime_type') or ''}".lower()
+    if not url or "video" in kind or "audio" in kind or re.search(r"\.(mp4|mov|webm|pdf|docx?|xlsx?)(\?|$)", url, re.I):
+        return []
+    dim = v.get("image_data") if isinstance(v.get("image_data"), dict) else v
+    size = lambda k: int(dim[k]) if isinstance(dim.get(k), (int, float)) else 0  # noqa: E731
+    return [{"id": str(v.get("id") or ""), "url": url, "w": size("width"), "h": size("height")}]
+
+
 def _photo_shape(v, depth: int = 0) -> list[str]:
     """Tên các trường của 1 ảnh (không kèm giá trị) để biết vì sao không lấy được ảnh."""
     if depth > 6:
@@ -487,7 +506,7 @@ def find_quick(settings: dict, photos_too: bool = False) -> list[dict]:
                 name = next((str(x[k]) for k in ("shortcut", "short_cut", "title", "name", "key") if isinstance(x.get(k), (str, int))), "")
                 out.append({"shortcut": name.strip()[:200], "text": text[:5000], "photos": photos})
                 if photos_too and photos:
-                    out[-1].update(imgs=list(dict.fromkeys(_photo_urls(x)))[:8], shape=_photo_shape(x))
+                    out[-1].update(imgs=list(dict.fromkeys(_photo_urls(x)))[:8], pics=_photo_items(x)[:8], shape=_photo_shape(x))
     return out
 
 

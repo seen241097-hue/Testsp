@@ -29,6 +29,7 @@ REAL_S = 24 * 3600           # chờ câu trả lời thật của nhân viên t
 PAUSE_S = 300                # khoá sai, hết tiền → nghỉ rồi thử lại
 KEEP = 1500
 MAX_DAY = 15                 # tối đa số tin AI tự gửi cho 1 khách trong 24 giờ (chặn 2 máy nói qua nói lại)
+PIC_S = 90
 MAX_FAIL = 3                 # gửi lỗi liền mấy lần thì tự tắt tự trả lời
 VND = 26300                  # 1 USD, tạm tính
 ACTS = ("bot", "reply", "human")
@@ -96,8 +97,10 @@ def _read(pid: str, cid: str) -> list[dict]:
     msgs = pc.messages(pid, cid)
     with LOCK:
         mine = {x[0] for x in data()["mine"].get(f"{pid}|{cid}", [])}
-    for m in msgs:
-        m["ai"] = m["me"] and bool(m["text"]) and _sign(m["text"]) in mine
+    last = None
+    for m in msgs:                                               # ảnh không có chữ: của AI nếu đi liền sau câu AI vừa gửi
+        m["ai"] = m["me"] and (_sign(m["text"]) in mine if m["text"] else bool(last and last["ai"] and m["at"] - last["at"] < PIC_S))
+        last = m
     return msgs
 
 
@@ -147,7 +150,8 @@ def judge(pid: str, cid: str) -> bool:
            "chat": [pl.mask(_line(x, seen))[:400] for x in see[-6:]], "text": pl.mask(a["text"])[:1500], "why": pl.mask(a["why"])[:300], "warn": a["warn"],
            "tag": (a["tag"] or {}).get("name", ""), "real": _real(real), "sec": round(time.time() - t0, 1), "usd": a["usd"] + usd, "mark": "",
            "staff": any(_who(x) == "Nhân viên" and at - x["at"] < STAFF_S for x in see),
-           "order": bool(a["order"]) and not a["order"]["missing"], "sent": "", "hold": ""}
+           "order": bool(a["order"]) and not a["order"]["missing"], "sent": "", "hold": "",
+           "whole": a.get("whole", False), "pics": len(a.get("pics") or []), "pic_err": "", "lock": a.get("lock", True)}
     with LOCK:
         d = data()
         SEEN[key] = at
@@ -157,7 +161,7 @@ def judge(pid: str, cid: str) -> bool:
         _spend(a["usd"])
         _save()
     if pid in data()["auto"]:
-        _auto(row, a["text"])
+        _auto(row, a["text"], a.get("pics") or [])
     return True
 
 
@@ -177,11 +181,11 @@ def _block(row: dict, text: str, msgs: list[dict]) -> str:
         return "Nhân viên vừa chat với khách này, AI không chen vào"
     if row["warn"]:
         return row["warn"]
-    if re.search(r"https?://|www\.|[\[\]{}<>]", text):
+    if not row["whole"] and re.search(r"https?://|www\.|[\[\]{}<>]", text):
         return "Câu trả lời có đường link hoặc ký hiệu lạ"
     with LOCK:
         d = data()
-        if any(r["pid"] == pid and r["cid"] == cid and r["act"] == "human" and r["t"] < at and now - r["t"] < REAL_S
+        if any(r["pid"] == pid and r["cid"] == cid and r["act"] == "human" and r.get("lock") and r["t"] < at and now - r["t"] < REAL_S
                and not any(_who(m) == "Nhân viên" and m["at"] > r["t"] for m in msgs) for r in d["rows"]):
             return "Khách này đang chờ nhân viên xử lý việc trước đó"
         if sum(now - x[1] < REAL_S for x in d["mine"].get(f"{pid}|{cid}", [])) >= MAX_DAY:
@@ -189,13 +193,20 @@ def _block(row: dict, text: str, msgs: list[dict]) -> str:
     return ""
 
 
-def _auto(row: dict, text: str):
+def _auto(row: dict, text: str, pics: list[dict]):
     """Gửi thật câu AI vừa soạn. Không ném lỗi: lượt này đã ghi, không hỏi AI lại, không gửi lại."""
     if row["act"] != "reply" or not text:
         return
-    pid, cid, gen, hold, sent = row["pid"], row["cid"], STATE["gen"], "", ""
+    pid, cid, gen, hold, sent, ids, err = row["pid"], row["cid"], STATE["gen"], "", "", [], ""
     try:
-        hold = _block(row, text, _read(pid, cid))
+        if pics:
+            try:
+                ids = pc.load_photos(pid, pics)                  # nạp trước, chưa gửi gì
+            except pk.PancakeError as e:
+                err = str(e)
+        if err and not row["whole"]:                             # câu trả lời hứa gửi hình mà không có hình
+            hold = err
+        hold = hold or _block(row, text, _read(pid, cid))
         if not hold:
             with LOCK:
                 d = data()
@@ -209,10 +220,15 @@ def _auto(row: dict, text: str):
             if not hold:
                 try:
                     pc.send(pid, cid, text, by="AI tự trả lời", ai=True)
+                    sent = fmt_vn(now_vn())
+                    if ids:
+                        try:
+                            pc.send_photos(pid, cid, pics, ids)
+                        except pk.PancakeError as e:             # chữ đã tới khách, chỉ thiếu ảnh
+                            err = f"Đã gửi chữ, ảnh chưa chắc đã gửi: {e}"
                 finally:
                     with LOCK:
                         STATE["busy"] -= 1
-                sent = fmt_vn(now_vn())
                 STATE["fails"] = 0
     except pk.PancakeError as e:
         hold = f"Gửi lỗi: {e}"
@@ -222,8 +238,15 @@ def _auto(row: dict, text: str):
                 data()["auto"] = []
                 STATE["off"] = f"Gửi lỗi {MAX_FAIL} lần liền nên app đã tự tắt tự trả lời. Lỗi: {e}"
     with LOCK:
-        row.update(sent=sent, hold=hold)
+        row.update(sent=sent, hold=hold, pic_err="" if hold else err)
         _save()
+
+
+def _idle():
+    """Chờ tin đang gửi dở xong rồi mới báo đã tắt."""
+    end = time.time() + 40
+    while STATE["busy"] and time.time() < end:
+        time.sleep(.1)
 
 
 def auto(body: dict) -> dict:
@@ -233,9 +256,7 @@ def auto(body: dict) -> dict:
             data()["auto"] = []
             STATE["off"] = ""
             _save()
-        end = time.time() + 30                                   # chờ tin đang gửi dở xong rồi mới báo đã tắt
-        while STATE["busy"] and time.time() < end:
-            time.sleep(.1)
+        _idle()
         return public(body)
     known = pc._pages()
     want = body.get("pages") if isinstance(body.get("pages"), list) else []
@@ -399,6 +420,7 @@ def stop() -> dict:
         STATE.update(running=False, error="", gen=STATE["gen"] + 1)
         data().update(on=False, auto=[])                         # chạy thử lại sau này không tự gửi nếu chưa bật lại
         _save()
+    _idle()
     return public({})
 
 
@@ -423,7 +445,7 @@ def mark(rid: str, v: str) -> dict:
 
 def _need(r: dict) -> bool:
     """Người cần xem: AI chuyển người, hoặc Page tự trả lời mà AI giữ lại không gửi."""
-    return not r["real"] and (r["act"] == "human" or bool(r.get("hold")) and "lượt sau" not in r["hold"])
+    return not r["real"] and (r["act"] == "human" or bool(r.get("pic_err")) or bool(r.get("hold")) and "lượt sau" not in r["hold"])
 
 
 def _names(ids: list) -> list[str]:
@@ -443,11 +465,11 @@ def public(body: dict) -> dict:
         ok, bad = (sum(r["mark"] == k for r in rows) for k in ("ok", "bad"))
         secs = sorted(r["sec"] for r in rows)
         return {"running": STATE["running"], "error": STATE["error"], "key": claude.ready(), "pages": len(d["pages"]), "cap": d["cap"],
-                "auto": _names(d["auto"]), "off": STATE["off"], "sent": sum(bool(r.get("sent")) for r in rows), "taught": bool(pl.load()["book"]), "turns": d["turns"], "ok": ok, "bad": bad, "counts": {"all": len(rows), **{a: sum(r["act"] == a for r in rows) for a in ACTS},
+                "auto": _names(d["auto"]), "auto_ids": d["auto"], "off": STATE["off"], "sent": sum(bool(r.get("sent")) for r in rows), "taught": bool(pl.load()["book"]), "turns": d["turns"], "ok": ok, "bad": bad, "counts": {"all": len(rows), **{a: sum(r["act"] == a for r in rows) for a in ACTS},
                            "sent": sum(bool(r.get("sent")) for r in rows), "order": sum(bool(r.get("order")) for r in rows), "need": sum(map(_need, rows))},
                 "vnd": round(d["usd"] * VND), "today": round(d["days"].get(f"{now_vn():%Y-%m-%d}", 0) * VND), "each": round(d["usd"] * VND / d["turns"]) if d["turns"] else 0,
                 "sec": secs[len(secs) // 2] if secs else 0, "total": len(show),
-                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold")} for r in show[:150]]}
+                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold", "whole", "pics", "pic_err")} for r in show[:150]]}
 
 
 def api(act: str, body: dict) -> dict:
