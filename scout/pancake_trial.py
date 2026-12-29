@@ -165,12 +165,13 @@ def judge(pid: str, cid: str) -> bool:
     with LOCK:                                                   # tiền xem ảnh tính ngay, kể cả khi bước sau lỗi
         _spend(usd)
     a = pc.compose(pid, c["page"], c["name"], [_line(x, seen) for x in see], m, [names[t]["name"] for t in c["tags"] if t in names], triage=True, auto=pid in data()["auto"])
+    text = a["text"] or a.get("keep", "")
     row = {"id": f"{pid}|{cid}|{at:.0f}", "pid": pid, "cid": cid, "page": c["page"], "t": at, "at": fmt_vn(now_vn()), "act": a["action"],
-           "chat": [pl.mask(_line(x, seen))[:400] for x in see[-6:]], "text": pl.mask(a["text"])[:1500], "why": pl.mask(a["why"])[:300], "warn": a["warn"],
+           "chat": [pl.mask(_line(x, seen))[:400] for x in see[-6:]], "text": pl.mask(text)[:1500], "why": pl.mask(a["why"])[:300], "warn": a["warn"],
            "tag": (a["tag"] or {}).get("name", ""), "real": _real(real), "sec": round(time.time() - t0, 1), "usd": a["usd"] + usd, "mark": "",
            "staff": any(_who(x) == "Nhân viên" and at - x["at"] < STAFF_S for x in see),
            "order": bool(a["order"]) and not a["order"]["missing"], "sent": "", "hold": "",
-           "whole": a.get("whole", False), "pics": len(a.get("pics") or []), "pic_err": "", "kind": a.get("kind", ""), "tagged": False, "tag_err": "", "took": 0, "bots": _bots(see, at), "lock": a.get("lock", True)}
+           "whole": a.get("whole", False), "pics": len(a.get("pics") or []), "pic_err": "", "kind": a.get("kind", ""), "tagged": False, "keep": not a["text"] and bool(text), "tag_err": "", "took": 0, "bots": _bots(see, at), "lock": a.get("lock", True)}
     with LOCK:
         d = data()
         SEEN[key] = at
@@ -180,7 +181,7 @@ def judge(pid: str, cid: str) -> bool:
         _spend(a["usd"])
         _save()
     if pid in data()["auto"]:
-        _auto(row, a["text"], a.get("pics") or [])
+        _auto(row, text, a.get("pics") or [])
         _tag(row, a["tag"])
     return True
 
@@ -210,6 +211,9 @@ def _block(row: dict, text: str, msgs: list[dict]) -> str:
         if any(r["pid"] == pid and r["cid"] == cid and r["act"] == "human" and r.get("lock") and r["t"] < at and now - r["t"] < REAL_S
                and not any(_who(m) == "Nhân viên" and m["at"] > r["t"] for m in msgs) for r in d["rows"]):
             return "Khách này đang chờ nhân viên xử lý việc trước đó"
+        if row["keep"] and any(r["pid"] == pid and r["cid"] == cid and r.get("keep") and r.get("sent") and r["t"] < at and now - r["t"] < REAL_S
+                               and not any(_who(m) == "Nhân viên" and m["at"] > r["t"] for m in msgs) for r in d["rows"]):
+            return "Đã nhắn giữ khách rồi, đang chờ nhân viên"
         if sum(now - x[1] < REAL_S for x in d["mine"].get(f"{pid}|{cid}", [])) >= MAX_DAY:
             return f"AI đã gửi {MAX_DAY} tin cho khách này trong 24 giờ, để người xem"
     return ""
@@ -217,7 +221,7 @@ def _block(row: dict, text: str, msgs: list[dict]) -> str:
 
 def _auto(row: dict, text: str, pics: list[dict]):
     """Gửi thật câu AI vừa soạn. Không ném lỗi: lượt này đã ghi, không hỏi AI lại, không gửi lại."""
-    if row["act"] != "reply" or not text:
+    if not text or row["act"] != "reply" and not row["keep"]:
         return
     pid, cid, gen, hold, sent, ids, err, took = row["pid"], row["cid"], STATE["gen"], "", "", [], "", 0
     try:
@@ -293,6 +297,17 @@ def _tag(row: dict, tag: dict | None):
         _save()
 
 
+def _warm(pages: list[str]):
+    """Tải sẵn ảnh mẫu của Page vừa bật: khách đầu tiên gửi ảnh không phải chờ tải vài trăm ảnh."""
+    def run():
+        for p in pages:
+            try:
+                pp.refs(p, pc.meta(p, pc._page(p)["auth"])["quick"])
+            except Exception:  # noqa: BLE001 – chỉ để nhanh hơn, lỗi thì lúc cần sẽ tải lại
+                pass
+    threading.Thread(target=run, daemon=True, name="pancake-warm").start()
+
+
 def _idle():
     """Chờ tin đang gửi dở xong rồi mới báo đã tắt."""
     end = time.time() + 40
@@ -324,6 +339,7 @@ def auto(body: dict) -> dict:
     with LOCK:
         data().update(auto=pages, pages=list(dict.fromkeys([*old, *pages])))
         STATE.update(fails=0, off="")
+        _warm(pages)
         done = {(r["pid"], r["cid"]) for r in data()["rows"] if r.get("sent")}
         for k in [k for k in SEEN if k[0] in pages and k not in done]:                           # đã xem lúc chạy thử nhưng chưa gửi → xem lại
             SEEN.pop(k)
@@ -473,6 +489,8 @@ def _launch():
         for r in data()["rows"]:                                 # mở lại app: lượt đã xem thì thôi
             SEEN[r["pid"], r["cid"]] = max(SEEN.get((r["pid"], r["cid"]), 0), r["t"])
         _lookback()
+        if data()["auto"]:
+            _warm(list(data()["auto"]))
         threading.Thread(target=_run, args=(STATE["gen"],), daemon=True, name="pancake-trial").start()
 
 
@@ -555,7 +573,7 @@ def public(body: dict) -> dict:
                            "sent": sum(bool(r.get("sent")) for r in rows), "order": sum(bool(r.get("order")) for r in rows), "need": sum(map(_need, rows))},
                 "vnd": round(d["usd"] * VND), "today": round(d["days"].get(f"{now_vn():%Y-%m-%d}", 0) * VND), "each": round(d["usd"] * VND / d["turns"]) if d["turns"] else 0,
                 "sec": secs[len(secs) // 2] if secs else 0, "took": took[len(took) // 2] if took else 0, "total": len(show),
-                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold", "whole", "pics", "pic_err", "kind", "tagged", "tag_err", "took")} for r in show[:150]]}
+                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold", "whole", "pics", "pic_err", "kind", "tagged", "tag_err", "took", "keep")} for r in show[:150]]}
 
 
 def api(act: str, body: dict) -> dict:

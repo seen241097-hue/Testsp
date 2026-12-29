@@ -796,3 +796,8 @@ Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấ
 ## v1.3.152 – Sửa lỗi mở lại app thì AI trực Page không chạy
 - Trước đây tắt app mở lại, màn hình vẫn ghi "AI đang trả lời khách" nhưng AI không chạy. Nay mở app là AI chạy tiếp, trả lời cả khách nhắn trong 30 phút vừa rồi mà chưa ai trả lời.
 - Dòng xanh "AI ĐANG TRẢ LỜI KHÁCH" chỉ hiện khi AI chạy thật.
+
+## v1.3.153 – AI nhắn giữ khách khi thiếu thông tin
+- Khách hỏi điều tài liệu không ghi (ví dụ mua màu đen): AI nhắn shop kiểm tra rồi báo lại, xin số điện thoại và địa chỉ nếu khách đang muốn mua, đồng thời đưa vào **⚠ Cần người xem**. AI không nói có hay hết hàng, không báo giá, không hẹn giờ.
+- Mỗi lần chờ chỉ nhắn giữ khách 1 lần. Khiếu nại, huỷ đơn, đổi trả, cọc, mua sỉ vẫn để nhân viên, AI không nhắn.
+- Bật Page là app tải sẵn ảnh mẫu, khách đầu tiên gửi ảnh không phải chờ lâu.

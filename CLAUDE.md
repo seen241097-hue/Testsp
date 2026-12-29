@@ -109,7 +109,7 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   (simulated 70 customers on 10 Pages: 58 s). Claude Haiku 5.5 limit on the Start tier is 4,000 requests and 2M input tokens/min, so it is not the bottleneck.
   v1.3.149: triage JSON has `quick` (send that quick reply verbatim + its photos) and `photos` (AI text + photos of that quick reply), `lock` (human turn blocks the customer until staff acts).
   Photos on pancake.vn: `pages/{p}/contents/facebook?is_reusable=true&async=false` JSON `content_ids`/`urls` → `fb_ids`; then 1 photo = form `content_id/attachment_id/content_url/width/height`,
-  ≥ 2 = JSON `content_ids/attachment_ids/content_urls/dimensions`. Text is sent first, photos in a second call with empty `message`. Format comes from an open-source client; photo send not yet confirmed live.
+  ≥ 2 = JSON `content_ids/attachment_ids/content_urls/dimensions`. Text is sent first, photos in a second call with empty `message`. Format comes from an open-source client; photo send + photo matching (TDC08) confirmed live 29/12/2026.
   Tags (v1.3.150, `scout/pancake_tags.py`, owner's rule 29/12/2026): the AI may use only 3 kinds – `chot` (Chưa chốt đơn: clear wish to buy / needs a person to advise), `don` (Đơn chưa lên Data:
   closed + phone, address, colour, qty complete), `mkt` (person tag: hard/urgent). Real tagging only on auto pages (`pancake_trial._tag`), add only, never remove. People names are typed in the app
   (`pancake_the.json`), never in this repo; several matches on a Page → the user picks, never guess. Tag write not yet confirmed live.
@@ -117,6 +117,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   off for ordinary turns (`claude.turn(think=False)`), on for `pancake_chat._hard` ones (complaints, photos, phone/address). A Botcake message that arrives after the AI read the thread → not sent, judged again.
   Owner keeps both tags (29/12/2026): never remove "Chưa chốt đơn" when adding "Đơn chưa lên Data".
   v1.3.152: background services start before `.env` is loaded into the environment → anything that needs a key at start-up must call `config.load_dotenv()` first (AI silently did not resume in 1.3.143–151).
+  v1.3.153: human turn with `lock` false also carries `keep` = one holding message (shop checks and reports back, asks phone/address), really sent once per open question, row stays in "Cần người xem".
+  `_warm` pre-downloads reference photos when a Page is switched on (first photo lookup took 128 s live).
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).

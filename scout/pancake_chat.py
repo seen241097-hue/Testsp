@@ -502,7 +502,10 @@ TRIAGE = """
 VIỆC CỦA BẠN: tin mới nhất của khách vừa tới. Chọn 1 cách xử lý, ghi vào "action":
 - "bot": dòng "Bot:" ngay sau câu của khách đã trả lời đúng và đủ điều khách hỏi, hoặc khách chỉ nói "ok", "cảm ơn", thả biểu tượng, không cần nói thêm gì. Để "reply" trống.
 - "reply": bot chưa trả lời, trả lời lệch ý, hoặc khách cần tư vấn, đang mua → soạn "reply" như nhân viên. Không lặp lại điều bot vừa nói.
-- "human": thuộc các trường hợp Chuyển người ở trên, hoặc phải xem ảnh mới trả lời được mà ảnh chưa nhận ra mẫu. Để "reply" trống.
+- "human": thuộc các trường hợp Chuyển người ở trên, hoặc phải xem ảnh mới trả lời được mà ảnh chưa nhận ra mẫu.
+  "lock" true thì để "reply" trống. "lock" false thì "reply" = 1 tin GIỮ KHÁCH, 1–2 câu: nói shop kiểm tra (đúng điều khách hỏi, vd màu đen của mẫu nào) rồi báo lại; khách đang muốn mua thì xin luôn
+  số điện thoại, địa chỉ nhận hàng nếu khách chưa cho. KHÔNG nói là có hay hết, không báo giá, không hẹn giờ, không hứa giữ hàng.
+  Shop đã nhắn sẽ kiểm tra mà chưa báo kết quả, khách gửi thêm thông tin: cảm ơn, xin nốt phần thiếu, nói sẽ báo lại; chưa được chốt đơn, chưa chọn thẻ "don".
 "why" ghi lý do chọn, tối đa 15 chữ.
 "lock" (khi chọn human): true nếu phải có nhân viên giải quyết xong mới nói tiếp được (khiếu nại, huỷ, đổi trả, đơn đang giao, cọc, mua sỉ, đòi gặp người); false nếu chỉ thiếu thông tin để trả lời câu này.
 
@@ -575,6 +578,7 @@ Trả về đúng 1 JSON:
     action, why = str(d.get("action") or "").strip().lower(), str(d.get("why") or "").strip()[:300]
     if triage and action == "human" and not hand:
         hand = why or "AI không chắc"
+    keep = text if triage and action == "human" and d.get("lock") is False and not MONEY.search(pk.norm(text)) and not pl.amounts(text) else ""
     if triage and action == "bot":
         text = hand = ""
     elif hand:
@@ -608,7 +612,7 @@ Trả về đúng 1 JSON:
     if tag and not pancake_tags.needed(kind, tag, has):
         tag, kind = None, ""
     return {"text": text[:MAX_TEXT], "handoff": hand, "warn": warn, "tag": tag, "kind": kind, "order": order,
-            "action": act, "why": hand or why, "usd": got["usd"], "whole": whole, "pics": pics, "lock": lock}
+            "action": act, "why": hand or why, "usd": got["usd"], "whole": whole, "pics": pics, "lock": lock, "keep": keep[:600]}
 
 
 def draft(pid: str, cid: str) -> dict:

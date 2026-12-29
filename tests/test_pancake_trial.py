@@ -335,6 +335,23 @@ class TestTrial(Base):
             self.assertTrue(wait(lambda: sorted(done) == ["c1", "c2"]))                          # mỗi khách đúng 1 lần
             pt.stop()
 
+    def test_keeps_customer_while_staff_checks(self):
+        """Khách đòi mua màu mà tài liệu không ghi: AI nhắn giữ khách 1 lần, vẫn báo cần người."""
+        pt.data()["auto"] = ["P1"]
+        pt.SEEN["P1", "c1"] = time.time() - 52
+        msg = "Dạ em kiểm tra màu đen rồi báo mình ạ, mình cho em xin SĐT và địa chỉ nhé"
+        x = self.turn("cho anh 1 túi màu đen", action="human", lock=False, reply=msg, tag="chot")
+        self.assertEqual((x["act"], x["keep"], bool(x["sent"]), [p[3]["message"] for p in self.api.posts if p[2] == "messages"]), ("human", True, True, [msg]))
+        self.assertEqual(pt.public({"kind": "need"})["total"], 1)                                                   # nhân viên vẫn phải vào
+        self.say(SHOP, msg)
+        self.assertIn("Đã nhắn giữ khách", self.turn("có không shop", action="human", lock=False, reply="Dạ em đang kiểm tra ạ")["hold"])
+        self.assertTrue(self.turn("ship mấy ngày", reply="Dạ shop giao toàn quốc ạ")["sent"])                        # hỏi câu khác vẫn trả lời
+        n = len(self.api.posts)
+        for out in ({"lock": True, "reply": "Dạ em kiểm tra ạ"}, {"lock": False, "reply": "Dạ màu đen 199k ạ"}, {"lock": False, "reply": "Dạ chuyển khoản giúp em ạ"}, {"reply": "Dạ em xem lại ạ"}):
+            x = self.turn("đen", action="human", **out)
+            self.assertEqual((x["keep"], x["sent"]), (False, ""), out)                                               # việc khó, có giá, có tiền: không tự nhắn
+        self.assertEqual(len([p for p in self.api.posts[n:] if p[2] == "messages"]), 0)
+
     def test_missing_info_does_not_lock_customer(self):
         pt.data()["auto"] = ["P1"]
         pt.SEEN["P1", "c1"] = time.time() - 52
