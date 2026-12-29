@@ -813,3 +813,7 @@ Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấ
 - Page mà khoá Pancake hiện tại không vào được vẫn học phần đã đọc trước đây. Đoạn do AI tự trả lời thì không học.
 - Nút **Quay lại bản trước** nếu bản mới không hay bằng.
 - **Cách học lại:** Chat Pancake → 🎓 Dạy AI, để "1 tháng" và "Tất cả", chọn tất cả Page, bấm **Bắt đầu học**.
+
+## v1.3.156 – Sửa lỗi Dạy AI bị cắt giữa chừng ở bước cuối
+- Lỗi "Claude trả lời dài quá, bị cắt giữa chừng": app tự hỏi lại theo cách gọn hơn thay vì dừng.
+- Bước gộp ghi chép có thanh tiến độ và lưu từng vòng. Bấm **Bắt đầu học** lại là làm tiếp, không đọc lại từ đầu.

@@ -57,7 +57,7 @@ class TestProducts(tt.TestTrial):
         self.see = {"kind": "product", "match": "TDC07", "sure": True, "options": [], "see": "túi xanh nắp gập"}
         real = claude._post
 
-        def post(body):
+        def post(body, timeout=0):
             if isinstance(body["messages"][0]["content"], list) and any(b.get("type") == "image" for b in body["messages"][0]["content"]):
                 self.asked.append(body)
                 return {"content": [{"type": "text", "text": json.dumps(self.see, ensure_ascii=False)}], "stop_reason": "end_turn", "usage": {"input_tokens": 10000, "output_tokens": 100}}

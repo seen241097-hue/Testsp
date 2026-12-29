@@ -24,14 +24,14 @@ def cost(usage: dict) -> float:
     return sum(n[k] * p for k, p in PRICE.items()) / 1e6 * (5 if long else 1)
 
 
-def _post(body: dict) -> dict:
+def _post(body: dict, timeout: float = 120) -> dict:
     req = urllib.request.Request(URL, data=json.dumps(body).encode(), method="POST", headers={
         "content-type": "application/json", "x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
-def turn(system: str, prompt: str | list, shared: str = "", max_tokens: int = 6000, sleep=time.sleep, effort: str = "low", think: bool = True) -> dict:
+def turn(system: str, prompt: str | list, shared: str = "", max_tokens: int = 6000, sleep=time.sleep, effort: str = "low", think: bool = True, timeout: float = 0) -> dict:
     """shared = phần giống nhau ở mọi câu hỏi (quy tắc, bản cách chat): được nhớ sẵn nên rẻ và nhanh hơn. → {text, usd}"""
     from .assistant import AssistantError
     blocks = [{"type": "text", "text": system + ("\n\n" + shared if shared else "")}]
@@ -43,7 +43,7 @@ def turn(system: str, prompt: str | list, shared: str = "", max_tokens: int = 60
         body["thinking"] = {"type": "disabled"}
     for n in range(TRIES):
         try:
-            d = _post(body)
+            d = _post(body, timeout) if timeout else _post(body)
             break
         except urllib.error.HTTPError as e:
             try:

@@ -45,7 +45,7 @@ class TestTrial(Base):
         self.addCleanup(pt.reset)
         self.asked, self.out = [], {"action": "bot", "why": "bot đã báo giá"}
 
-        def post(body):
+        def post(body, timeout=0):
             self.asked.append(body)
             if isinstance(self.out, Exception):
                 raise self.out
@@ -424,7 +424,7 @@ class TestTrial(Base):
         slept = []
         seq = [http(529, "Overloaded"), TimeoutError(), {"content": [{"type": "text", "text": " ok "}], "stop_reason": "end_turn", "usage": {}}]
 
-        def post(body):
+        def post(body, timeout=0):
             x = seq.pop(0)
             if isinstance(x, Exception):
                 raise x
@@ -437,6 +437,21 @@ class TestTrial(Base):
                 with self.assertRaisesRegex(AssistantError, msg):
                     claude.turn("s", "p")
         self.assertAlmostEqual(claude.cost({"input_tokens": 200_000, "output_tokens": 0}), .1)
+
+    def test_long_answers_are_asked_again(self):
+        """Lỗi thật 29/12/2026: học xong 692 xấp thì bước cuối bị cắt giữa chừng → tự hỏi lại, cho nghĩ ít hơn."""
+        got = []
+
+        def post(body, timeout=0):
+            got.append((body["output_config"]["effort"], "thinking" in body, timeout))
+            return {"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn" if "thinking" in body else "max_tokens", "usage": {}}
+        with mock.patch.object(claude, "_post", post):
+            self.assertEqual(pl.ask_ai("s", "p", effort="medium"), "ok")
+            self.assertEqual(got, [("medium", False, 400), ("low", False, 400), ("low", True, 400)])
+            got.clear()
+            snap = {"notes": [f"g{i}" for i in range(80)], "batches": ["x"] * 80, "held": [], "stats": "", "pairs": [], "convs": 1, "ai": 1, "sig": "s", "t": time.time()}
+            pl._finish(snap, "Lan")
+        self.assertEqual((pl.load()["book"], len(snap["merged"])), ("ok", 3))                    # 80 → 14 → 3, lưu từng vòng
 
     def test_learning_uses_claude(self):
         self.out = "ghi"

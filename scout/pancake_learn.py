@@ -517,14 +517,18 @@ def note(batch: str) -> str:
 def ask_ai(system: str, prompt: str, tries: int = 8, _sleep=time.sleep, effort: str = "low") -> str:
     from . import claude
     from .assistant import AssistantError, assistant
+    ways = [{"effort": e} for e in dict.fromkeys((effort, "low"))] + [{"effort": "low", "think": False}]
     for n in range(tries):
         if CANCEL.is_set():
             raise Stopped
         try:
             if claude.ready():
-                return claude.turn(system, prompt, max_tokens=16000, effort=effort)["text"]
+                return claude.turn(system, prompt, max_tokens=32000, timeout=400, **ways[0])["text"]
             return str(assistant().llm.turn(system, [{"role": "user", "text": prompt}], []).get("text") or "").strip()
         except AssistantError as e:
+            if "bị cắt giữa chừng" in str(e) and len(ways) > 1 and n < tries - 1:                  # nghĩ dài quá hết chỗ viết → cho nghĩ ít hơn rồi hỏi lại ngay
+                ways.pop(0)
+                continue
             slow = SLOW.search(str(e))
             if n == tries - 1 or (slow and n) or not (slow or re.search(r"hết lượt|429|rate limit|quá tải|overload|high demand|unavailable|50[03]", str(e), re.I)):
                 raise
@@ -639,13 +643,22 @@ def _finish(snap: dict, raw_names: str):
             for j in jobs:                                       # lỗi 1 xấp thì thôi các xấp chưa hỏi
                 j.cancel()
             raise
+    def join(part):
+        t = ask_ai(NOTE_SYS, "Gộp các ghi chép sau, bỏ ý trùng, giữ câu mẫu hay, trình tự chốt đơn và số lần gặp, tối đa 900 chữ:\n\n" + "\n\n".join(part))
+        with LOCK:
+            STATE["done"] += 1
+        return t
+    notes = snap.get("merged") or notes
+    while len(notes) > 12:                                       # nhiều quá thì gộp dần, xong vòng nào lưu vòng đó
+        parts = [notes[i:i + 6] for i in range(0, len(notes), 6)]
+        with LOCK:
+            STATE.update(step="AI đang gộp ghi chép", done=0, total=len(parts))
+        with ThreadPoolExecutor(10 if claude.ready() else 1) as ex:
+            notes = snap["merged"] = list(ex.map(join, parts))
+        _save_snap(snap)
     with LOCK:
-        STATE.update(step="AI đang viết bản cách chat", done=0, total=1)
-    while len(notes) > 12:                                       # nhiều quá thì gộp dần
-        with ThreadPoolExecutor(6 if claude.ready() else 1) as ex:
-            notes = list(ex.map(lambda i: ask_ai(NOTE_SYS, "Gộp các ghi chép sau, bỏ ý trùng, giữ câu mẫu hay, trình tự chốt đơn và số lần gặp, tối đa 900 chữ:\n\n" + "\n\n".join(notes[i:i + 6])),
-                                range(0, len(notes), 6)))
-    book = mask(ask_ai(NOTE_SYS, BOOK + snap["stats"] + "\n\n" + "\n\n".join(notes), effort="high"), addr=False)[:BOOK_MAX]
+        STATE.update(step="AI đang viết bản cách chat, khoảng 1–3 phút", done=0, total=0)
+    book = mask(ask_ai(NOTE_SYS, BOOK + snap["stats"] + "\n\n" + "\n\n".join(notes), effort="medium"), addr=False)[:BOOK_MAX]
     if not book:
         raise pk.PancakeError("AI chưa viết được bản cách chat, bấm học lại")
     d = {"at": fmt_vn(now_vn()), "names": raw_names, "convs": snap["convs"], "book": book, "pairs": snap["pairs"], "tests": [],
