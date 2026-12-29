@@ -447,7 +447,8 @@ def usable(quick: list[dict]) -> list[dict]:
 def pick(quick: list[dict], name) -> dict | None:
     """Câu trả lời nhanh theo tên AI chọn."""
     n = pk.norm(name).strip("[] ")
-    return next((x for x in usable(quick) if n and pk.norm(x["shortcut"]) == n), None)
+    from .pancake_products import by_label
+    return next((x for x in usable(quick) if n and pk.norm(x["shortcut"]) == n), None) or (by_label(usable(quick), n) if n else None)
 
 
 def knowledge(quick: list[dict]) -> str:
@@ -514,6 +515,7 @@ DÙNG CÂU TRẢ LỜI NHANH (khi chọn reply), luôn vẫn soạn "reply" (có
 - "quick": khách hỏi giá, hỏi thông tin hay xin tư vấn 1 mẫu mà tài liệu có sẵn câu nói về đúng mẫu đó → ghi đúng tên trong ngoặc vuông, app gửi NGUYÊN câu đó kèm ảnh thay cho "reply".
   Khách chỉ hỏi 1 ý nhỏ, đã nhận câu đó rồi, hoặc đang chốt đơn → để trống.
 - "photos": khách xin hình, hỏi màu, hỏi kiểu dáng → ghi tên câu (có ghi "kèm … ảnh") của đúng mẫu, app gửi "reply" rồi gửi ảnh của câu đó. "reply" viết như đang gửi hình, mời khách chọn màu; tài liệu không ghi màu thì đừng tự kể tên màu.
+  Ảnh khách gửi giống 2 mẫu mà chưa chắc → ghi cả 2 tên, cách nhau dấu phẩy, app gửi ảnh cả 2 mẫu cho khách chọn.
   Không có câu nào kèm ảnh đúng mẫu thì đừng hứa gửi hình, chọn human."""
 
 
@@ -543,7 +545,8 @@ def compose(pid: str, page: str, customer: str, lines: list[str], m: dict, has: 
 
 Quy tắc bắt buộc (thắng mọi tài liệu bên dưới):
 - Sản phẩm chủ lực của Page là sản phẩm trong câu [baogiakhach] hoặc [chotdon1]. Khách không nói rõ mã và không gửi ảnh thì tư vấn sản phẩm này.
-- Dòng [Ảnh khách gửi: …] là kết quả app xem ảnh giúp bạn. Ghi rõ 1 mẫu: tư vấn, báo giá đúng mẫu đó theo tài liệu. Chưa chắc: hỏi lại khách là mẫu nào, chưa báo giá.
+- Dòng [Ảnh khách gửi: …] là kết quả app xem ảnh giúp bạn. Ghi rõ 1 mẫu: tư vấn, báo giá đúng mẫu đó theo tài liệu. Chưa chắc, giống 2–3 mẫu: vẫn chọn trả lời khách, nói ảnh giống mẫu nào,
+  ghi tên và giá từng mẫu theo tài liệu, hỏi khách ưng mẫu nào.
   Không khớp mẫu nào, hoặc chỉ ghi "(gửi ảnh/tệp)" mà khách đang hỏi về ảnh: chuyển người, không đoán.
 - Giá, ship, màu, kích thước, chất liệu CHỈ lấy trong TÀI LIỆU CỦA PAGE. Sản phẩm chủ lực lấy giá ở câu báo giá / chốt đơn. Không có thì chuyển người, không đoán.
 - Dòng "Màu đang bán (chữ ghi trên ảnh)" là đủ để trả lời khách hỏi màu và nhận khách chọn màu đó.
@@ -593,14 +596,17 @@ Trả về đúng 1 JSON:
         text, hand = "", "Câu trả lời liên quan chuyển khoản, để nhân viên tự nhắn"
     whole, pics = False, []
     if triage and text:
-        q, ph = pick(m["quick"], d.get("quick")), pick(m["quick"], d.get("photos"))
+        q = pick(m["quick"], d.get("quick"))
+        names = re.split(r"\s*(?:,|;|/| và | hoặc )\s*", str(", ".join(map(str, d["photos"])) if isinstance(d.get("photos"), list) else d.get("photos") or ""))
+        ph = list({id(x): x for x in (pick(m["quick"], n) for n in names[:3]) if x and x.get("pics")}.values())[:2]
         flat = lambda s: re.sub(r"\W+", "", pk.norm(s))  # noqa: E731
         if q and pk.norm(q["shortcut"]).startswith("chot"):       # chốt đơn theo câu chủ shop quy định, không dùng câu nhanh ghi sẵn mẫu và màu
             q = None
-        if q and q["text"] and len(q["text"]) <= MAX_TEXT and "#" + "{" not in q["text"] and flat(q["text"]) not in flat(chat):      # chưa gửi câu này cho khách
-            text, whole, pics = q["text"], True, q.get("pics") or []
+        said = re.sub(r"#\{FULL_NAME\}", "" if customer.startswith("(") else customer, q["text"]).replace("  ", " ") if q else ""
+        if said and len(said) <= MAX_TEXT and "#" + "{" not in said and flat(said) not in flat(chat):                              # chưa gửi câu này cho khách
+            text, whole, pics = said, True, q.get("pics") or []
         elif ph:
-            pics = ph.get("pics") or []
+            pics = [p for x in ph for p in x["pics"][:8 // len(ph)]]                                                               # 2 mẫu thì mỗi mẫu tối đa 4 ảnh
     known = pl.amounts(kb + "\n" + chat)
     odd = [a for a in sorted(pl.amounts(text)) if a not in known and not any(a == k * n for k in known for n in range(2, 11))
            and not any(a == k * n + s for k in known for s in known if s <= 50 < k for n in range(1, 4))]             # giá + phí ship

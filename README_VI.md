@@ -829,3 +829,8 @@ Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấ
 - Địa chỉ chỉ cần **2 cấp**: xã/phường và tỉnh/thành phố, không hỏi thêm quận/huyện.
 - Đủ số điện thoại, địa chỉ, màu, số lượng thì AI chốt bằng đúng một câu: "Shop xin phép lên đơn cho mình ạ. Anh/Chị mua [số lượng] túi [mẫu] màu [màu]. Tổng thanh toán khi nhận hàng là [số tiền] nhé ạ ✅".
 - Tổng tiền có cộng phí ship (339k + 20k = 359k) không còn bị coi là giá lạ.
+
+## v1.3.159 – Nhận mẫu túi chắc hơn, phân vân vẫn trả lời khách
+- AI còn phân vân giữa vài mẫu thì tự soi lại lần 2 bằng ảnh to, so từng chi tiết khoá, quai, dáng, logo. Nhận chắc thì gửi nguyên câu trả lời nhanh kèm ảnh.
+- Soi lại vẫn chưa chắc: AI nói ảnh giống 2 mẫu nào, ghi giá từng mẫu và gửi ảnh cả hai cho khách chọn, không để khách chờ.
+- Câu trả lời nhanh có tên khách `#{FULL_NAME}` (như câu báo giá) giờ gửi nguyên câu được, app tự điền tên.

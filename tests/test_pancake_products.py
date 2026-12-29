@@ -129,6 +129,39 @@ class TestProducts(tt.TestTrial):
         self.see = {**r, "kind": "other"}
         self.assertIn("không phải ảnh sản phẩm", pp._say(pp.identify(box, [b"x"])))
 
+    def test_unsure_photo_gets_a_second_look(self):
+        """Lỗi thật 29/12/2026: ảnh TDC01 mà AI phân vân TDC04 với TDC01 rồi không báo giá."""
+        self.photo()
+        base, n = claude._post, []
+
+        def post(body, timeout=0):
+            if isinstance(body["messages"][0]["content"], list):
+                n.append(body)
+                self.see = [{"kind": "product", "match": "TDC05", "sure": False, "options": ["TDC05", "TDC07"], "see": "túi"}, self.final][min(len(n), 2) - 1]
+            return base(body)
+        with mock.patch.object(claude, "_post", post):
+            self.final = {"diff": "quai mảnh", "match": "TDC07", "sure": True, "options": ["TDC07"], "see": "túi xanh"}
+            quick = pc.meta("P1", pc._page("P1")["auth"])["quick"]
+            r = pp.look("P1", quick, pp.refs("P1", quick), [pic("blue")])
+            self.assertEqual((r["match"], r["sure"], len(n), pp._say(r)), ("TDC07", True, 2, "[Ảnh khách gửi: mẫu TDC07 (túi xanh)]"))
+            self.assertIn("Soi lại", n[1]["messages"][0]["content"][-1]["text"])
+            self.assertAlmostEqual(r["usd"], 2 * (10000 * .1 + 100 * .5) / 1e6)
+            # vẫn chưa chắc → gửi ảnh cả 2 mẫu cho khách chọn, không im lặng
+            n.clear()
+            self.final = {"match": "", "sure": False, "options": ["TDC07", "TDC05"], "see": "túi"}
+            self.out = {"action": "reply", "why": "ảnh giống 2 mẫu", "reply": "Dạ giống TDC05 259k hoặc TDC07 299k ạ, mình ưng mẫu nào ạ?", "photos": "TDC05, TDC07"}
+            x = self.tick()["rows"][0]
+        self.assertEqual((x["act"], x["pics"], x["warn"]), ("reply", 3, ""))
+        self.assertIn("giống mẫu TDC07 hoặc TDC05", x["chat"][0])
+
+    def test_quick_reply_with_customer_name(self):
+        self.api.settings["P1"]["quick_replies"] = [{"shortcut": "baogiakhach", "message": "Túi 259k. Anh/Chị #{FULL_NAME} ưng mẫu nào ạ"}, {"shortcut": "la", "message": "Dạ #{STAFF} 259k"}]
+        pc.META.clear()
+        self.out = {"action": "reply", "reply": "Dạ 259k ạ", "quick": "baogiakhach"}
+        x = self.tick()["rows"][0]
+        self.assertTrue(x["whole"])
+        self.assertNotIn("#", x["text"])
+
     def test_excel_round_trip(self):
         from openpyxl import load_workbook
         from openpyxl.drawing.image import Image as XImg

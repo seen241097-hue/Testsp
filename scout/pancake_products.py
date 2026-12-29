@@ -209,17 +209,60 @@ def _img(raw: bytes) -> dict:
     return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(raw).decode()}}
 
 
-def identify(box: dict[str, list[str]], shots: list[bytes]) -> dict:
+AGAIN = """Các MẪU ở trên là những mẫu giống ẢNH KHÁCH GỬI nhất. Soi lại thật kỹ để chọn đúng 1 mẫu.
+Với TỪNG mẫu, so lần lượt: dáng và tỷ lệ ngang/cao, nắp hay khoá kéo và vị trí khoá, số ngăn mặt trước, quai (bản to hay mảnh, chỗ nối, khoen), đường may, logo và vị trí logo, chất liệu bóng hay vải.
+Màu khác không tính là khác mẫu. Ảnh khách có thể chụp nghiêng, bị che, có người đeo.
+Trả về đúng 1 JSON:
+{"diff": "chi tiết quyết định khiến mẫu này đúng, các mẫu kia sai, tối đa 40 chữ",
+"kind": "product", "match": "đúng tên MẪU khớp nhất, không mẫu nào khớp thì để trống",
+"sure": true nếu có chi tiết rõ ràng chỉ mẫu này có và không chi tiết chính nào trái ngược; false nếu các mẫu vẫn giống nhau như nhau,
+"options": ["các MẪU vẫn có thể đúng, hợp nhất đứng đầu, tối đa 2"], "see": "tả ngắn túi, tối đa 12 chữ"}"""
+
+
+def look(pid: str, quick: list[dict], box: dict[str, list[str]], raws: list[bytes]) -> dict:
+    """Nhận mẫu túi: so nhanh với mọi mẫu, còn phân vân thì so lại vài mẫu giống nhất bằng ảnh to."""
+    r = identify(box, [shrink(x) for x in raws])
+    if r["kind"] == "other" or r["sure"] or not r["options"]:
+        return r
+    big: dict[str, list[bytes]] = {}
+    for x in quick:
+        lb = label(x) if x.get("imgs") else ""
+        if lb in r["options"]:
+            for u in x["imgs"][:6]:
+                try:
+                    if len(big.setdefault(lb, [])) < 6:
+                        big[lb].append(shrink(_get(u), 900))
+                except (OSError, ValueError, pk.PancakeError):
+                    pass
+    for c in r["options"]:                                       # mẫu tự nạp, hoặc ảnh to không tải được → dùng ảnh nhỏ
+        if not big.get(c):
+            big[c] = [(_dir() / f).read_bytes() for f in box.get(c, []) if (_dir() / f).exists()]
+    try:
+        r2 = identify({c: v for c, v in big.items() if v}, [shrink(x, 900) for x in raws], AGAIN)
+    except Exception:  # noqa: BLE001 – lần soi kỹ hỏng thì dùng kết quả lần đầu
+        return r
+    usd = r["usd"] + r2["usd"]
+    return {**(r2 if r2["sure"] or r2["options"] else r), "kind": "product", "usd": usd}
+
+
+def by_label(quick: list[dict], code) -> dict | None:
+    """Câu trả lời nhanh nói về mã túi này, ưu tiên câu có ảnh."""
+    want = norm_code(code)
+    got = [x for x in quick if want and label(x) == want]
+    return next((x for x in got if x.get("pics")), got[0] if got else None)
+
+
+def identify(box: dict[str, list], shots: list[bytes], ask: str = "") -> dict:
     """→ {kind, match, sure, options, see, usd}. match/options luôn nằm trong các mẫu của Page."""
     blocks: list[dict] = []
     for lb, files in box.items():
-        imgs = [(_dir() / f).read_bytes() for f in files if (_dir() / f).exists()]
+        imgs = [f if isinstance(f, bytes) else (_dir() / f).read_bytes() for f in files if isinstance(f, bytes) or (_dir() / f).exists()]
         if imgs:
             blocks += [{"type": "text", "text": f"MẪU {lb}:"}, *map(_img, imgs)]
     if not blocks:
         raise pk.PancakeError("Page này chưa có ảnh mẫu nào")
     blocks[-1]["cache_control"] = {"type": "ephemeral"}
-    got = claude.turn(LOOK, [*blocks, {"type": "text", "text": "ẢNH KHÁCH GỬI:"}, *map(_img, shots), {"type": "text", "text": ASK}], effort="medium")
+    got = claude.turn(LOOK, [*blocks, {"type": "text", "text": "ẢNH KHÁCH GỬI:"}, *map(_img, shots), {"type": "text", "text": ask or ASK}], effort="medium")
     d = pc._json(got["text"])
     known = {pk.norm(k).strip("[]"): k for k in box}
     fit = lambda v: known.get(re.sub(r"^mau ", "", pk.norm(v)).strip("[]"), "")  # noqa: E731
@@ -256,12 +299,14 @@ def notes(pid: str, quick: list[dict], msgs: list[dict]) -> tuple[dict[str, str]
         shots = []
         for a in [a for a in m["att"] if a["kind"] == "img" and not a.get("sticker")][:3]:
             try:
-                shots.append(shrink(_get(a["url"])))
+                raw = _get(a["url"])
+                shrink(raw)                                      # không phải ảnh thì bỏ
+                shots.append(raw)
             except (OSError, ValueError, pk.PancakeError):
                 pass
         if not shots:
             continue
-        r = identify(box, shots)
+        r = look(pid, quick, box, shots)
         usd += r["usd"]
         with LOCK:
             NOTES[(pid, m["id"])] = out[m["id"]] = _say(r)
@@ -554,8 +599,10 @@ def try_image(pid: str, raw: bytes) -> dict:
     """Người dùng đưa 1 ảnh, xem AI nhận ra mẫu nào."""
     if not claude.ready():
         raise pk.PancakeError("Chưa có khoá Claude – vào Cài đặt, dán vào ô Anthropic (Claude) API key rồi bấm Lưu")
-    box = refs(pid, pc.meta(pid, pc._page(pid)["auth"])["quick"])
-    r = identify(box, [shrink(raw)])
+    quick = pc.meta(pid, pc._page(pid)["auth"])["quick"]
+    box = refs(pid, quick)
+    shrink(raw)                                                  # không phải ảnh thì báo ngay
+    r = look(pid, quick, box, [raw])
     return {"say": _say(r).strip("[]"), "imgs": [{"code": c, "file": box[c][0]} for c in (r["options"] if not r["sure"] else [r["match"]])],
             "vnd": round(r["usd"] * 26300), "n": len(box)}
 

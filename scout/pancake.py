@@ -465,6 +465,8 @@ def _photo_items(v, depth: int = 0, inside: bool = False) -> list[dict]:
         return []
     if isinstance(v, list):
         return [p for x in v for p in _photo_items(x, depth + 1, inside)]
+    if isinstance(v, str) and inside:                            # có nơi Pancake ghi thẳng địa chỉ ảnh
+        v = {"url": v}
     if not isinstance(v, dict):
         return []
     if not inside:

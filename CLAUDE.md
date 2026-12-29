@@ -112,7 +112,7 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   ≥ 2 = JSON `content_ids/attachment_ids/content_urls/dimensions`. Text is sent first, photos in a second call with empty `message`. Format comes from an open-source client; photo send + photo matching (TDC08) confirmed live 29/12/2026.
   Tags (v1.3.150, `scout/pancake_tags.py`, owner's rule 29/12/2026): the AI may use only 3 kinds – `chot` (Chưa chốt đơn: clear wish to buy / needs a person to advise), `don` (Đơn chưa lên Data:
   closed + phone, address, colour, qty complete), `mkt` (person tag: hard/urgent). Real tagging only on auto pages (`pancake_trial._tag`), add only, never remove. People names are typed in the app
-  (`pancake_the.json`), never in this repo; several matches on a Page → the user picks, never guess. Tag write not yet confirmed live.
+  (`pancake_the.json`), never in this repo; several matches on a Page → the user picks, never guess.
   Speed (v1.3.151): auto pages wait `FAST_S` = 8 s (trial 25 s), list re-read every `_gap(n)` s, 20 workers, jobs go to a pool so the loop never waits (`BUSY` = in progress). Haiku thinking is
   off for ordinary turns (`claude.turn(think=False)`), on for `pancake_chat._hard` ones (complaints, photos, phone/address). A Botcake message that arrives after the AI read the thread → not sent, judged again.
   Owner keeps both tags (29/12/2026): never remove "Chưa chốt đơn" when adding "Đơn chưa lên Data".
@@ -131,6 +131,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   Products + photo matching (v1.3.144, `scout/pancake_products.py`, `/api/pancake/chat_product_*`): reference photos per bag code from quick-reply images (`find_quick(…, True)` adds `imgs`)
   plus the user's Excel/named images (`pancake_san_pham.json`, `pancake_anh_mau/`). `notes()` turns a customer photo into a `[Ảnh khách gửi: …]` line (one Claude vision call per message, only that Page's models);
   unsure = ask, no match = hand over. Real Pancake photo field names are unverified: on failure the panel shows the field names (`scan.shape`).
+  v1.3.159: `look()` = `identify` over all models, then (unsure) a second pass over the 2–3 finalists with 900 px originals; still unsure → the AI names both with prices and sends photos of both (`photos` takes 2 names).
+  `#{FULL_NAME}` in quick replies is filled in; other placeholders still block a verbatim send. Tag write confirmed live 29/12/2026.
 - KD-TALLC (v1.3.157, owner 29/12/2026): third edition, entry `app_kd.py` sets `edition.KD`; same code + same data folder as MKT-TALLC, only the Pancake chat. `web.page()` hides the rest, `edition.KD_PATHS` is the server-side
   allow-list, `start_services` starts nothing but `pancake_trial.start_guard`. One AI per machine: `applock.AppLock` (OS file lock `pancake_ai.lock`); the app without the lock forwards `chat_trial_*` to the holder
   (`_peer_call`), KD takes over from MKT (`yield`), MKT resumes if KD closes. KD refuses to run the AI next to an MKT-TALLC older than itself (`_old_main`). Any new background service must be kept out of KD.
