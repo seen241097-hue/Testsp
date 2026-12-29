@@ -380,6 +380,25 @@ class TestTrial(Base):
             pt.resume()
             self.assertFalse(pt.public({})["running"])
 
+    def test_resume_right_after_app_opens(self):
+        """Lỗi thật 29/12/2026: mở app thì khoá Claude chưa nạp từ .env nên AI không chạy dù đang bật."""
+        from scout import config
+        pt.data().update(on=True, auto=["P1"])
+        pt._save()
+        config.env_path().write_text("ANTHROPIC_API_KEY=sk-ant-file\n", encoding="utf-8")
+        with mock.patch.object(pc, "refresh", lambda **k: True), mock.patch.dict(os.environ):
+            os.environ.pop("ANTHROPIC_API_KEY")
+            pt.reset()
+            pt.resume()
+            self.assertTrue(pt.STATE["running"])
+            r = pt.public({})
+            self.assertEqual((r["running"], r["auto_ids"]), (True, ["P1"]))
+            pt.STOP.set()                                                                        # vòng chạy chết giữa chừng → mở mục này là chạy lại
+            self.assertTrue(wait(lambda: not pt.STATE["running"]))
+            self.assertTrue(pt.public({})["running"])
+            self.assertFalse(pt.stop()["running"])
+            self.assertFalse(pt.public({})["running"])
+
     def test_claude_client(self):
         slept = []
         seq = [http(529, "Overloaded"), TimeoutError(), {"content": [{"type": "text", "text": " ok "}], "stop_reason": "end_turn", "usage": {}}]

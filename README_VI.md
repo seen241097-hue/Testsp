@@ -792,3 +792,7 @@ Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấ
 - Câu thường AI trả lời ngay. Câu khó (huỷ, đổi trả, khiếu nại, cọc, mua sỉ), có ảnh, có số điện thoại hoặc địa chỉ thì AI vẫn nghĩ kỹ.
 - Botcake trả lời trước lúc AI gửi thì AI không gửi chồng, đọc lại rồi mới quyết định.
 - Mục 🤖 AI trực Page có thêm số giây khách phải chờ.
+
+## v1.3.152 – Sửa lỗi mở lại app thì AI trực Page không chạy
+- Trước đây tắt app mở lại, màn hình vẫn ghi "AI đang trả lời khách" nhưng AI không chạy. Nay mở app là AI chạy tiếp, trả lời cả khách nhắn trong 30 phút vừa rồi mà chưa ai trả lời.
+- Dòng xanh "AI ĐANG TRẢ LỜI KHÁCH" chỉ hiện khi AI chạy thật.

@@ -116,6 +116,7 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   Speed (v1.3.151): auto pages wait `FAST_S` = 8 s (trial 25 s), list re-read every `_gap(n)` s, 20 workers, jobs go to a pool so the loop never waits (`BUSY` = in progress). Haiku thinking is
   off for ordinary turns (`claude.turn(think=False)`), on for `pancake_chat._hard` ones (complaints, photos, phone/address). A Botcake message that arrives after the AI read the thread → not sent, judged again.
   Owner keeps both tags (29/12/2026): never remove "Chưa chốt đơn" when adding "Đơn chưa lên Data".
+  v1.3.152: background services start before `.env` is loaded into the environment → anything that needs a key at start-up must call `config.load_dotenv()` first (AI silently did not resume in 1.3.143–151).
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).

@@ -507,6 +507,8 @@ def stop() -> dict:
 
 def resume():
     """Mở lại app: đang bật chạy thử thì chạy tiếp (tin mới từ lúc mở; Page tự trả lời thì cả khách đang chờ trong BACK_S)."""
+    from .config import load_dotenv
+    load_dotenv()                                                # lúc app vừa mở, khoá Claude trong .env chưa được nạp
     with LOCK:
         if data()["on"] and not STATE["running"] and claude.ready():
             _launch()
@@ -538,6 +540,8 @@ def _names(ids: list) -> list[str]:
 
 
 def public(body: dict) -> dict:
+    if not STATE["running"] and data()["on"]:                    # đang bật mà không chạy (vd mới dán khoá Claude) → chạy lại
+        resume()
     with LOCK:
         d = data()
         rows = d["rows"]
