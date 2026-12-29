@@ -110,7 +110,7 @@ class TestTrial(Base):
         self.out = {"action": "reply", "why": "x", **out}
         self.say(CUS, text)
         pc._conv("P1", "c1")["last_cus"] = time.time() - 49 + 2 * self.n
-        with mock.patch.object(pt, "SETTLE_S", 0):
+        with mock.patch.multiple(pt, SETTLE_S=0, FAST_S=0):
             return self.tick()["rows"][0]
 
     def test_auto_reply(self):
@@ -284,6 +284,57 @@ class TestTrial(Base):
         c["tags"] = []
         self.assertEqual(self.turn("có màu gì", action="human", lock=False)["tag"], "Chưa chốt đơn")                # cần người tư vấn
 
+    def test_bot_answers_late(self):
+        """Chờ ngắn nên có lúc Botcake trả lời sau khi AI đã đọc: không gửi chồng, xem lại."""
+        pt.data()["auto"] = ["P1"]
+        pt.SEEN["P1", "c1"] = time.time() - 52
+        real, n = pc.messages, []
+
+        def late(pid, cid):
+            n.append(1)
+            if len(n) == 2:
+                self.say(BOT, "Dạ túi 259k ạ")
+            return real(pid, cid)
+        with mock.patch.object(pc, "messages", late):
+            x = self.turn("giá", reply="Dạ 259k ạ")
+            self.assertIn("Bot vừa trả lời", x["hold"])
+            self.assertEqual(self.api.posts, [])
+            self.out = {"action": "bot", "why": "bot trả lời rồi"}
+            with mock.patch.multiple(pt, FAST_S=0):
+                rows = self.tick()["rows"]
+        self.assertEqual((len(rows), rows[0]["act"], self.api.posts), (1, "bot", []))
+
+    def test_thinks_only_when_needed(self):
+        for text, hard in (("Khách: giá sao shop", False), ("Khách: có màu đen không", False), ("Khách: mình muốn huỷ đơn", True), ("Khách: 0912345678", True), ("Khách: (gửi ảnh/tệp)", True),
+                           ("Khách: túi bị rách rồi", True), ("Khách: lấy sỉ bao nhiêu", True), ("Shop: đổi trả 7 ngày", False)):
+            self.assertEqual(pc._hard([text]), hard, text)
+        self.tick()
+        self.assertEqual(self.asked[-1]["thinking"], {"type": "disabled"})
+        self.turn("tôi muốn khiếu nại", action="human")
+        self.assertNotIn("thinking", self.asked[-1])
+
+    def test_loop_does_not_wait_for_slow_customer(self):
+        import threading
+        gate, done = threading.Event(), []
+        self.api.convs["P1"].append(conv(2, [], ago(60 * S), customers=[{"id": "K2"}], last_customer_interactive_at=ago(60 * S)))
+        pc.refresh(force=True)
+        self.assertTrue(wait(lambda: "c2" in pc.CONVS["P1"]))
+
+        def judge(pid, cid):
+            if cid == "c1":
+                gate.wait(10)
+            done.append(cid)
+            pt.SEEN[pid, cid] = time.time()
+        with mock.patch.object(pt, "judge", judge), mock.patch.object(pt, "TICK_S", .02), mock.patch.object(pc, "refresh", lambda **k: True):
+            pt.data()["on"] = True
+            pt._launch()
+            pt.STATE["since"] = time.time() - 600
+            pt.STATE["on_at"] = 0
+            self.assertTrue(wait(lambda: done == ["c2"]))
+            gate.set()
+            self.assertTrue(wait(lambda: sorted(done) == ["c1", "c2"]))                          # mỗi khách đúng 1 lần
+            pt.stop()
+
     def test_missing_info_does_not_lock_customer(self):
         pt.data()["auto"] = ["P1"]
         pt.SEEN["P1", "c1"] = time.time() - 52
@@ -299,7 +350,11 @@ class TestTrial(Base):
         self.assertEqual(len(self.asked), 1)                                                     # khoá sai thì nghỉ, không hỏi dồn dập
         pt.STATE["until"] = 0
         self.out = {"action": "reply", "reply": ""}
+        self.tick()
+        self.tick()
+        self.assertEqual(len(self.asked), 2)                                                     # vừa lỗi thì chờ một lúc mới thử lại
         for _ in range(6):
+            pt.LATER.clear()
             self.tick()
         self.assertEqual((len(self.asked), pt.public({})["turns"]), (4, 0))                      # 1 đoạn lỗi 3 lần thì bỏ qua
         pt.SEEN.clear()

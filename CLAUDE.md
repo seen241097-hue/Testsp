@@ -113,6 +113,9 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   Tags (v1.3.150, `scout/pancake_tags.py`, owner's rule 29/12/2026): the AI may use only 3 kinds – `chot` (Chưa chốt đơn: clear wish to buy / needs a person to advise), `don` (Đơn chưa lên Data:
   closed + phone, address, colour, qty complete), `mkt` (person tag: hard/urgent). Real tagging only on auto pages (`pancake_trial._tag`), add only, never remove. People names are typed in the app
   (`pancake_the.json`), never in this repo; several matches on a Page → the user picks, never guess. Tag write not yet confirmed live.
+  Speed (v1.3.151): auto pages wait `FAST_S` = 8 s (trial 25 s), list re-read every `_gap(n)` s, 20 workers, jobs go to a pool so the loop never waits (`BUSY` = in progress). Haiku thinking is
+  off for ordinary turns (`claude.turn(think=False)`), on for `pancake_chat._hard` ones (complaints, photos, phone/address). A Botcake message that arrives after the AI read the thread → not sent, judged again.
+  Owner keeps both tags (29/12/2026): never remove "Chưa chốt đơn" when adding "Đơn chưa lên Data".
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).

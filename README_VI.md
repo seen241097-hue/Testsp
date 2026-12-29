@@ -786,3 +786,9 @@ Chọn Page ở **Chat Pancake**, mở **🤖 AI trực Page**, bấm **Bật t�
 - **Tên MKT:** việc khó, gấp như khiếu nại, huỷ đơn, đổi trả, cọc, mua sỉ, đòi gặp người.
 
 Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấm **Lưu và kiểm tra** để xem mỗi Page đang dùng thẻ nào. Page có nhiều tên thì chọn 1 thẻ. Chạy thử thì AI chỉ gợi ý thẻ, không gắn.
+
+## v1.3.151 – AI trực Page trả lời nhanh hơn
+- Khách nhận trả lời sau khoảng 15–20 giây thay vì 35–50 giây (ước tính). AI lo cùng lúc 20 khách, khách nhắn sau không phải chờ khách trước xong.
+- Câu thường AI trả lời ngay. Câu khó (huỷ, đổi trả, khiếu nại, cọc, mua sỉ), có ảnh, có số điện thoại hoặc địa chỉ thì AI vẫn nghĩ kỹ.
+- Botcake trả lời trước lúc AI gửi thì AI không gửi chồng, đọc lại rồi mới quyết định.
+- Mục 🤖 AI trực Page có thêm số giây khách phải chờ.

@@ -31,7 +31,7 @@ def _post(body: dict) -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
-def turn(system: str, prompt: str | list, shared: str = "", max_tokens: int = 6000, sleep=time.sleep, effort: str = "low") -> dict:
+def turn(system: str, prompt: str | list, shared: str = "", max_tokens: int = 6000, sleep=time.sleep, effort: str = "low", think: bool = True) -> dict:
     """shared = phần giống nhau ở mọi câu hỏi (quy tắc, bản cách chat): được nhớ sẵn nên rẻ và nhanh hơn. → {text, usd}"""
     from .assistant import AssistantError
     blocks = [{"type": "text", "text": system + ("\n\n" + shared if shared else "")}]
@@ -39,6 +39,8 @@ def turn(system: str, prompt: str | list, shared: str = "", max_tokens: int = 60
         blocks[0]["cache_control"] = {"type": "ephemeral"}
     body = {"model": MODEL, "max_tokens": max_tokens, "output_config": {"effort": effort}, "system": blocks,
             "messages": [{"role": "user", "content": prompt}]}
+    if not think:                                                # trả lời ngay, không suy nghĩ trước: nhanh hơn, dùng cho câu thường
+        body["thinking"] = {"type": "disabled"}
     for n in range(TRIES):
         try:
             d = _post(body)

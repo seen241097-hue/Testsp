@@ -20,9 +20,11 @@ from . import claude, pancake as pk, pancake_chat as pc, pancake_learn as pl, pa
 from .paths import data_dir
 from .util import fmt_vn, now_vn
 
-SETTLE_S = 25
-TICK_S = 5
-WORKERS = 10                 # số khách AI lo cùng lúc: 70 khách nhắn dồn thì xong trong khoảng 1–2 phút
+SETTLE_S = 25                # chạy thử: chờ đủ lâu để thấy cả câu Botcake
+FAST_S = 8                   # Page đang tự trả lời: chờ ngắn; Botcake trả lời sau đó thì _block bắt được và xem lại
+TICK_S = 2
+RETRY_S = 10                 # 1 đoạn lỗi thì chờ rồi mới thử lại
+WORKERS = 20                 # số khách AI lo cùng lúc: 20 khách ở 12 Page nhắn dồn thì AI xử lý xong trong dưới 10 giây (đo giả lập)
 BACK_S = 30 * 60             # bật tự trả lời / mở lại app: lo luôn khách đang chờ trong 30 phút gần nhất
 STAFF_S = 2 * 3600           # nhân viên vừa chat trong 2 giờ → khi chạy thật AI không chen vào
 REAL_S = 24 * 3600           # chờ câu trả lời thật của nhân viên tối đa 24 giờ
@@ -38,6 +40,8 @@ STOP = threading.Event()
 STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0, "fails": 0, "off": "", "from": {}, "on_at": 0.0, "busy": 0}
 SEEN: dict[tuple, float] = {}
 TRIED: dict[tuple, int] = {}
+LATER: dict[tuple, float] = {}      # đoạn vừa lỗi → giờ được thử lại
+BUSY: set[tuple] = set()             # đoạn đang xử lý
 DATA: dict = {}
 
 
@@ -76,6 +80,8 @@ def reset():
         STATE["from"] = {}
         SEEN.clear()
         TRIED.clear()
+        LATER.clear()
+        BUSY.clear()
         DATA.clear()
 
 
@@ -129,6 +135,19 @@ def _spend(usd: float):
     d["days"] = {day: d["days"].get(day, 0) + usd}
 
 
+def _settle(pid: str) -> float:
+    return FAST_S if pid in data()["auto"] else SETTLE_S
+
+
+def _gap(n: int) -> float:
+    """Mấy giây đọc lại danh sách khách 1 lần: ít Page thì dày, nhiều Page thì giãn ra cho Pancake."""
+    return min(max(5, n * .6), 30)
+
+
+def _bots(msgs: list[dict], at: float) -> int:
+    return sum(m["at"] >= at and _who(m) == "Bot" for m in msgs)
+
+
 def judge(pid: str, cid: str) -> bool:
     """Hỏi AI 1 lượt rồi ghi lại. False = chưa tới lúc hoặc không có tin mới."""
     key = (pid, cid)
@@ -138,7 +157,7 @@ def judge(pid: str, cid: str) -> bool:
     if at <= max(SEEN.get(key, 0), _since(pid)):
         SEEN[key] = max(at, _asked(pc._conv(pid, cid)), SEEN.get(key, 0))                    # khách chỉ bấm/xem, không có tin mới
         return False
-    if time.time() - at < SETTLE_S:
+    if time.time() - at < _settle(pid):
         return False
     m, c, names = pc.meta(pid, p["auth"]), pc._conv(pid, cid), pc._names(pid)
     t0 = time.time()
@@ -151,7 +170,7 @@ def judge(pid: str, cid: str) -> bool:
            "tag": (a["tag"] or {}).get("name", ""), "real": _real(real), "sec": round(time.time() - t0, 1), "usd": a["usd"] + usd, "mark": "",
            "staff": any(_who(x) == "Nhân viên" and at - x["at"] < STAFF_S for x in see),
            "order": bool(a["order"]) and not a["order"]["missing"], "sent": "", "hold": "",
-           "whole": a.get("whole", False), "pics": len(a.get("pics") or []), "pic_err": "", "kind": a.get("kind", ""), "tagged": False, "tag_err": "", "lock": a.get("lock", True)}
+           "whole": a.get("whole", False), "pics": len(a.get("pics") or []), "pic_err": "", "kind": a.get("kind", ""), "tagged": False, "tag_err": "", "took": 0, "bots": _bots(see, at), "lock": a.get("lock", True)}
     with LOCK:
         d = data()
         SEEN[key] = at
@@ -178,6 +197,8 @@ def _block(row: dict, text: str, msgs: list[dict]) -> str:
         return "Không đọc lại được tin của khách"
     if any(m["at"] >= at and _who(m) in ("Nhân viên", "Shop") for m in msgs):
         return "Đã có người trả lời trước"
+    if _bots(msgs, at) > row["bots"]:
+        return "Bot vừa trả lời, AI xem lại ở lượt sau"
     if any(_who(m) == "Nhân viên" and at - m["at"] < STAFF_S for m in msgs):
         return "Nhân viên vừa chat với khách này, AI không chen vào"
     if row["warn"]:
@@ -198,7 +219,7 @@ def _auto(row: dict, text: str, pics: list[dict]):
     """Gửi thật câu AI vừa soạn. Không ném lỗi: lượt này đã ghi, không hỏi AI lại, không gửi lại."""
     if row["act"] != "reply" or not text:
         return
-    pid, cid, gen, hold, sent, ids, err = row["pid"], row["cid"], STATE["gen"], "", "", [], ""
+    pid, cid, gen, hold, sent, ids, err, took = row["pid"], row["cid"], STATE["gen"], "", "", [], "", 0
     try:
         if pics:
             try:
@@ -221,7 +242,7 @@ def _auto(row: dict, text: str, pics: list[dict]):
             if not hold:
                 try:
                     pc.send(pid, cid, text, by="AI tự trả lời", ai=True)
-                    sent = fmt_vn(now_vn())
+                    sent, took = fmt_vn(now_vn()), round(time.time() - row["t"])
                     if ids:
                         try:
                             pc.send_photos(pid, cid, pics, ids)
@@ -239,7 +260,9 @@ def _auto(row: dict, text: str, pics: list[dict]):
                 data()["auto"] = []
                 STATE["off"] = f"Gửi lỗi {MAX_FAIL} lần liền nên app đã tự tắt tự trả lời. Lỗi: {e}"
     with LOCK:
-        row.update(sent=sent, hold=hold, pic_err="" if hold else err)
+        if hold.startswith("Bot vừa"):
+            SEEN[pid, cid] = row["t"] - 1                        # soạn lại khi đã thấy câu của bot
+        row.update(sent=sent, hold=hold, took=took, pic_err="" if hold else err)
         _save()
 
 
@@ -349,7 +372,8 @@ def _over() -> bool:
     return d["days"].get(f"{now_vn():%Y-%m-%d}", 0) * VND >= d["cap"] * 1000
 
 
-def tick():
+def tick(pool=None):
+    """1 vòng xem tin mới. Có pool: giao việc rồi đi ngay, khách nhắn sau không phải chờ khách trước xong."""
     from .assistant import AssistantError
     now = time.time()
     if now < STATE["until"]:
@@ -358,16 +382,18 @@ def tick():
         STATE.update(error=f"Hôm nay đã dùng hết mức {data()['cap']}.000đ, mai chạy tiếp hoặc tăng mức tiền rồi bấm chạy lại", until=now + 60)
         return
     pages = set(data()["pages"])
-    pc.refresh(only=pages)
+    pc.refresh(only=pages, gap=_gap(len(pages)))
     with LOCK:
         due = [(c["pid"], c["cid"]) for p in pages for c in (pc.CONVS.get(p) or {}).values()
-               if max(SEEN.get((c["pid"], c["cid"]), 0), _since(p)) < _asked(c) <= now - SETTLE_S
+               if max(SEEN.get((c["pid"], c["cid"]), 0), _since(p)) < _asked(c) <= now - _settle(p)
+               and (c["pid"], c["cid"]) not in BUSY and LATER.get((c["pid"], c["cid"]), 0) <= now
                and (c["wait"] or _asked(c) > STATE["on_at"])]                                       # tin có trước lúc bật: chỉ lo khách chưa ai trả lời
+        BUSY.update(due)
 
     def one(k):
-        if STOP.is_set() or time.time() < STATE["until"] or _over():
-            return
         try:
+            if STOP.is_set() or time.time() < STATE["until"] or _over():
+                return
             judge(*k)
         except (AssistantError, pk.PancakeError) as e:
             stuck = next((s for x, s in (("Khoá Claude", PAUSE_S), ("hết tiền", PAUSE_S), ("quá tải", 60)) if x in str(e)), 0)
@@ -377,31 +403,57 @@ def tick():
                     STATE["until"] = time.time() + stuck
                     return
                 TRIED[k] = TRIED.get(k, 0) + 1
+                LATER[k] = time.time() + RETRY_S * TRIED[k]
                 if TRIED[k] >= 3:                                # 1 đoạn lỗi mãi → bỏ qua, khỏi tốn tiền hỏi lại
                     SEEN[k] = _asked(pc._conv(*k))
                     TRIED.pop(k, None)
+        except Exception as e:  # noqa: BLE001 – dữ liệu lạ ở 1 đoạn không làm hỏng đoạn khác
+            with LOCK:
+                LATER[k] = time.time() + 60
+                STATE["error"] = f"Lỗi lạ ({type(e).__name__}), app sẽ thử lại"
         else:
             STATE["error"] = ""
+        finally:
+            with LOCK:
+                BUSY.discard(k)
+
+    def real():
+        try:
+            fill()
+        except pk.PancakeError as e:
+            STATE["error"] = str(e)
+        finally:
+            with LOCK:
+                BUSY.discard("fill")
+    if pool:
+        for k in due:
+            pool.submit(one, k)
+        with LOCK:
+            go = "fill" not in BUSY and not due                  # lúc rảnh mới lấy câu nhân viên trả lời để so
+            if go:
+                BUSY.add("fill")
+        if go:
+            pool.submit(real)
+        return
     with ThreadPoolExecutor(WORKERS) as ex:
         list(ex.map(one, due))
-    try:
-        fill()
-    except pk.PancakeError as e:
-        STATE["error"] = str(e)
+    real()
 
 
 def _run(gen: int):
     pl._awake(True)
+    pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="pancake-ai")
     try:
         while STATE["gen"] == gen and not STOP.is_set():
             try:
-                tick()
+                tick(pool)
             except pk.PancakeError as e:
                 STATE["error"] = str(e)
             except Exception as e:  # noqa: BLE001 – 1 vòng lỗi lạ không làm dừng cả buổi chạy thử
                 STATE["error"] = f"Lỗi lạ ({type(e).__name__}), app sẽ thử lại"
             STOP.wait(TICK_S)
     finally:
+        pool.shutdown(wait=False, cancel_futures=True)
         pl._awake(False)
         with LOCK:
             if STATE["gen"] == gen:
@@ -416,6 +468,7 @@ def _lookback():
 def _launch():
     with LOCK:
         STOP.clear()
+        BUSY.clear()
         STATE.update(running=True, error="", until=0.0, since=time.time(), gen=STATE["gen"] + 1)
         for r in data()["rows"]:                                 # mở lại app: lượt đã xem thì thôi
             SEEN[r["pid"], r["cid"]] = max(SEEN.get((r["pid"], r["cid"]), 0), r["t"])
@@ -491,13 +544,14 @@ def public(body: dict) -> dict:
         kind = str(body.get("kind") or "all")
         show = [r for r in reversed(rows) if kind == "all" or r["act"] == kind or r["mark"] == kind or (kind == "sent" and r.get("sent")) or (kind == "order" and r.get("order")) or (kind == "need" and _need(r)) or (kind == "todo" and not r["mark"])]
         ok, bad = (sum(r["mark"] == k for r in rows) for k in ("ok", "bad"))
-        secs = sorted(r["sec"] for r in rows)
+        secs = sorted(r["sec"] for r in rows[-100:])
+        took = sorted(r["took"] for r in rows[-100:] if r.get("took"))
         return {"running": STATE["running"], "error": STATE["error"], "key": claude.ready(), "pages": len(d["pages"]), "cap": d["cap"],
                 "auto": _names(d["auto"]), "auto_ids": d["auto"], "off": STATE["off"], "sent": sum(bool(r.get("sent")) for r in rows), "taught": bool(pl.load()["book"]), "turns": d["turns"], "ok": ok, "bad": bad, "counts": {"all": len(rows), **{a: sum(r["act"] == a for r in rows) for a in ACTS},
                            "sent": sum(bool(r.get("sent")) for r in rows), "order": sum(bool(r.get("order")) for r in rows), "need": sum(map(_need, rows))},
                 "vnd": round(d["usd"] * VND), "today": round(d["days"].get(f"{now_vn():%Y-%m-%d}", 0) * VND), "each": round(d["usd"] * VND / d["turns"]) if d["turns"] else 0,
-                "sec": secs[len(secs) // 2] if secs else 0, "total": len(show),
-                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold", "whole", "pics", "pic_err", "kind", "tagged", "tag_err")} for r in show[:150]]}
+                "sec": secs[len(secs) // 2] if secs else 0, "took": took[len(took) // 2] if took else 0, "total": len(show),
+                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold", "whole", "pics", "pic_err", "kind", "tagged", "tag_err", "took")} for r in show[:150]]}
 
 
 def api(act: str, body: dict) -> dict:

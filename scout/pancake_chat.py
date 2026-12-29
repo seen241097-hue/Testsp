@@ -187,14 +187,14 @@ def _read_page(pid: str, p: dict):
             STATE["errors"][pid] = {"page": p["name"], "error": f"dữ liệu lạ ({type(e).__name__})"}
 
 
-def refresh(force: bool = False, only: set[str] | None = None) -> bool:
+def refresh(force: bool = False, only: set[str] | None = None, gap: float = 0) -> bool:
     """Đọc lại hội thoại mới của các Page đang xem (rỗng = mọi Page), chạy nền."""
     pages, now = _pages(), time.time()
     with LOCK:
         if STATE["running"]:
             return False
         want = {k: v for k, v in pages.items() if not only or k in only}
-        gap = FEW_S if len(want) <= 10 else EVERY_S
+        gap = gap or (FEW_S if len(want) <= 10 else EVERY_S)
         due = {k: v for k, v in want.items() if force or now - READ.get(k, 0) >= (BAD_S if k in STATE["errors"] else gap)}
         if not due:
             return False
@@ -486,6 +486,17 @@ def _json(text: str) -> dict:
     return {"reply": text}
 
 
+HARD = re.compile(r"\b(huy|khieu nai|hoan tien|lua dao|buon ba|boom|coc|si|chuyen khoan|doi (tra|hang|size|mau|mau khac)|tra (hang|lai)|bi (loi|rach|hong|vo|bong|xuoc)|(chua|khong) (nhan|thay) (duoc )?(hang|tui|don)"
+                  r"|(bao gio|khi nao) (nhan|giao|co hang)|(giao|gui|nhan) (nham|sai|thieu)|gap (nhan vien|chu|nguoi)|nhan vien|that vong|buc)\b")
+
+
+def _hard(lines: list[str]) -> bool:
+    """Câu cần AI nghĩ kỹ: việc khó, có ảnh, hoặc khách đang cho số điện thoại / địa chỉ. Còn lại trả lời ngay cho nhanh."""
+    last = [x[7:] for x in lines[-6:] if x.startswith("Khách: ")]
+    t = "\n".join(last)
+    return bool(HARD.search(pk.norm(t)) or VN_PHONE.search(t) or "gửi ảnh" in t or "Ảnh khách gửi" in t or any(len(x) > 160 for x in last))
+
+
 TRIAGE = """
 
 VIỆC CỦA BẠN: tin mới nhất của khách vừa tới. Chọn 1 cách xử lý, ghi vào "action":
@@ -495,18 +506,18 @@ VIỆC CỦA BẠN: tin mới nhất của khách vừa tới. Chọn 1 cách x�
 "why" ghi lý do chọn, tối đa 15 chữ.
 "lock" (khi chọn human): true nếu phải có nhân viên giải quyết xong mới nói tiếp được (khiếu nại, huỷ, đổi trả, đơn đang giao, cọc, mua sỉ, đòi gặp người); false nếu chỉ thiếu thông tin để trả lời câu này.
 
-DÙNG CÂU TRẢ LỜI NHANH (khi chọn reply), luôn vẫn soạn "reply":
+DÙNG CÂU TRẢ LỜI NHANH (khi chọn reply), luôn vẫn soạn "reply" (có "quick" thì "reply" chỉ cần 1 câu ngắn để dự phòng):
 - "quick": khách hỏi giá, hỏi thông tin hay xin tư vấn 1 mẫu mà tài liệu có sẵn câu nói về đúng mẫu đó → ghi đúng tên trong ngoặc vuông, app gửi NGUYÊN câu đó kèm ảnh thay cho "reply".
   Khách chỉ hỏi 1 ý nhỏ, đã nhận câu đó rồi, hoặc đang chốt đơn → để trống.
 - "photos": khách xin hình, hỏi màu, hỏi kiểu dáng → ghi tên câu (có ghi "kèm … ảnh") của đúng mẫu, app gửi "reply" rồi gửi ảnh của câu đó. "reply" viết như đang gửi hình, mời khách chọn màu; tài liệu không ghi màu thì đừng tự kể tên màu.
   Không có câu nào kèm ảnh đúng mẫu thì đừng hứa gửi hình, chọn human."""
 
 
-def _ask(system: str, shared: str, body: str) -> dict:
+def _ask(system: str, shared: str, body: str, think: bool = True) -> dict:
     """Có khoá Claude thì dùng Claude Haiku, không thì AI chung của app. → {text, usd}"""
     from . import claude
     if claude.ready():
-        return claude.turn(system, body, shared)
+        return claude.turn(system, body, shared, think=think)
     from .assistant import assistant
     return {"text": assistant().llm.turn(system, [{"role": "user", "text": f"{shared}\n\n{body}"}], []).get("text"), "usd": 0.0}
 
@@ -554,11 +565,11 @@ THẺ KHÁCH ĐANG GẮN: {", ".join(has) or "chưa có"}
 {chat}
 
 Trả về đúng 1 JSON:
-{{{act}"reply": "tin gửi khách, để trống nếu cần chuyển người", "handoff": "lý do ngắn nếu cần chuyển người, không thì để trống",
+{{{act}"reply": "tin gửi khách, để trống nếu cần chuyển người", {'' if triage else '"handoff": "lý do ngắn nếu cần chuyển người, không thì để trống",'}
 "tag": "chot | don | mkt, hoặc để trống",
 "order": {{"phone": "", "address": "", "address_ok": false, "color": "", "qty": ""}}}}
-(order chỉ ghi điều KHÁCH đã nói; address_ok = đã đủ xã/phường, quận/huyện, tỉnh/thành)"""
-    got = _ask(SYSTEM_AUTO if auto else SYSTEM, shared, prompt)
+(khách chưa cho thông tin đặt hàng thì bỏ hẳn "order"; order chỉ ghi điều KHÁCH đã nói; address_ok = đã đủ xã/phường, quận/huyện, tỉnh/thành)"""
+    got = _ask(SYSTEM_AUTO if auto else SYSTEM, shared, prompt, think=not triage or _hard(lines))
     d = _json(str(got["text"] or "").strip())
     text, hand = str(d.get("reply") or "").strip().strip('"').strip(), str(d.get("handoff") or "").strip()[:300]
     action, why = str(d.get("action") or "").strip().lower(), str(d.get("why") or "").strip()[:300]
