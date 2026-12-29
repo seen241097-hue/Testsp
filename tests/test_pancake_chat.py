@@ -277,13 +277,46 @@ class TestChat(Base):
             r = self.learn(days=90, limit=0)
             self.assertEqual((r["error"], r["convs"], len(reads)), ("", 70, 70))                 # đọc tiếp, không đọc lại
         self.assertNotIn("c99", reads)
-        self.assertEqual(r["scan"], {"read": 70, "failed": 0, "ai": 30, "bad_pages": ["Page P2"]})
+        self.assertEqual(r["scan"], {"read": 70, "failed": 0, "ai": 30, "won": 0, "bad_pages": ["Page P2"]})
         self.assertEqual(sum(t.count("--- Đoạn") for t in seen if t.startswith("Dưới đây")), 30)
         book = next(t for t in seen if t.startswith("Gộp"))
         self.assertIn("Tổng 62 đoạn chat, 62 đoạn có số điện thoại", book)                        # thống kê trên tất cả
         self.assertIn("Thẻ VIP: gắn 62 lần, 62 lần sau khi đã có số điện thoại", book)
         self.assertEqual((r["pairs"], self.api.posts), (2, []))                                   # câu trùng chỉ giữ 1
         self.assertNotIn("0912", pl._seen_file().read_text(encoding="utf-8"))
+
+    def test_learns_closing_from_all_pages(self):
+        """Học đoạn chốt được đơn; Page khoá mới không vào được vẫn dùng phần đã đọc; không học tin AI tự gửi; quay lại được bản cũ."""
+        from scout import claude, pancake_trial as pt
+        pt.reset()
+        self.addCleanup(pt.reset)
+        self.shop(12)
+        n = {"v": 0}
+
+        def answer(t):
+            if t.startswith("Gộp"):
+                n["v"] += 1
+                return f"## Trình tự\nbản {n['v']}: hỏi xã, huyện, tỉnh giúp em"
+            return "ghi" if t.startswith("Dưới đây") else {"reply": "Dạ"}
+        seen = self.ai(answer)
+        self.learn(limit=0, days=30)
+        self.assertFalse(pl.public()["old"])
+        rows = [json.loads(x) for x in pl._seen_file().read_text(encoding="utf-8").splitlines()]
+        good = next(r for r in rows if r["r"]["lines"])
+        self.assertFalse(pl.won(good["r"]))
+        good["k"], good["r"] = "PCU|c9", {**good["r"], "pid": "PCU", "page": "Page cũ", "lines": [*good["r"]["lines"], "» Nhân viên gắn thẻ: ĐơnchưalênData"]}
+        self.assertTrue(pl.won(good["r"]))
+        with pl._seen_file().open("a", encoding="utf-8") as f:
+            f.write(json.dumps(good, ensure_ascii=False) + "\n")
+        pt.data()["mine"] = {"P1|c0": [["x", 1]]}
+        seen.clear()
+        r = self.learn(limit=0, days=30)
+        note = "".join(t for t in seen if t.startswith("Dưới đây"))
+        self.assertIn("(Page Page cũ; CHỐT ĐƯỢC)", note)
+        self.assertEqual((r["error"], r["scan"]["won"], r["old"]), ("", 1, True))
+        self.assertIn("bản 2: hỏi xã, huyện, tỉnh", r["book"])                                   # lời dặn hỏi địa chỉ không bị che nhầm thành [ĐỊA CHỈ]
+        self.assertIn("bản 1", pc.api("chat_learn_undo", {})["book"])
+        self.assertIn("bản 2", pc.api("chat_learn_undo", {})["book"])
 
     def test_ai_error_resumes_without_reading_again(self):
         from scout.assistant import AssistantError
@@ -320,7 +353,7 @@ class TestChat(Base):
                 raise AssistantError("Gemini lỗi: Gemini trả lời quá lâu hoặc mất mạng (The read operation timed out)")
             return "ghi " + ",".join(x.split()[0] for x in t.split("--- Đoạn ")[1:])
         self.ai(answer)
-        with mock.patch.object(pl.ask_ai, "__defaults__", (8, lambda s: None)):
+        with mock.patch.object(pl.ask_ai, "__defaults__", (8, lambda s: None, "low")):
             self.assertEqual(pl.note("".join(f"--- Đoạn {i} (Page A)\nKhách: a\n\n" for i in range(1, 6))), "ghi 1,2\n\nghi 3\n\nghi 4,5")
 
     def test_changing_names_rereads_only_what_changed(self):

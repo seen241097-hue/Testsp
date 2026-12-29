@@ -806,3 +806,10 @@ Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấ
 - AI đọc chữ in trên ảnh kèm câu trả lời nhanh ("Màu Đen", "Màu Trắng Kem"…, kích thước) và dùng để trả lời khách hỏi màu, nhận khách chọn màu. Không lấy giá trên ảnh.
 - App đọc ở nền ngay khi bật Page, mỗi bộ ảnh chỉ đọc 1 lần. Có câu trả lời nhanh mới thì trong khoảng 30 phút app tự đọc thêm.
 - Ảnh không ghi tên màu thì AI không đoán, vẫn nhắn giữ khách và để người xác nhận. Xem màu đã đọc ở **📦 Sản phẩm**.
+
+## v1.3.155 – Dạy AI: học hết đoạn chat, tập trung cách chốt đơn
+- Có khoá Claude thì AI đọc kỹ tới 6.000 đoạn (trước là 600), mỗi đoạn ghi rõ **chốt được** hay chưa để AI rút ra trình tự và câu nói dẫn tới đơn hàng.
+- Bản cách chat có thêm: trình tự dẫn khách tới chốt đơn, dấu hiệu khách muốn mua, lỗi làm mất khách. Bỏ phần thẻ cũ vì đã có quy định riêng.
+- Page mà khoá Pancake hiện tại không vào được vẫn học phần đã đọc trước đây. Đoạn do AI tự trả lời thì không học.
+- Nút **Quay lại bản trước** nếu bản mới không hay bằng.
+- **Cách học lại:** Chat Pancake → 🎓 Dạy AI, để "1 tháng" và "Tất cả", chọn tất cả Page, bấm **Bắt đầu học**.
