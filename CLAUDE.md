@@ -123,6 +123,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   Runs in `_warm` (on switch-on, app start, every 30 min) for quick replies about one model or named "mau…". Photos without printed colour names stay unknown on purpose.
   Learning v1.3.155: Claude reads up to `MAX_CLAUDE` chats closely, each labelled won/not (`pancake_learn.won` = phone + closing quick reply or "… Data" tag), pairs from won chats are preferred by `examples`.
   When learning all Pages, cached chats of Pages the present token cannot open are still used; chats answered by the AI itself (`mine`) are skipped. Previous playbook kept in `pancake_cach_chat_cu.json` (undo).
+  Owner rules (v1.3.158, 29/12/2026), hard-coded in `compose`, win over the playbook: address needs only 2 levels (ward + province); closing = one fixed sentence ("Shop xin phép lên đơn cho mình ạ. Anh/Chị mua …"),
+  quick replies named "chot…" are never sent by the AI.
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).

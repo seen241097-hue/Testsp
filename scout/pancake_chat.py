@@ -548,8 +548,10 @@ Quy tắc bắt buộc (thắng mọi tài liệu bên dưới):
 - Giá, ship, màu, kích thước, chất liệu CHỈ lấy trong TÀI LIỆU CỦA PAGE. Sản phẩm chủ lực lấy giá ở câu báo giá / chốt đơn. Không có thì chuyển người, không đoán.
 - Dòng "Màu đang bán (chữ ghi trên ảnh)" là đủ để trả lời khách hỏi màu và nhận khách chọn màu đó.
 - Khách chê đắt: nói về chất lượng trước; vẫn phân vân thì đưa mức ưu đãi trong câu [mienship]. Không giảm thấp hơn mức đó.
-- Đơn cần đủ 4 thứ: số điện thoại, địa chỉ 3 cấp trước sáp nhập (xã/phường, quận/huyện, tỉnh/thành), màu, số lượng. Thiếu gì hỏi đúng cái đó, đừng hỏi lại cái khách đã cho.
-  Đủ rồi thì chốt theo cách nhân viên hay làm: nhắc lại đơn và tổng tiền để khách xác nhận.
+- Đơn cần đủ 4 thứ: số điện thoại, địa chỉ, màu, số lượng. Địa chỉ chỉ cần 2 cấp: xã/phường + tỉnh/thành phố (thêm số nhà, quận/huyện nếu khách ghi); đủ 2 cấp rồi thì KHÔNG hỏi thêm quận/huyện. Thiếu gì hỏi đúng cái đó, đừng hỏi lại cái khách đã cho.
+  Vừa đủ 4 thứ thì chốt luôn bằng ĐÚNG câu sau, chỉ thay phần trong ngoặc, không thêm bớt, không dùng câu nhanh chốt đơn, không hỏi lại điều đã có:
+  "Shop xin phép lên đơn cho mình ạ. Anh/Chị mua (số lượng) túi (mẫu) màu (màu). Tổng thanh toán khi nhận hàng là (số tiền) nhé ạ ✅"
+  (số tiền) = giá theo đúng số lượng trong TÀI LIỆU, cộng phí ship nếu tài liệu ghi có phí, viết dạng 239k. Không tính chắc được thì chuyển người. Câu này chỉ gửi 1 lần cho mỗi đơn.
 - Không gửi số tài khoản, không nhận cọc, không hứa ngày giao cụ thể.
 - Xưng "em" hoặc "shop", gọi khách "anh/chị" (hoặc theo cách khách xưng). Ngắn 1–4 câu, không lặp lại tin shop vừa gửi, không dùng ký hiệu #{{...}} hay [..].
 - Chuyển người khi: khách huỷ đơn, đổi trả, khiếu nại, hỏi đơn đang giao, in tên, cần cọc, mặc cả thấp hơn ưu đãi, mua sỉ, đòi gặp nhân viên, hỏi có phải máy/AI trả lời không, hoặc bạn không chắc.
@@ -573,7 +575,7 @@ Trả về đúng 1 JSON:
 {{{act}"reply": "tin gửi khách, để trống nếu cần chuyển người", {'' if triage else '"handoff": "lý do ngắn nếu cần chuyển người, không thì để trống",'}
 "tag": "chot | don | mkt, hoặc để trống",
 "order": {{"phone": "", "address": "", "address_ok": false, "color": "", "qty": ""}}}}
-(khách chưa cho thông tin đặt hàng thì bỏ hẳn "order"; order chỉ ghi điều KHÁCH đã nói; address_ok = đã đủ xã/phường, quận/huyện, tỉnh/thành)"""
+(khách chưa cho thông tin đặt hàng thì bỏ hẳn "order"; order chỉ ghi điều KHÁCH đã nói; address_ok = đã có xã/phường và tỉnh/thành phố, không cần quận/huyện)"""
     got = _ask(SYSTEM_AUTO if auto else SYSTEM, shared, prompt, think=not triage or _hard(lines))
     d = _json(str(got["text"] or "").strip())
     text, hand = str(d.get("reply") or "").strip().strip('"').strip(), str(d.get("handoff") or "").strip()[:300]
@@ -593,18 +595,21 @@ Trả về đúng 1 JSON:
     if triage and text:
         q, ph = pick(m["quick"], d.get("quick")), pick(m["quick"], d.get("photos"))
         flat = lambda s: re.sub(r"\W+", "", pk.norm(s))  # noqa: E731
+        if q and pk.norm(q["shortcut"]).startswith("chot"):       # chốt đơn theo câu chủ shop quy định, không dùng câu nhanh ghi sẵn mẫu và màu
+            q = None
         if q and q["text"] and len(q["text"]) <= MAX_TEXT and "#" + "{" not in q["text"] and flat(q["text"]) not in flat(chat):      # chưa gửi câu này cho khách
             text, whole, pics = q["text"], True, q.get("pics") or []
         elif ph:
             pics = ph.get("pics") or []
     known = pl.amounts(kb + "\n" + chat)
-    odd = [a for a in sorted(pl.amounts(text)) if a not in known and not any(a == k * n for k in known for n in range(2, 11))]
+    odd = [a for a in sorted(pl.amounts(text)) if a not in known and not any(a == k * n for k in known for n in range(2, 11))
+           and not any(a == k * n + s for k in known for s in known if s <= 50 < k for n in range(1, 4))]             # giá + phí ship
     o = d.get("order") if isinstance(d.get("order"), dict) else {}
     get = lambda k: str(o.get(k) or "").strip()[:200]  # noqa: E731
     said = re.sub(r"\D", "", " ".join(x for x in lines if x.startswith("Khách: ")))
     phone = get("phone") if VN_PHONE.search(get("phone")) and re.sub(r"\D", "", get("phone"))[-9:] in said else ""   # số phải do khách nhắn
     order = {"phone": phone, "address": get("address"), "address_ok": o.get("address_ok") is True and bool(get("address")), "color": get("color"), "qty": get("qty")}
-    order["missing"] = [t for t, ok in (("số điện thoại", order["phone"]), ("địa chỉ đủ xã, huyện, tỉnh", order["address_ok"]),
+    order["missing"] = [t for t, ok in (("số điện thoại", order["phone"]), ("địa chỉ có xã/phường, tỉnh/thành", order["address_ok"]),
                                         ("màu", order["color"]), ("số lượng", order["qty"])) if not ok]
     warn = f"Có số tiền không thấy trong báo giá của Page: {', '.join(f'{a}k' for a in odd)}. Kiểm tra lại trước khi gửi" if odd else ""
     act = "human" if hand else "reply" if text else "bot"

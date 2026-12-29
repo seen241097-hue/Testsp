@@ -470,7 +470,7 @@ BOOK = """Gộp các ghi chép dưới đây thành BẢN HƯỚNG DẪN CÁCH C
 ## Câu hỏi thường gặp và cách trả lời
 (mỗi dòng: Khách hỏi … → trả lời …, câu mẫu; ghi /tên câu nhanh nếu nhân viên dùng)
 ## Lấy thông tin đơn
-(số điện thoại, địa chỉ đủ 3 cấp xã, huyện, tỉnh, màu, số lượng: hỏi phần thiếu bằng câu nào)
+(số điện thoại, địa chỉ gồm xã/phường và tỉnh/thành, màu, số lượng: hỏi phần thiếu bằng câu nào)
 ## Trình tự dẫn khách tới chốt đơn
 (theo các đoạn CHỐT ĐƯỢC: từ câu hỏi giá đầu tiên tới lúc có đơn, từng bước nhắn gì, khi nào xin số điện thoại, câu mẫu thật)
 ## Chốt đơn

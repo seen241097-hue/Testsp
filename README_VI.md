@@ -824,3 +824,8 @@ Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấ
 - **Chỉ một app trả lời khách:** KD-TALLC mở lên thì nhận việc, MKT-TALLC tự nhường và chỉ hiển thị. Bật, tắt AI ở app nào cũng được. KD-TALLC tắt mà MKT-TALLC còn mở thì MKT-TALLC làm tiếp.
 - Cả hai app cần từ bản 1.3.157 trở lên. MKT-TALLC bản cũ đang mở thì KD-TALLC báo và chưa chạy AI.
 - Khác máy: dữ liệu chưa tự đồng bộ, trừ bản cách chat (nút Chia sẻ cho cả nhóm).
+
+## v1.3.158 – Quy định chốt đơn của AI
+- Địa chỉ chỉ cần **2 cấp**: xã/phường và tỉnh/thành phố, không hỏi thêm quận/huyện.
+- Đủ số điện thoại, địa chỉ, màu, số lượng thì AI chốt bằng đúng một câu: "Shop xin phép lên đơn cho mình ạ. Anh/Chị mua [số lượng] túi [mẫu] màu [màu]. Tổng thanh toán khi nhận hàng là [số tiền] nhé ạ ✅".
+- Tổng tiền có cộng phí ship (339k + 20k = 359k) không còn bị coi là giá lạ.

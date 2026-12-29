@@ -356,6 +356,21 @@ class TestTrial(Base):
             self.assertEqual((x["keep"], x["sent"]), (False, ""), out)                                               # việc khó, có giá, có tiền: không tự nhắn
         self.assertEqual(len([p for p in self.api.posts[n:] if p[2] == "messages"]), 0)
 
+    def test_closing_rules(self):
+        """Quy định 29/12/2026: địa chỉ 2 cấp là đủ; chốt bằng đúng 1 câu; giá + phí ship không bị coi là giá lạ."""
+        self.api.settings["P1"]["quick_replies"] += [{"shortcut": "GIÁ", "message": "1 túi 339k + 20k ship, 2 túi 659k miễn ship"}, {"shortcut": "chotdon1", "message": "Lên đơn 1 túi TDC05 màu nâu 339k"}]
+        pc.META.clear()
+        pt.data()["auto"] = ["P1"]
+        pt.SEEN["P1", "c1"] = time.time() - 52
+        say = "Shop xin phép lên đơn cho mình ạ. Anh/Chị mua 1 túi TDC05 màu đen. Tổng thanh toán khi nhận hàng là 359k nhé ạ ✅"
+        full = {"phone": "0912345678", "address": "phường An Khánh, TP.HCM", "address_ok": True, "color": "đen", "qty": "1"}
+        x = self.turn("0912345678 phường An Khánh TP.HCM, 1 túi đen", reply=say, quick="chotdon1", tag="don", order=full)
+        self.assertEqual((x["hold"], x["whole"], x["order"], [p[3]["message"] for p in self.api.posts if p[2] == "messages"]), ("", False, True, [say]))
+        rules = self.asked[-1]["system"][0]["text"]
+        self.assertIn("chỉ cần 2 cấp", rules)
+        self.assertNotIn("3 cấp", rules)
+        self.assertIn("360k", self.turn("tổng bao nhiêu", reply="Dạ 360k ạ")["hold"])                               # số khác thì vẫn giữ lại
+
     def test_missing_info_does_not_lock_customer(self):
         pt.data()["auto"] = ["P1"]
         pt.SEEN["P1", "c1"] = time.time() - 52
