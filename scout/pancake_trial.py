@@ -14,9 +14,12 @@ import json
 import re
 import threading
 import time
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-from . import claude, pancake as pk, pancake_chat as pc, pancake_learn as pl, pancake_products as pp, pancake_tags as tg
+from . import applock, claude, edition, pancake as pk, pancake_chat as pc, pancake_learn as pl, pancake_products as pp, pancake_tags as tg
+from .applock import AppLock
 from .paths import data_dir
 from .util import fmt_vn, now_vn
 
@@ -38,7 +41,10 @@ VND = 26300                  # 1 USD, tạm tính
 ACTS = ("bot", "reply", "human")
 LOCK = threading.RLock()
 STOP = threading.Event()
-STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0, "fails": 0, "off": "", "from": {}, "on_at": 0.0, "busy": 0, "warm": 0.0}
+OWN = AppLock("pancake_ai")   # MKT-TALLC và KD-TALLC mở cùng máy: chỉ 1 app được trả lời khách, app kia hỏi app đó
+GUARD_S = 10
+YIELD_S = 30                 # app tổng nhường việc xong thì chờ chừng này mới xem lại, để KD-TALLC kịp nhận
+STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0, "fails": 0, "off": "", "from": {}, "on_at": 0.0, "busy": 0, "warm": 0.0, "file": None, "yield": 0.0}
 SEEN: dict[tuple, float] = {}
 TRIED: dict[tuple, int] = {}
 LATER: dict[tuple, float] = {}      # đoạn vừa lỗi → giờ được thử lại
@@ -54,9 +60,19 @@ def _blank() -> dict:
     return {"on": False, "pages": [], "cap": 100, "days": {}, "rows": [], "usd": 0.0, "turns": 0, "auto": [], "mine": {}}
 
 
+def _mtime():
+    try:
+        return _file().stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 def data() -> dict:
     with LOCK:
+        if DATA and not STATE["running"] and not OWN.held and _mtime() not in (None, STATE["file"]):
+            DATA.clear()                                         # app kia vừa ghi → đọc lại
         if not DATA:
+            STATE["file"] = _mtime()
             DATA.update(_blank())
             try:
                 d = json.loads(_file().read_text(encoding="utf-8"))
@@ -72,12 +88,14 @@ def _save():
         tmp = _file().with_suffix(".tmp")
         tmp.write_text(json.dumps(data(), ensure_ascii=False), encoding="utf-8")
         tmp.replace(_file())
+        STATE["file"] = _mtime()
 
 
 def reset():
     STOP.set()
+    OWN.release()
     with LOCK:
-        STATE.update(running=False, error="", until=0.0, since=0.0, fails=0, off="", on_at=0.0, gen=STATE["gen"] + 1)
+        STATE.update(running=False, error="", until=0.0, since=0.0, fails=0, off="", on_at=0.0, file=None, **{"yield": 0.0}, gen=STATE["gen"] + 1)
         STATE["from"] = {}
         SEEN.clear()
         TRIED.clear()
@@ -485,6 +503,7 @@ def _run(gen: int):
         with LOCK:
             if STATE["gen"] == gen:
                 STATE["running"] = False
+                OWN.release()
 
 
 def _lookback():
@@ -494,6 +513,8 @@ def _lookback():
 
 def _launch():
     with LOCK:
+        if not OWN.acquire():
+            raise pk.PancakeError(f"AI đang chạy ở {(OWN.peer() or {}).get('app', 'app kia')}")
         STOP.clear()
         BUSY.clear()
         STATE.update(running=True, error="", until=0.0, since=time.time(), gen=STATE["gen"] + 1)
@@ -531,7 +552,93 @@ def stop() -> dict:
         data().update(on=False, auto=[])                         # chạy thử lại sau này không tự gửi nếu chưa bật lại
         _save()
     _idle()
+    with LOCK:
+        if not STATE["running"]:
+            OWN.release()
     return public({})
+
+
+# ------------------------------------------------------------ hai app trên cùng máy
+def yield_() -> dict:
+    """KD-TALLC vừa mở và nhận việc: app này ngừng trả lời, giữ nguyên cài đặt. KD-TALLC tắt thì _guard làm tiếp."""
+    STATE["yield"] = time.time() + YIELD_S
+    STOP.set()
+    with LOCK:
+        STATE.update(running=False, gen=STATE["gen"] + 1)
+    _idle()
+    OWN.release()
+    return {"ok": True}
+
+
+def _peer_call(peer: dict, act: str, body: dict) -> dict:
+    if not peer["url"].startswith("http://127.0.0.1:"):
+        raise pk.PancakeError(f"AI đang chạy ở {peer['app']}, mở app đó để chỉnh")
+    req = urllib.request.Request(f"{peer['url']}/api/pancake/chat_trial_{act}", data=json.dumps(body).encode(), method="POST",
+                                 headers={"X-Scout": "1", "Content-Type": "application/json"})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=60) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = str(json.loads(e.read().decode("utf-8"))["error"])
+        except (ValueError, KeyError, TypeError):
+            msg = f"lỗi {e.code}"
+        raise pk.PancakeError(f"{peer['app']}: {msg}") from None
+    except (OSError, ValueError):
+        raise pk.PancakeError(f"AI đang chạy ở {peer['app']} nhưng app đó chưa trả lời, thử lại") from None
+
+
+def _old_main() -> str:
+    """KD-TALLC: MKT-TALLC bản cũ (chưa biết nhường việc) đang mở thì không được chạy AI, kẻo khách nhận tin đúp."""
+    from . import __version__, updates, web
+    if not edition.KD or updates.is_dev():
+        return ""
+    url = web.find_running(ids=("MKT-TALLC", "ProductScout"))
+    if not url:
+        return ""
+    try:
+        with urllib.request.urlopen(url + "/api/ping", timeout=3) as r:
+            v = str(json.loads(r.read().decode()).get("version") or "")
+    except (OSError, ValueError):
+        return ""
+    if (updates.parse(v) or (0,)) < updates.parse(__version__):
+        return f"MKT-TALLC bản cũ ({v}) đang mở nên AI chưa chạy ở đây, để khách không nhận tin đúp. Cập nhật MKT-TALLC lên bản mới hoặc thoát hẳn app đó"
+    return ""
+
+
+def guard_step():
+    """Đang bật mà chưa app nào chạy → app này chạy. KD-TALLC được ưu tiên: đang có MKT-TALLC chạy thì nhận việc về."""
+    from .config import sync_env
+    sync_env()
+    if STATE["running"] or not data()["on"] or not claude.ready() or time.time() < STATE["yield"]:
+        return
+    old = _old_main()
+    if old:
+        STATE["error"] = old
+        return
+    peer = OWN.peer()
+    if peer:
+        if not edition.KD or peer["app"] != "MKT-TALLC":
+            return
+        _peer_call(peer, "yield", {})
+    resume()
+
+
+def start_guard():
+    def loop():
+        for _ in range(60):                                      # chờ cổng của app mở xong để ghi đúng địa chỉ
+            if applock.URL["v"]:
+                break
+            time.sleep(.5)
+        while True:
+            try:
+                guard_step()
+            except pk.PancakeError as e:
+                STATE["error"] = str(e)
+            except Exception as e:  # noqa: BLE001 – vòng canh không được chết
+                print("Canh AI trực Page:", type(e).__name__)
+            time.sleep(GUARD_S)
+    threading.Thread(target=loop, daemon=True, name="pancake-guard").start()
 
 
 def resume():
@@ -539,7 +646,7 @@ def resume():
     from .config import load_dotenv
     load_dotenv()                                                # lúc app vừa mở, khoá Claude trong .env chưa được nạp
     with LOCK:
-        if data()["on"] and not STATE["running"] and claude.ready():
+        if data()["on"] and not STATE["running"] and claude.ready() and time.time() >= STATE["yield"]:
             _launch()
 
 
@@ -569,8 +676,11 @@ def _names(ids: list) -> list[str]:
 
 
 def public(body: dict) -> dict:
-    if not STATE["running"] and data()["on"]:                    # đang bật mà không chạy (vd mới dán khoá Claude) → chạy lại
-        resume()
+    if not STATE["running"] and data()["on"] and not _old_main():                                # đang bật mà không chạy (vd mới dán khoá Claude) → chạy lại
+        try:
+            resume()
+        except pk.PancakeError as e:                             # app kia vừa nhận việc
+            STATE["error"] = str(e)
     with LOCK:
         d = data()
         rows = d["rows"]
@@ -579,7 +689,7 @@ def public(body: dict) -> dict:
         ok, bad = (sum(r["mark"] == k for r in rows) for k in ("ok", "bad"))
         secs = sorted(r["sec"] for r in rows[-100:])
         took = sorted(r["took"] for r in rows[-100:] if r.get("took"))
-        return {"running": STATE["running"], "error": STATE["error"], "key": claude.ready(), "pages": len(d["pages"]), "cap": d["cap"],
+        return {"running": STATE["running"], "host": edition.app_id(), "error": STATE["error"], "key": claude.ready(), "pages": len(d["pages"]), "cap": d["cap"],
                 "auto": _names(d["auto"]), "auto_ids": d["auto"], "off": STATE["off"], "sent": sum(bool(r.get("sent")) for r in rows), "taught": bool(pl.load()["book"]), "turns": d["turns"], "ok": ok, "bad": bad, "counts": {"all": len(rows), **{a: sum(r["act"] == a for r in rows) for a in ACTS},
                            "sent": sum(bool(r.get("sent")) for r in rows), "order": sum(bool(r.get("order")) for r in rows), "need": sum(map(_need, rows))},
                 "vnd": round(d["usd"] * VND), "today": round(d["days"].get(f"{now_vn():%Y-%m-%d}", 0) * VND), "each": round(d["usd"] * VND / d["turns"]) if d["turns"] else 0,
@@ -588,12 +698,21 @@ def public(body: dict) -> dict:
 
 
 def api(act: str, body: dict) -> dict:
+    if act == "tags":
+        return tg.settings(body)
+    if act == "yield":
+        return yield_()
+    peer = OWN.peer()
+    if peer:                                                     # AI đang chạy ở app kia → xem, bật, tắt ngay trên app đó
+        return _peer_call(peer, act, body)
+    if act in ("start", "auto") and body.get("on", True):
+        old = _old_main()
+        if old:
+            raise pk.PancakeError(old)
     if act == "start":
         return start(body)
     if act == "stop":
         return stop()
-    if act == "tags":
-        return tg.settings(body)
     if act == "auto":
         return auto(body)
     if act == "mark":

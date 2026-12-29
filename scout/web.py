@@ -15,12 +15,12 @@ from pathlib import Path
 
 from . import __version__
 from . import ai
-from .config import apply_economy, load_config, save_env, with_overrides
+from .config import apply_economy, load_config, save_env, sync_env, with_overrides
 from .history import FILE_NAME as HISTORY_FILE
 from .paths import data_dir, ensure_user_files
 from .history import History
 from .pipeline import RunLog, safe_run, with_retry
-from . import adlibrary, edition, pancake_chat_ui, shopee_ui, videosearch
+from . import adlibrary, applock, edition, pancake_chat_ui, shopee_ui, videosearch
 from . import license as lic
 from . import updates
 from .providers.apify import Cancelled
@@ -494,6 +494,15 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _outside(self) -> bool:
+        """KD-TALLC: chặn mọi đường ngoài phần chat, kể cả khi có ai gọi thẳng. True = đã trả lời."""
+        if self.path.startswith("/api/pancake") or self.path == "/api/config":
+            sync_env()
+        if edition.allows(self.path):
+            return False
+        self._send(404, {"error": "Mục này chỉ có ở MKT-TALLC"})
+        return True
+
     def _locked(self) -> bool:
         """Bản quá cũ → 426; bản khách chưa có mã kích hoạt còn hạn → 402, cho mọi API. True = đã trả lời."""
         if not self.path.startswith("/api/") or self.path.split("?", 1)[0] in ("/api/license", "/api/license/activate", "/api/ping", "/api/show", "/api/update", "/api/update/check", "/api/update/quit"):
@@ -591,7 +600,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def do_GET(self):
-        if self._locked():
+        if self._locked() or self._outside():
             return None
         if self.path == "/api/update":
             return self._send(200, updates.state())
@@ -648,7 +657,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "không còn ảnh"})
         if self.path == "/":
             SEEN["ua"] = self.headers.get("User-Agent", "")
-            return self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            return self._send(200, page().encode("utf-8"), "text/html; charset=utf-8")
         if self.path == "/api/config":
             cfg = load_config(CFG_PATH)
             run = dict(cfg.get("run", {}))
@@ -737,14 +746,15 @@ class Handler(BaseHTTPRequestHandler):
             body = self._json()
         except (ValueError, json.JSONDecodeError) as e:
             return self._send(400, {"error": f"Dữ liệu không hợp lệ: {e}"})
-        if self._locked():
+        if self._locked() or self._outside():
             return None
         if self.path == "/api/update/check":
             return self._send(200, updates.check())
         if self.path == "/api/update/quit":            # bản mới vừa mở lên, hoặc người dùng bấm "Đóng app cũ"
             from . import desktop
-            from .facebook import service as fbs
-            if fbs.poster().active:
+            if not edition.KD:
+                from .facebook import service as fbs
+            if not edition.KD and fbs.poster().active:
                 return self._send(409, {"error": "App đang đăng dở một bài – đợi bài đó xong rồi thử lại"})
             self._send(200, {"ok": True})
             threading.Timer(0.5, desktop.quit_for_update).start()
@@ -1837,6 +1847,10 @@ def start_services(cfg_path=None):
     _safe(_secure_secrets)                      # bản cũ lưu khoá dạng chữ → mã hoá DPAPI
     import threading as _th
     _th.Thread(target=lambda: _safe(_auth.auth().restore), daemon=True).start()   # nhớ đăng nhập lần trước
+    if edition.KD:                              # KD-TALLC chỉ lo chat Pancake: không đăng bài, không Telegram, không quảng cáo
+        from . import pancake_trial
+        pancake_trial.start_guard()
+        return
     try:
         from .facebook import service as fbs
         fbs.poster().start_scheduler()          # lịch tự đăng chạy khi app đang mở
@@ -1847,7 +1861,7 @@ def start_services(cfg_path=None):
         print("Không khởi động được lịch tự đăng:", e)
     try:
         from . import pancake_trial
-        pancake_trial.resume()                  # đang bật chạy thử AI trực Page thì chạy tiếp (chỉ gửi ở Page chủ đã bật tự trả lời)
+        pancake_trial.start_guard()             # đang bật chạy thử AI trực Page thì chạy tiếp (chỉ gửi ở Page chủ đã bật tự trả lời)
     except Exception as e:  # noqa: BLE001
         print("Không chạy tiếp được phần chạy thử AI:", e)
     try:
@@ -1866,20 +1880,22 @@ def start_services(cfg_path=None):
 def make_server(port=8765):
     for p in range(port, port + 20):
         try:
-            return ThreadingHTTPServer(("127.0.0.1", p), Handler), f"http://127.0.0.1:{p}"
+            srv = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            applock.URL["v"] = f"http://127.0.0.1:{p}"
+            return srv, applock.URL["v"]
         except OSError:
             continue
     raise SystemExit("Không mở được cổng mạng cục bộ (8765–8784 đều bận)")
 
 
-def find_running(port=8765, timeout=0.6) -> str:
+def find_running(port=8765, timeout=0.6, ids: tuple = ()) -> str:
     """URL của MKT-TALLC đang chạy sẵn trên máy (để không mở 2 bản), hoặc ''."""
     import urllib.request
     for p in range(port, port + 20):
         url = f"http://127.0.0.1:{p}"
         try:
             with urllib.request.urlopen(url + "/api/ping", timeout=timeout) as r:
-                if json.loads(r.read().decode()).get("app") in ((edition.app_id(),) if edition.CUSTOMER else ("MKT-TALLC", "ProductScout")):
+                if json.loads(r.read().decode()).get("app") in (ids or edition.known_ids()):
                     return url
         except Exception:  # noqa: BLE001
             continue
@@ -4590,3 +4606,24 @@ if(CUR!=="acc"&&NAV[CUR].v!=="fb")fetch("/api/fb").then(r=>r.json()).then(r=>{F.
 </script></body></html>"""
 PAGE = PAGE.replace("<!--SHOPEE_HTML-->", shopee_ui.HTML).replace("/*SHOPEE_JS*/", shopee_ui.JS)
 PAGE = PAGE.replace("<!--PKCHAT_HTML-->", pancake_chat_ui.HTML).replace("/*PKCHAT_JS*/", pancake_chat_ui.JS)
+
+
+# ------------------------------------------------------------ KD-TALLC: cùng trang, chỉ hiện phần chat
+KD_NAV = ("pkchat", "pancake", "set")
+KD_KEEP = ("gem", "ai", "sheet", "sa", "save")         # ô cài đặt cần cho phần chat
+KD_HEAD = """<style>[data-nav]:not([data-nav=pkchat]):not([data-nav=pancake]):not([data-nav=set]),.side .sec,#topstat,#topbusy,#pausebtn,#v_set>.card:first-child,.kdno{display:none!important}</style>
+<script>const KD=%s;(()=>{const _f=window.fetch.bind(window),ok=%s;window.fetch=(u,o)=>{const p=String(u&&u.url||u);return p==="/"||ok.some(x=>p.startsWith(x))?_f(u,o):new Promise(()=>{})}})();
+document.addEventListener("DOMContentLoaded",()=>{authFirst=()=>KD.find(k=>authCan(k));const go=nav;nav=(k,s)=>go(KD.includes(k)?k:"pkchat",s);nav("pkchat");
+ const keep=%s,$=i=> document.getElementById(i),c=$("save").closest("section");
+ c.querySelectorAll("input,select").forEach(e=>{if(!keep.includes(e.id)){const f=e.closest(".frow");(f||e).classList.add("kdno");const l=(f||e).previousElementSibling;if(e.previousElementSibling&&e.previousElementSibling.tagName==="LABEL")e.previousElementSibling.classList.add("kdno")}});
+ document.querySelectorAll("#v_set .steps,#teamkey,#expc,#exopts,#rotbtn,#rotbox,#clearh,#hist,#v_set .note[style]").forEach(e=>e.classList.add("kdno"));
+ document.querySelectorAll("#v_set h2").forEach(h=>{if(/Hướng dẫn nhanh|Lịch sử sản phẩm/.test(h.textContent))h.classList.add("kdno")});
+});</script>"""
+
+
+def page() -> str:
+    if not edition.KD:
+        return PAGE
+    head = KD_HEAD % tuple(json.dumps(list(x)) for x in (KD_NAV, edition.KD_PATHS, KD_KEEP))
+    return (PAGE.replace("</head>", head + "</head>", 1).replace("MKT-<", "KD-<").replace("cau_hinh_MKT-TALLC", "cau_hinh_#").replace("MKT-TALLC", "KD-TALLC")
+            .replace("cau_hinh_#", "cau_hinh_MKT-TALLC").replace("(lịch đăng và agent vẫn chạy)", "(AI vẫn trả lời khách)"))

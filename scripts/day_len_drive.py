@@ -12,12 +12,17 @@ import time
 from pathlib import Path
 
 NAME = "MKT-TALLC.exe"
+KD = "KD-TALLC.exe"            # app trực chat; chủ app chưa đưa file lên Drive thì chỉ nhắc, không báo lỗi
 API = "https://www.googleapis.com/drive/v3/files"
 UP = "https://www.googleapis.com/upload/drive/v3/files"
 FIELDS = "id,name,size,md5Checksum,capabilities(canEdit),permissions(type,role)"
 
 
 class Loi(Exception):
+    pass
+
+
+class ChuaCo(Loi):
     pass
 
 
@@ -49,26 +54,27 @@ def call(s, method, url, wait=time.sleep, **kw):
 
 
 def push(s, exe: Path, ver: str, wait=time.sleep) -> str:
-    if exe.name != NAME:
-        raise Loi(f"Chỉ được đẩy {NAME} (bản nội bộ), không đẩy {exe.name}")
+    if exe.name not in (NAME, KD):
+        raise Loi(f"Chỉ được đẩy {NAME} và {KD} (bản nội bộ), không đẩy {exe.name}")
+    name = exe.name
     data = exe.read_bytes()
     md5 = hashlib.md5(data).hexdigest()
-    fs = call(s, "GET", API, wait, params={"q": f"name = '{NAME}' and trashed = false", "fields": f"files({FIELDS})", "pageSize": 10}).json().get("files", [])
+    fs = call(s, "GET", API, wait, params={"q": f"name = '{name}' and trashed = false", "fields": f"files({FIELDS})", "pageSize": 10}).json().get("files", [])
     if not fs:
-        raise Loi(f"Tài khoản máy chưa thấy {NAME} trên Drive – kiểm tra tên file và đã chia sẻ file cho email của tài khoản máy chưa")
+        raise (ChuaCo if name == KD else Loi)(f"Tài khoản máy chưa thấy {name} trên Drive – kiểm tra tên file và đã chia sẻ file cho email của tài khoản máy chưa")
     if len(fs) > 1:
-        raise Loi(f"Có {len(fs)} file {NAME} chia sẻ cho tài khoản máy – chỉ để lại một file")
+        raise Loi(f"Có {len(fs)} file {name} chia sẻ cho tài khoản máy – chỉ để lại một file")
     f = fs[0]
     if not (f.get("capabilities") or {}).get("canEdit"):
         raise Loi("Tài khoản máy chỉ có quyền xem – đổi thành Người chỉnh sửa cho riêng file này")
     if any(p.get("type") in ("anyone", "domain") and p.get("role") != "reader" for p in f.get("permissions") or []):
         raise Loi("Ai có link cũng sửa được file này – đổi 'Bất kỳ ai có đường liên kết' thành Người xem rồi chạy lại")
     if f.get("md5Checksum") != md5:
-        r = call(s, "PATCH", f"{UP}/{f['id']}", wait, params={"uploadType": "resumable"}, json={"description": f"MKT-TALLC {ver}"},
+        r = call(s, "PATCH", f"{UP}/{f['id']}", wait, params={"uploadType": "resumable"}, json={"description": f"{name[:-4]} {ver}"},
                  headers={"X-Upload-Content-Type": "application/octet-stream", "X-Upload-Content-Length": str(len(data))})
         call(s, "PUT", r.headers["Location"], wait, data=data, headers={"Content-Type": "application/octet-stream"})
     got = call(s, "GET", f"{API}/{f['id']}", wait, params={"fields": FIELDS}).json()
-    if got.get("md5Checksum") != md5 or got.get("name") != NAME:
+    if got.get("md5Checksum") != md5 or got.get("name") != name:
         raise Loi("File trên Drive chưa khớp bản vừa đóng gói")
     return md5
 
@@ -76,10 +82,13 @@ def push(s, exe: Path, ver: str, wait=time.sleep) -> str:
 def main(argv) -> int:
     try:
         push(session(os.environ.get("DRIVE_KEY", "")), Path(argv[1]), argv[2])
+    except ChuaCo as e:
+        print(f"::warning::{e}")
+        return 0
     except Loi as e:
         print(f"::error::Chưa thay được file trên Drive: {e}")
         return 1
-    print(f"Đã thay {NAME} trên Drive bằng bản {argv[2]}, kiểm tra khớp.")
+    print(f"Đã thay {Path(argv[1]).name} trên Drive bằng bản {argv[2]}, kiểm tra khớp.")
     return 0
 
 

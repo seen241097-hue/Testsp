@@ -817,3 +817,10 @@ Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấ
 ## v1.3.156 – Sửa lỗi Dạy AI bị cắt giữa chừng ở bước cuối
 - Lỗi "Claude trả lời dài quá, bị cắt giữa chừng": app tự hỏi lại theo cách gọn hơn thay vì dừng.
 - Bước gộp ghi chép có thanh tiến độ và lưu từng vòng. Bấm **Bắt đầu học** lại là làm tiếp, không đọc lại từ đầu.
+
+## v1.3.157 – KD-TALLC: app riêng cho người trực chat
+- Có thêm file **KD-TALLC.exe**, mở lên chỉ có Chat Pancake (AI trực Page, Dạy AI, Sản phẩm), Khách Pancake và Cài đặt. Không có đăng bài, quảng cáo.
+- Cùng mã nguồn với MKT-TALLC nên mỗi bản sửa có ở cả hai app. Trên **cùng máy** hai app dùng chung khoá, cài đặt, bản cách chat.
+- **Chỉ một app trả lời khách:** KD-TALLC mở lên thì nhận việc, MKT-TALLC tự nhường và chỉ hiển thị. Bật, tắt AI ở app nào cũng được. KD-TALLC tắt mà MKT-TALLC còn mở thì MKT-TALLC làm tiếp.
+- Cả hai app cần từ bản 1.3.157 trở lên. MKT-TALLC bản cũ đang mở thì KD-TALLC báo và chưa chạy AI.
+- Khác máy: dữ liệu chưa tự đồng bộ, trừ bản cách chat (nút Chia sẻ cho cả nhóm).

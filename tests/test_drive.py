@@ -55,6 +55,18 @@ def f(**kw):
 
 
 class DriveTest(unittest.TestCase):
+    def test_kd_file(self):
+        """KD-TALLC.exe chưa có trên Drive thì chỉ nhắc; có rồi thì thay như bản tổng, không lẫn tên."""
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"DRIVE_KEY": "{}"}):
+            exe = Path(t) / "KD-TALLC.exe"
+            exe.write_bytes(b"moi")
+            for files, code in (([], 0), ([f(name=D.KD)], 0), ([f()], 1)):
+                with mock.patch.object(D, "session", lambda raw, files=files: Fake(files)), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(D.main(["x", str(exe), "1.3.1"]), code)
+            (Path(t) / "MKT-TALLC-Khach.exe").write_bytes(b"x")
+            with self.assertRaises(D.Loi):
+                D.push(Fake([f()]), Path(t) / "MKT-TALLC-Khach.exe", "1")
+
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)

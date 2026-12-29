@@ -79,6 +79,20 @@ def load_dotenv(path: Path | None = None, override: bool = False) -> None:
             os.environ.setdefault(k, v)
 
 
+_ENV_AT = {"t": None}
+
+
+def sync_env() -> None:
+    """Khoá vừa đổi ở app kia trên cùng máy (MKT-TALLC ↔ KD-TALLC) → nạp lại. Gọi nhiều cũng nhẹ: chỉ xem giờ sửa file."""
+    try:
+        t = env_path().stat().st_mtime_ns
+    except OSError:
+        return
+    if t != _ENV_AT["t"]:
+        load_dotenv(override=_ENV_AT["t"] is not None)
+        _ENV_AT["t"] = t
+
+
 def save_env(values: dict, path: Path | None = None) -> None:
     """Ghi/cập nhật các khóa vào .env (giữ nguyên khóa khác). Giá trị rỗng = không đổi. Khoá bí mật được mã hoá."""
     path = path or env_path()

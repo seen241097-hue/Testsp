@@ -17,10 +17,12 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from . import pancake as pk, pancake_chat as pc
+from .applock import AppLock
 from .paths import data_dir
 from .util import fmt_vn, now_vn
 
 LOCK = threading.RLock()
+ONLY = AppLock("pancake_hoc")  # 2 app trên cùng máy không học cùng lúc
 CANCEL = threading.Event()
 ENOUGH = threading.Event()   # người dùng bấm "Học luôn phần đã đọc"
 IDLE = {"running": False, "step": "", "done": 0, "total": 0, "error": "", "used": 0, "done_read": 0, "failed": 0, "eta": 0, "reading": False, "people": [], "bad_pages": []}
@@ -305,6 +307,8 @@ def start(body: dict) -> dict:
     with LOCK:
         if STATE["running"]:
             raise pk.PancakeError("Đang học rồi, chờ xong đã")
+        if not ONLY.acquire():
+            raise pk.PancakeError(f"Đang học ở {(ONLY.peer() or {}).get('app', 'app kia')}, xem tiến độ bên đó")
         CANCEL.clear()
         ENOUGH.clear()
         STATE.update(IDLE, running=True, step="Đang tìm các đoạn chat")
@@ -337,6 +341,7 @@ def _run(pages, names, raw_names, days, limit, everyone=False):
             err += ". Phần đã đọc và đã ghi chép vẫn giữ, bấm Bắt đầu học là làm tiếp"
     finally:
         _awake(False)
+        ONLY.release()
         with LOCK:
             STATE.update(running=False, reading=False, eta=0, error=err, step="")
 

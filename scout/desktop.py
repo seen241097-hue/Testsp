@@ -25,7 +25,7 @@ from . import edition
 from .paths import data_dir
 
 APP_NAME = edition.app_id()
-OLD_NAMES = () if edition.CUSTOMER else ("ProductScout",)   # tên cũ – dọn khỏi mục khởi động cùng Windows
+OLD_NAMES = ("ProductScout",) if APP_NAME == "MKT-TALLC" else ()   # tên cũ – dọn khỏi mục khởi động cùng Windows
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 DEFAULTS = {"tray_on_close": True, "autostart": False}
 
@@ -103,7 +103,7 @@ def set_autostart(on: bool):
 def _log_to_file():
     if sys.stdout is None or sys.stderr is None or getattr(sys, "frozen", False):
         try:
-            f = open(data_dir() / "app.log", "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+            f = open(data_dir() / ("app_kd.log" if edition.KD else "app.log"), "a", encoding="utf-8", buffering=1)  # noqa: SIM115
             sys.stdout = sys.stderr = f
             print(f"\n==== {time.strftime('%Y-%m-%d %H:%M:%S')} khởi động ====")
         except OSError:
@@ -158,7 +158,7 @@ def find_chrome() -> str:
 
 
 def chrome_args(chrome: str, url: str, app: bool = True) -> list[str]:
-    prof = data_dir() / "chrome_app"
+    prof = data_dir() / ("chrome_app_kd" if edition.KD else "chrome_app")      # 2 app mở cùng lúc: chung hồ sơ Chrome thì đóng cửa sổ này tắt luôn app kia
     prof.mkdir(parents=True, exist_ok=True)
     args = [chrome, f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check", "--window-size=1440,900"]
     args += [f"--app={url}"] if app else [url]
@@ -185,7 +185,7 @@ def _icon_image():
     from PIL import Image, ImageDraw
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
     try:
-        return Image.open(base / "assets" / "icon.ico")
+        return Image.open(base / "assets" / ("icon_kd.ico" if edition.KD else "icon.ico"))
     except Exception:  # noqa: BLE001
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
@@ -208,8 +208,8 @@ def show_window():
 
 
 def no_chrome():
-    message("MKT-TALLC chỉ chạy trên Google Chrome nhưng máy này chưa cài Chrome.\n\n"
-            f"Tải và cài tại {CHROME_URL} rồi mở lại MKT-TALLC.")
+    message(f"{APP_NAME} chỉ chạy trên Google Chrome nhưng máy này chưa cài Chrome.\n\n"
+            f"Tải và cài tại {CHROME_URL} rồi mở lại {APP_NAME}.")
     try:
         os.startfile(CHROME_URL) if os.name == "nt" else None  # noqa: S606
     except OSError:
@@ -245,7 +245,7 @@ def _replace_older(url: str) -> bool:
         urllib.request.urlopen(req, timeout=5).read()
     except urllib.error.HTTPError as e:
         message("App cũ đang đăng dở một bài. Đợi bài đó đăng xong rồi mở lại file này." if e.code == 409 else
-                "Bản MKT-TALLC cũ đang chạy. Bấm chuột phải vào biểu tượng MKT-TALLC ở góc phải dưới màn hình, chọn "
+                f"Bản {APP_NAME} cũ đang chạy. Bấm chuột phải vào biểu tượng {APP_NAME} ở góc phải dưới màn hình, chọn "
                 "\"Thoát hẳn\", rồi mở lại file này.")
         return False
     except (OSError, ValueError):
@@ -279,7 +279,7 @@ def _watch(proc):
         if not STATE.get("hint_shown"):
             STATE["hint_shown"] = True
             try:
-                STATE["tray"].notify("MKT-TALLC vẫn chạy nền để đăng bài theo lịch. Bấm biểu tượng ở khay để mở lại.",
+                STATE["tray"].notify(f"{APP_NAME} vẫn chạy nền để {'AI trả lời khách' if edition.KD else 'đăng bài theo lịch'}. Bấm biểu tượng ở khay để mở lại.",
                                      APP_NAME)
             except Exception:  # noqa: BLE001
                 pass
@@ -292,9 +292,9 @@ def _make_tray():
         import pystray
     except Exception:  # noqa: BLE001
         return None
-    menu = pystray.Menu(pystray.MenuItem("Mở MKT-TALLC", lambda *_: show_window(), default=True),
+    menu = pystray.Menu(pystray.MenuItem(f"Mở {APP_NAME}", lambda *_: show_window(), default=True),
                         pystray.MenuItem("Thoát hẳn", lambda *_: quit_app()))
-    tray = pystray.Icon(APP_NAME, _icon_image(), "MKT-TALLC – đang chạy", menu)
+    tray = pystray.Icon(APP_NAME, _icon_image(), f"{APP_NAME} – đang chạy", menu)
     STATE["tray"] = tray
     return tray
 
@@ -325,7 +325,7 @@ def run(hidden: bool = False, port: int = 8765) -> int:
     STATE["url"] = url
     threading.Thread(target=srv.serve_forever, daemon=True, name="http").start()
     web.SHOW_HOOK["fn"] = show_window
-    print(f"MKT-TALLC chạy tại {url} · dữ liệu: {data_dir()} · Chrome: {find_chrome()}")
+    print(f"{APP_NAME} chạy tại {url} · dữ liệu: {data_dir()} · Chrome: {find_chrome()}")
 
     smoke = float(os.environ.get("SCOUT_SMOKE_SECONDS") or 0)
     if smoke:                                    # kiểm thử tự động: mở cửa sổ Chrome, xem trang có tải không

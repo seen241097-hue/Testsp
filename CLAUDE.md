@@ -129,6 +129,10 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   Products + photo matching (v1.3.144, `scout/pancake_products.py`, `/api/pancake/chat_product_*`): reference photos per bag code from quick-reply images (`find_quick(…, True)` adds `imgs`)
   plus the user's Excel/named images (`pancake_san_pham.json`, `pancake_anh_mau/`). `notes()` turns a customer photo into a `[Ảnh khách gửi: …]` line (one Claude vision call per message, only that Page's models);
   unsure = ask, no match = hand over. Real Pancake photo field names are unverified: on failure the panel shows the field names (`scan.shape`).
+- KD-TALLC (v1.3.157, owner 29/12/2026): third edition, entry `app_kd.py` sets `edition.KD`; same code + same data folder as MKT-TALLC, only the Pancake chat. `web.page()` hides the rest, `edition.KD_PATHS` is the server-side
+  allow-list, `start_services` starts nothing but `pancake_trial.start_guard`. One AI per machine: `applock.AppLock` (OS file lock `pancake_ai.lock`); the app without the lock forwards `chat_trial_*` to the holder
+  (`_peer_call`), KD takes over from MKT (`yield`), MKT resumes if KD closes. KD refuses to run the AI next to an MKT-TALLC older than itself (`_old_main`). Any new background service must be kept out of KD.
+  CI builds `KD-TALLC.exe` (no Playwright) and replaces it on Drive only once the owner has put a file with that name there. Next step: other machine = key/settings sync + one-AI rule across machines (not built).
 - Shopee (v1.3.124, `scout/shopee.py` logic + `scout/shopee_ui.py` HTML/JS spliced into `PAGE`, perm `shopee`): merges the owner's Claude skills. Works only on
   files the seller exports (column guess → user confirms mapping), stores `shopee.json` locally, never touches Shopee. Listing export fills the shop's own
   mass-upload template by hidden row-1 keys (`ps_*`), data from row 7. Images come from the Muse studio. File layouts other than that template are assumed from

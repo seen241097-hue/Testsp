@@ -175,7 +175,7 @@ const TR={kind:"all",t:null,s:0};
 const trName={bot:"Để bot lo",reply:"AI trả lời",human:"Cần người"};
 const trPages=()=>PCG.sel.map(i=>(PCG.all.find(p=>p.id===i)||{}).name||i);
 function trAuto(r){const ns=trPages(),on=r.auto.length&&r.running,nm=esc(ns.length?ns.slice(0,2).join(", ")+(ns.length>2?` và ${ns.length-2} Page khác`:""):"chưa chọn Page"),ok=r.key&&r.taught?"":"disabled",same=ns.length===r.auto_ids.length&&PCG.sel.every(i=>r.auto_ids.includes(i));
-  const h=on?`<span style="flex:1 1 260px"><b style="color:var(--acc)">● AI ĐANG TRẢ LỜI KHÁCH:</b> ${r.auto.map(esc).join(", ")}</span>${ns.length&&!same?`<button class="ghost" data-a="on">Đổi sang: ${nm}</button>`:""}<button class="danger" data-a="stop">Tắt AI trả lời</button>`
+  const h=on?`<span style="flex:1 1 260px"><b style="color:var(--acc)">● AI ĐANG TRẢ LỜI KHÁCH:</b> ${r.auto.map(esc).join(", ")}${r.host?` <span class="muted">· chạy ở ${esc(r.host)}</span>`:""}</span>${ns.length&&!same?`<button class="ghost" data-a="on">Đổi sang: ${nm}</button>`:""}<button class="danger" data-a="stop">Tắt AI trả lời</button>`
     :`<button data-a="on" ${ok}>▶ Bật AI trả lời khách: ${nm}</button>${r.running?`<button class="ghost" data-a="stop">Dừng chạy thử</button><span><b>Đang chạy thử</b>, AI chưa gửi gì cho khách</span>`:`<button class="ghost" data-a="try" ${r.key?"":"disabled"}>Chỉ chạy thử, không gửi</button>`}${r.off?`<span class="LỖI">${esc(r.off)}</span>`:""}`;
   const el=$("tr_auto");if(el._h!==h){el.innerHTML=h;el._h=h}}
 function trShow(r,first){TR.auto=r.auto_ids;trAuto(r);$("tr_cap").disabled=r.running;if(first)$("tr_cap").value=r.cap;

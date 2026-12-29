@@ -282,12 +282,16 @@ def _ink_file():
 
 def _ink() -> dict:
     with LOCK:
-        if INK.get("file") != str(_ink_file()):
+        try:
+            at = (str(_ink_file()), _ink_file().stat().st_mtime_ns)
+        except OSError:
+            at = (str(_ink_file()), 0)
+        if INK.get("file") != at:                                # file đổi (app kia trên cùng máy vừa đọc thêm) thì nạp lại
             try:
                 d = json.loads(_ink_file().read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 d = {}
-            INK.update(file=str(_ink_file()), d=d if isinstance(d, dict) else {})
+            INK.update(file=at, d=d if isinstance(d, dict) else {})
         return INK["d"]
 
 
