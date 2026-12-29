@@ -801,3 +801,8 @@ Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấ
 - Khách hỏi điều tài liệu không ghi (ví dụ mua màu đen): AI nhắn shop kiểm tra rồi báo lại, xin số điện thoại và địa chỉ nếu khách đang muốn mua, đồng thời đưa vào **⚠ Cần người xem**. AI không nói có hay hết hàng, không báo giá, không hẹn giờ.
 - Mỗi lần chờ chỉ nhắn giữ khách 1 lần. Khiếu nại, huỷ đơn, đổi trả, cọc, mua sỉ vẫn để nhân viên, AI không nhắn.
 - Bật Page là app tải sẵn ảnh mẫu, khách đầu tiên gửi ảnh không phải chờ lâu.
+
+## v1.3.154 – AI đọc được màu in trên ảnh
+- AI đọc chữ in trên ảnh kèm câu trả lời nhanh ("Màu Đen", "Màu Trắng Kem"…, kích thước) và dùng để trả lời khách hỏi màu, nhận khách chọn màu. Không lấy giá trên ảnh.
+- App đọc ở nền ngay khi bật Page, mỗi bộ ảnh chỉ đọc 1 lần. Có câu trả lời nhanh mới thì trong khoảng 30 phút app tự đọc thêm.
+- Ảnh không ghi tên màu thì AI không đoán, vẫn nhắn giữ khách và để người xác nhận. Xem màu đã đọc ở **📦 Sản phẩm**.

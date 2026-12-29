@@ -34,6 +34,10 @@ class TestTrial(Base):
                          {"id": "2", "from": BOT, "message": "Dạ túi 259k ạ", "inserted_at": ago(55 * S)}]
         pc.reset()
         pt.reset()
+        w = mock.patch.object(pt, "_warm", lambda pages: None)                                   # chạy nền, thử riêng
+        self.warm = pt._warm
+        w.start()
+        self.addCleanup(w.stop)
         pk.add_tokens(ACC)
         env = mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-ant-x"})
         env.start()

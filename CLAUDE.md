@@ -119,6 +119,8 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   v1.3.152: background services start before `.env` is loaded into the environment → anything that needs a key at start-up must call `config.load_dotenv()` first (AI silently did not resume in 1.3.143–151).
   v1.3.153: human turn with `lock` false also carries `keep` = one holding message (shop checks and reports back, asks phone/address), really sent once per open question, row stays in "Cần người xem".
   `_warm` pre-downloads reference photos when a Page is switched on (first photo lookup took 128 s live).
+  v1.3.154: owner's product photos carry printed colour names; `pancake_products.read_ink` reads printed text (colours, size; never prices) once per photo set → `pancake_chu_trong_anh.json`, added to `knowledge()`.
+  Runs in `_warm` (on switch-on, app start, every 30 min) for quick replies about one model or named "mau…". Photos without printed colour names stay unknown on purpose.
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).

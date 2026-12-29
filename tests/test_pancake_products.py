@@ -69,6 +69,23 @@ class TestProducts(tt.TestTrial):
     def photo(self):
         self.api.msgs = [{"id": "9", "from": CUS, "message": "", "attachments": [{"type": "photo", "url": "https://cdn.x/khach.jpg"}], "inserted_at": ago(60 * tt.S)}]
 
+    def test_reads_colours_printed_on_photos(self):
+        """Lỗi thật 29/12/2026: ảnh có chữ "Màu Đen" mà AI bảo không biết có màu đen."""
+        self.see = {"colors": ["Màu Đen", "Trắng Kem", "đen", "Xanh Rêu", "239k"], "size": "Cao 14cm"}
+        self.api.settings["P1"]["quick_replies"] = [{"shortcut": "TDC08", "message": "Túi con sò 239k", "photos": [{"id": "a", "url": "https://cdn.x/a.jpg"}, {"id": "b", "url": "https://cdn.x/b.jpg"}]},
+                                                    {"shortcut": "TDC09", "message": "Túi 259k", "photos": [{"id": "h", "url": "https://cdn.x/hong.jpg"}]}, *QUICK[2:]]
+        pc.META.clear()
+        tt.pt.STOP.clear()
+        self.warm(["P1"])
+        self.assertTrue(tt.wait(lambda: pp.public()["ink"]))
+        self.assertTrue(tt.wait(lambda: tt.pt.data()["usd"] > 0))
+        self.assertEqual(pp.public()["ink"], {"TDC08": ["đen", "Trắng Kem", "Xanh Rêu"]})                             # không lấy giá trên ảnh, ảnh hỏng thì để lần sau
+        n = len(self.asked)
+        pp.reset()                                                                                                 # mở lại app: đọc từ file, không tốn tiền lần nữa
+        quick = pc.meta("P1", pc._page("P1")["auth"])["quick"]
+        self.assertEqual((pp.read_ink(quick), len(self.asked)), (0.0, n))
+        self.assertIn("Túi con sò 239k\nMàu đang bán (chữ ghi trên ảnh): đen, Trắng Kem, Xanh Rêu; Kích thước ghi trên ảnh: Cao 14cm", pc.knowledge(quick))
+
     def test_labels(self):
         lb = lambda s, t="": pp.label({"shortcut": s, "text": t})  # noqa: E731
         self.assertEqual([lb("TDC05"), lb("giatdc20"), lb("=tdh-02"), lb("tdc05den"), lb("baogiakhach", "Túi TDC05 259k"), lb("baogiakhach", "Túi 259k"),

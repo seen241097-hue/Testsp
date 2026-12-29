@@ -32,12 +32,13 @@ PAUSE_S = 300                # khoá sai, hết tiền → nghỉ rồi thử l�
 KEEP = 1500
 MAX_DAY = 15                 # tối đa số tin AI tự gửi cho 1 khách trong 24 giờ (chặn 2 máy nói qua nói lại)
 PIC_S = 90
+WARM_S = 1800                # nửa giờ xem lại 1 lần, có câu trả lời nhanh mới thì đọc ảnh của câu đó
 MAX_FAIL = 3                 # gửi lỗi liền mấy lần thì tự tắt tự trả lời
 VND = 26300                  # 1 USD, tạm tính
 ACTS = ("bot", "reply", "human")
 LOCK = threading.RLock()
 STOP = threading.Event()
-STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0, "fails": 0, "off": "", "from": {}, "on_at": 0.0, "busy": 0}
+STATE = {"running": False, "error": "", "until": 0.0, "since": 0.0, "gen": 0, "fails": 0, "off": "", "from": {}, "on_at": 0.0, "busy": 0, "warm": 0.0}
 SEEN: dict[tuple, float] = {}
 TRIED: dict[tuple, int] = {}
 LATER: dict[tuple, float] = {}      # đoạn vừa lỗi → giờ được thử lại
@@ -298,11 +299,19 @@ def _tag(row: dict, tag: dict | None):
 
 
 def _warm(pages: list[str]):
-    """Tải sẵn ảnh mẫu của Page vừa bật: khách đầu tiên gửi ảnh không phải chờ tải vài trăm ảnh."""
+    """Chuẩn bị trước cho Page vừa bật: đọc màu in trên ảnh, tải sẵn ảnh mẫu để khách đầu tiên gửi ảnh không phải chờ."""
+    STATE["warm"] = time.time() + WARM_S
+    go = lambda: not STOP.is_set() and not _over()  # noqa: E731
     def run():
         for p in pages:
             try:
-                pp.refs(p, pc.meta(p, pc._page(p)["auth"])["quick"])
+                quick = pc.meta(p, pc._page(p)["auth"])["quick"]
+                usd = pp.read_ink(quick, go)
+                if usd:
+                    with LOCK:
+                        _spend(usd)
+                        _save()
+                pp.refs(p, quick)
             except Exception:  # noqa: BLE001 – chỉ để nhanh hơn, lỗi thì lúc cần sẽ tải lại
                 pass
     threading.Thread(target=run, daemon=True, name="pancake-warm").start()
@@ -463,6 +472,8 @@ def _run(gen: int):
         while STATE["gen"] == gen and not STOP.is_set():
             try:
                 tick(pool)
+                if data()["auto"] and time.time() > STATE["warm"]:
+                    _warm(list(data()["auto"]))
             except pk.PancakeError as e:
                 STATE["error"] = str(e)
             except Exception as e:  # noqa: BLE001 – 1 vòng lỗi lạ không làm dừng cả buổi chạy thử

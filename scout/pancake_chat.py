@@ -452,12 +452,13 @@ def pick(quick: list[dict], name) -> dict | None:
 
 def knowledge(quick: list[dict]) -> str:
     """Câu trả lời nhanh của Page → tài liệu cho AI. Bỏ câu có tài khoản ngân hàng và câu chào (nhiều Page ghi nhầm sản phẩm)."""
+    from .pancake_products import ink
     box: list[tuple[int, str]] = []
     for x in usable(quick):
         s, t = pk.norm(x["shortcut"]), x["text"] or "(chỉ có ảnh)"
         rank = 0 if s.startswith("baogia") else 1 if FIRST.match(s) else 3 if CODE.match(s) else 2
         pics = f" (kèm {len(x['pics'])} ảnh)" if x.get("pics") else ""
-        box.append((rank, f"[{x['shortcut'] or 'không tên'}]{pics}\n{t}"))
+        box.append((rank, f"[{x['shortcut'] or 'không tên'}]{pics}\n{t}" + (f"\n{ink(x)}" if ink(x) else "")))
     out, n = [], 0
     for _, t in sorted(box, key=lambda b: b[0]):
         if n + len(t) > KB_MAX:
@@ -545,6 +546,7 @@ Quy tắc bắt buộc (thắng mọi tài liệu bên dưới):
 - Dòng [Ảnh khách gửi: …] là kết quả app xem ảnh giúp bạn. Ghi rõ 1 mẫu: tư vấn, báo giá đúng mẫu đó theo tài liệu. Chưa chắc: hỏi lại khách là mẫu nào, chưa báo giá.
   Không khớp mẫu nào, hoặc chỉ ghi "(gửi ảnh/tệp)" mà khách đang hỏi về ảnh: chuyển người, không đoán.
 - Giá, ship, màu, kích thước, chất liệu CHỈ lấy trong TÀI LIỆU CỦA PAGE. Sản phẩm chủ lực lấy giá ở câu báo giá / chốt đơn. Không có thì chuyển người, không đoán.
+- Dòng "Màu đang bán (chữ ghi trên ảnh)" là đủ để trả lời khách hỏi màu và nhận khách chọn màu đó.
 - Khách chê đắt: nói về chất lượng trước; vẫn phân vân thì đưa mức ưu đãi trong câu [mienship]. Không giảm thấp hơn mức đó.
 - Đơn cần đủ 4 thứ: số điện thoại, địa chỉ 3 cấp trước sáp nhập (xã/phường, quận/huyện, tỉnh/thành), màu, số lượng. Thiếu gì hỏi đúng cái đó, đừng hỏi lại cái khách đã cho.
   Đủ rồi thì chốt theo cách nhân viên hay làm: nhắc lại đơn và tổng tiền để khách xác nhận.
