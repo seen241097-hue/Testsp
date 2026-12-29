@@ -90,7 +90,7 @@ HTML = r"""<div id="v_shopee" class="hide">
 
 <div class="spsec" id="sp_chat">
  <section class="card"><h2>Soạn nháp trả lời khách</h2><label>Tin nhắn của khách</label><textarea id="sc_msg" rows="4"></textarea><label>Thông tin sản phẩm khách hỏi (nếu có)</label><textarea id="sc_pro" rows="3"></textarea>
-  <div class="frow"><button class="b" id="sc_go">✨ Soạn nháp</button><span id="sc_st" class="muted"></span></div><div id="sc_out" class="hide"><div id="sc_warn"></div><textarea id="sc_rep" rows="5" style="margin-top:8px"></textarea><button class="s" id="sc_copy" style="margin-top:6px">Chép câu trả lời</button></div></section>
+  <div class="frow"><button class="b" id="sc_go">✨ Soạn nháp</button><span id="sc_draft_st" class="muted"></span></div><div id="sc_out" class="hide"><div id="sc_warn"></div><textarea id="sc_rep" rows="5" style="margin-top:8px"></textarea><button class="s" id="sc_copy" style="margin-top:6px">Chép câu trả lời</button></div></section>
  <section class="card"><h2>AI dựa vào đâu để trả lời</h2><label>Chính sách shop: đổi trả, giao hàng, bảo hành, giờ làm việc</label><textarea data-set="policy" rows="5"></textarea><label>Câu khách hay hỏi và câu trả lời mẫu</label><textarea data-set="faq" rows="6"></textarea><label>Cách xưng hô</label><input data-set="tone"><div class="frow"><button class="b" data-saveset="chat">Lưu</button></div></section>
 </div>
 </div>
@@ -203,7 +203,7 @@ $("sv_add").onclick=async()=>{const b={};for(const k of ["date","time","code","t
 $("sp_vrows").addEventListener("change",async e=>{const tr=e.target.closest("[data-v]"),f=e.target.dataset.vf;if(!f)return;await spPost("video",{...SP.d.videos.find(v=>v.id===tr.dataset.v),[f]:f==="done"?e.target.checked:e.target.value});spLoad()});
 $("sp_vrows").addEventListener("click",async e=>{if(e.target.dataset.vx&&confirm("Xoá video này khỏi lịch?")){await spPost("delete",{kind:"videos",id:e.target.closest("[data-v]").dataset.v});spLoad()}});
 /* trả lời khách */
-$("sc_go").onclick=async()=>{$("sc_go").disabled=true;$("sc_st").textContent="AI đang soạn…";const r=await spPost("reply",{message:$("sc_msg").value,product:$("sc_pro").value});$("sc_go").disabled=false;$("sc_st").textContent="";if(!r)return;
+$("sc_go").onclick=async()=>{$("sc_go").disabled=true;$("sc_draft_st").textContent="AI đang soạn…";const r=await spPost("reply",{message:$("sc_msg").value,product:$("sc_pro").value});$("sc_go").disabled=false;$("sc_draft_st").textContent="";if(!r)return;
   $("sc_out").classList.remove("hide");$("sc_rep").value=r.reply;$("sc_warn").innerHTML=r.escalate?`<div class="LỖI" style="margin-top:8px"><b>Nên chuyển người phụ trách.</b> ${esc(r.why)}</div>`:'<div class="muted" style="margin-top:8px">Đọc lại rồi chép sang Shopee Chat. App không tự gửi.</div>'};
 $("sc_copy").onclick=e=>spCopy($("sc_rep").value,e.target);
 """

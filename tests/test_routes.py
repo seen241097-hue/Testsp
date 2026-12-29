@@ -20,4 +20,4 @@ def test_no_duplicate_js_functions_or_ids():
     names = Counter(re.findall(r"(?m)^(?:async )?function (\w+)", js))
     ids = Counter(re.findall(r'\bid="([A-Za-z_]\w*)"', re.sub(r"<script>.*?</script>", "", w.PAGE, flags=re.S)))
     assert [k for k, v in names.items() if v > 1] == []
-    assert [k for k, v in ids.items() if v > 1 and k != "sc_st"] == []      # sc_st: trùng từ trước, chờ sửa riêng
+    assert [k for k, v in ids.items() if v > 1] == []

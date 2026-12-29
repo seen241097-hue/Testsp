@@ -786,3 +786,7 @@ Chọn Page ở **Chat Pancake**, mở **🤖 AI trực Page**, bấm **Bật t�
 - **Tên MKT:** việc khó, gấp như khiếu nại, huỷ đơn, đổi trả, cọc, mua sỉ, đòi gặp người.
 
 Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấm **Lưu và kiểm tra** để xem mỗi Page đang dùng thẻ nào. Page có nhiều tên thì chọn 1 thẻ. Chạy thử thì AI chỉ gợi ý thẻ, không gắn.
+
+## v1.3.151 – Sửa ô lọc Lịch đăng bị mất lựa chọn
+- Bấm **✨ Soạn nháp** ở Shopee không còn làm mất các lựa chọn của ô lọc trạng thái trong **Lịch đăng**.
+- Dòng "AI đang soạn…" hiện đúng cạnh nút Soạn nháp.
