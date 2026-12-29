@@ -778,3 +778,11 @@ Chọn Page ở **Chat Pancake**, mở **🤖 AI trực Page**, bấm **Bật t�
 - Khách xin hình, hỏi màu: AI trả lời rồi gửi ảnh của mẫu đó. Không lấy được ảnh thì để cho người, không hứa suông.
 - Chỉ thiếu thông tin (như màu) thì câu đó để cho người, khách hỏi câu khác AI vẫn trả lời. Khiếu nại, huỷ đơn, cọc, mua sỉ… vẫn chờ nhân viên xong mới tiếp.
 - Mục 🤖 AI trực Page tách rõ 2 nút: **Bật AI trả lời khách** và **Chỉ chạy thử, không gửi**.
+
+## v1.3.150 – AI tự gắn đúng 3 loại thẻ
+Ở Page đang bật **AI trả lời khách**, AI chỉ gắn 3 loại thẻ, không dùng thẻ khác và không gỡ thẻ nào:
+- **Chưa chốt đơn:** khách muốn mua rõ ràng, hoặc cần người tự tay tư vấn.
+- **Đơn chưa lên Data:** đã chốt và đủ số điện thoại, địa chỉ, màu, số lượng.
+- **Tên MKT:** việc khó, gấp như khiếu nại, huỷ đơn, đổi trả, cọc, mua sỉ, đòi gặp người.
+
+Mở **🤖 AI trực Page → 🏷 Thẻ AI gắn**, nhập tên MKT rồi bấm **Lưu và kiểm tra** để xem mỗi Page đang dùng thẻ nào. Page có nhiều tên thì chọn 1 thẻ. Chạy thử thì AI chỉ gợi ý thẻ, không gắn.

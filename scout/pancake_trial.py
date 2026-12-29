@@ -1,6 +1,6 @@
 """AI trực Page: mỗi tin mới của khách, AI chọn để bot / tự trả lời / cần người.
 
-- Page chạy thử: CHỈ GHI LẠI. Page nằm trong "auto" (chủ bật từng Page, mặc định trống): câu "tự trả lời" được gửi thật cho khách. Không bao giờ gắn thẻ.
+- Page chạy thử: CHỈ GHI LẠI. Page nằm trong "auto" (chủ bật từng Page, mặc định trống): câu "tự trả lời" được gửi thật cho khách, và gắn thật 3 loại thẻ ở pancake_tags.
 - Trước khi gửi thật luôn đọc lại đoạn chat (_block + _auto); nghi ngờ gì thì giữ lại cho người. Mỗi lượt gửi đúng 1 lần, lỗi không gửi lại.
 
 - Chờ SETTLE_S giây sau tin cuối của khách để Botcake trả lời và khách nhắn hết ý, rồi mới hỏi AI (Claude Haiku) đúng 1 lần cho lượt đó.
@@ -16,7 +16,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import claude, pancake as pk, pancake_chat as pc, pancake_learn as pl, pancake_products as pp
+from . import claude, pancake as pk, pancake_chat as pc, pancake_learn as pl, pancake_products as pp, pancake_tags as tg
 from .paths import data_dir
 from .util import fmt_vn, now_vn
 
@@ -151,7 +151,7 @@ def judge(pid: str, cid: str) -> bool:
            "tag": (a["tag"] or {}).get("name", ""), "real": _real(real), "sec": round(time.time() - t0, 1), "usd": a["usd"] + usd, "mark": "",
            "staff": any(_who(x) == "Nhân viên" and at - x["at"] < STAFF_S for x in see),
            "order": bool(a["order"]) and not a["order"]["missing"], "sent": "", "hold": "",
-           "whole": a.get("whole", False), "pics": len(a.get("pics") or []), "pic_err": "", "lock": a.get("lock", True)}
+           "whole": a.get("whole", False), "pics": len(a.get("pics") or []), "pic_err": "", "kind": a.get("kind", ""), "tagged": False, "tag_err": "", "lock": a.get("lock", True)}
     with LOCK:
         d = data()
         SEEN[key] = at
@@ -162,6 +162,7 @@ def judge(pid: str, cid: str) -> bool:
         _save()
     if pid in data()["auto"]:
         _auto(row, a["text"], a.get("pics") or [])
+        _tag(row, a["tag"])
     return True
 
 
@@ -239,6 +240,33 @@ def _auto(row: dict, text: str, pics: list[dict]):
                 STATE["off"] = f"Gửi lỗi {MAX_FAIL} lần liền nên app đã tự tắt tự trả lời. Lỗi: {e}"
     with LOCK:
         row.update(sent=sent, hold=hold, pic_err="" if hold else err)
+        _save()
+
+
+def _tag(row: dict, tag: dict | None):
+    """Gắn thật thẻ AI chọn (chỉ thêm, không gỡ thẻ nào). Khách nhắn tiếp thì để lượt sau; nhân viên đang chat thì không đụng vào."""
+    if not row["kind"] or row["staff"] or "lượt sau" in row["hold"] or "Nhân viên vừa chat" in row["hold"]:
+        return
+    pid, cid, err, done = row["pid"], row["cid"], "", False
+    if not tag:
+        err = f"Page này chưa rõ thẻ \"{tg.KINDS[row['kind']]}\" là thẻ nào, xem mục Thẻ AI gắn"
+    else:
+        with LOCK:
+            if STOP.is_set() or pid not in data()["auto"]:
+                return
+            STATE["busy"] += 1
+        try:
+            if tag["id"] not in pc._conv(pid, cid)["tags"]:
+                pc.set_tag(pid, cid, tag["id"], True)
+            done = tag["id"] in pc._conv(pid, cid)["tags"]
+            err = "" if done else "Pancake nhận lệnh nhưng thẻ chưa hiện trên khách"
+        except pk.PancakeError as e:
+            err = str(e).replace(pc.UNSURE, "Mất kết nối lúc gắn thẻ")
+        finally:
+            with LOCK:
+                STATE["busy"] -= 1
+    with LOCK:
+        row.update(tagged=done, tag_err=err)
         _save()
 
 
@@ -469,7 +497,7 @@ def public(body: dict) -> dict:
                            "sent": sum(bool(r.get("sent")) for r in rows), "order": sum(bool(r.get("order")) for r in rows), "need": sum(map(_need, rows))},
                 "vnd": round(d["usd"] * VND), "today": round(d["days"].get(f"{now_vn():%Y-%m-%d}", 0) * VND), "each": round(d["usd"] * VND / d["turns"]) if d["turns"] else 0,
                 "sec": secs[len(secs) // 2] if secs else 0, "total": len(show),
-                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold", "whole", "pics", "pic_err")} for r in show[:150]]}
+                "rows": [{k: r.get(k, "") for k in ("id", "pid", "cid", "page", "at", "act", "chat", "text", "why", "warn", "tag", "real", "sec", "staff", "mark", "order", "sent", "hold", "whole", "pics", "pic_err", "kind", "tagged", "tag_err")} for r in show[:150]]}
 
 
 def api(act: str, body: dict) -> dict:
@@ -477,6 +505,8 @@ def api(act: str, body: dict) -> dict:
         return start(body)
     if act == "stop":
         return stop()
+    if act == "tags":
+        return tg.settings(body)
     if act == "auto":
         return auto(body)
     if act == "mark":

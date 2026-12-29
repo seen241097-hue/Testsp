@@ -102,8 +102,7 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   v1.3.142: AI phase resumes from `pancake_hoc_do.json`; Gemini 429/5xx/timeout falls through to the next model (`LLM._gemini`), slow batches are split.
   Trial (v1.3.143, `scout/pancake_trial.py`, `/api/pancake/chat_trial_*`): per new customer turn the AI picks bot/reply/human and only LOGS it (never sends or tags),
   compares with the real staff reply, daily money cap, resumes on app start. `scout/claude.py` = Haiku client (key from Settings) used by trial, learning and drafts.
-  Auto reply (v1.3.147, `pancake_trial.auto/_auto/_block`, `/api/pancake/chat_trial_auto`, switching on is owner-only): pages in `data()["auto"]` really send the AI's "reply" turns (never tags,
-  never orders). Default empty; no implicit "all Pages"; Stop / a new trial start clears it. Before each send the thread is re-read; held for people when: newer customer message, staff chatted < 2 h,
+  Auto reply (v1.3.147, `pancake_trial.auto/_auto/_block`, `/api/pancake/chat_trial_auto`, switching on is owner-only): pages in `data()["auto"]` really send the AI's "reply" turns (never creates orders). Default empty; no implicit "all Pages"; Stop / a new trial start clears it. Before each send the thread is re-read; held for people when: newer customer message, staff chatted < 2 h,
   earlier "human" turn still open, odd price, link/brackets, 15 AI messages/24 h. One send per turn, never retried; 3 failures in a row switch it off. AI's own messages show under the token owner's
   name, so they are recognised by hash (`mine`). Real text send confirmed live 28/12/2026; no alert (Telegram/sound) for "Cần người xem" yet.
   v1.3.148: switching auto on / reopening the app looks back `BACK_S` = 30 min, only at customers still waiting (owner twice wrote seconds before pressing the button); 10 parallel workers
@@ -111,6 +110,9 @@ app window, packaged with PyInstaller as `MKT-TALLC.exe`. Data lives in `%APPDAT
   v1.3.149: triage JSON has `quick` (send that quick reply verbatim + its photos) and `photos` (AI text + photos of that quick reply), `lock` (human turn blocks the customer until staff acts).
   Photos on pancake.vn: `pages/{p}/contents/facebook?is_reusable=true&async=false` JSON `content_ids`/`urls` → `fb_ids`; then 1 photo = form `content_id/attachment_id/content_url/width/height`,
   ≥ 2 = JSON `content_ids/attachment_ids/content_urls/dimensions`. Text is sent first, photos in a second call with empty `message`. Format comes from an open-source client; photo send not yet confirmed live.
+  Tags (v1.3.150, `scout/pancake_tags.py`, owner's rule 29/12/2026): the AI may use only 3 kinds – `chot` (Chưa chốt đơn: clear wish to buy / needs a person to advise), `don` (Đơn chưa lên Data:
+  closed + phone, address, colour, qty complete), `mkt` (person tag: hard/urgent). Real tagging only on auto pages (`pancake_trial._tag`), add only, never remove. People names are typed in the app
+  (`pancake_the.json`), never in this repo; several matches on a Page → the user picks, never guess. Tag write not yet confirmed live.
   Sharing (v1.3.141, `scout/pancake_share.py`): owner pushes the playbook + pairs (zlib/base64 chunks) to hidden tabs `_CACH_CHAT` then `_CACH_CHAT_TT` (sha256) of the
   team Google Sheet; other machines pull on Chat Pancake use (10 min). Never put keys there.
   Page groups: `pancake_nhom_page.json`. Send/tag not yet confirmed on real data. Bank-account replies are never given to the AI. CSS classes there use the `pc*` prefix (short names clash with global styles).

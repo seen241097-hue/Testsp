@@ -80,11 +80,11 @@ class TestTrial(Base):
         pc._conv("P1", "c1")["last_cus"] = time.time() - 40
         self.tick()
         self.assertEqual(len(self.asked), 1)                                                     # khách vừa nhắn, chờ thêm
-        self.out = {"action": "reply", "why": "khách chốt", "reply": "Dạ chị cho em địa chỉ ạ", "tag": "vip"}
+        self.out = {"action": "reply", "why": "khách chốt", "reply": "Dạ chị cho em địa chỉ ạ", "tag": "chot"}
         with mock.patch.object(pt, "SETTLE_S", 0):
             r = self.tick()
         x = r["rows"][0]
-        self.assertEqual((x["act"], x["text"], x["tag"], x["staff"], r["turns"]), ("reply", "Dạ chị cho em địa chỉ ạ", "VIP", True, 2))
+        self.assertEqual((x["act"], x["text"], x["tag"], x["staff"], r["turns"]), ("reply", "Dạ chị cho em địa chỉ ạ", "", True, 2))
         self.assertNotIn("0988", pt._file().read_text(encoding="utf-8"))
         self.assertEqual([len(pt.public({"kind": k})["rows"]) for k in ("reply", "bot", "human", "todo")], [1, 1, 0, 2])
         pt.mark(x["id"], "ok")
@@ -252,6 +252,37 @@ class TestTrial(Base):
         x = self.turn("giá TDC01", reply="Dạ ạ", quick="TDC01")
         self.assertEqual((len(self.api.posts), bool(x["sent"]), "ảnh hỏng" in x["pic_err"]), (1, True, True))       # nguyên câu vẫn gửi, báo thiếu ảnh
         self.assertEqual(len(pt.public({"kind": "need"})["rows"]), 2)
+
+    def test_tags(self):
+        self.api.tags["P1"] = [{"id": 1, "text": "Chưa chốt đơn"}, {"id": 4, "text": "ĐơnchưalênData"}, {"id": 5, "text": "Báo hủy"}, {"id": 6, "text": "Page Tí"}, {"id": 7, "text": "Tèo"}]
+        pc.META.clear()
+        c = pc._conv("P1", "c1")
+        c["tags"] = []
+        full = {"phone": "0912345678", "address": "xã A, huyện B, tỉnh C", "address_ok": True, "color": "đen", "qty": "1"}
+        tags = lambda: [p[3].get("tag_id") for p in self.api.posts if p[2] == "toggle_tag"]  # noqa: E731
+        pt.SEEN["P1", "c1"] = time.time() - 52
+        x = self.turn("lấy 1 túi", reply="Dạ ạ", tag="chot")
+        self.assertEqual((x["tag"], x["tagged"], self.api.posts), ("Chưa chốt đơn", False, []))                     # chạy thử: chỉ gợi ý
+        pt.data()["auto"] = ["P1"]
+        x = self.turn("lấy 1 túi", reply="Dạ ạ", tag="don")                                                        # chưa đủ thông tin thì chưa phải đơn
+        self.assertEqual((x["tag"], x["tagged"], x["tag_err"], tags()), ("Chưa chốt đơn", True, "", ["1"]))
+        self.assertEqual(self.turn("đen nhé", reply="Dạ ok ạ", tag="chot")["tag"], "")                              # có rồi thì thôi
+        x = self.turn("0912345678 xã A huyện B tỉnh C", reply="Dạ em lên đơn ạ", tag="don", order=full)
+        self.assertEqual((x["tag"], x["tagged"], x["order"], tags()), ("ĐơnchưalênData", True, True, ["1", "4"]))
+        c["tags"] = ["4"]
+        self.assertEqual(self.turn("shop ơi", reply="Dạ em đây ạ", tag="chot")["tag"], "")                          # đã có đơn, không gắn lại Chưa chốt đơn
+        # việc khó → tên MKT; chưa rõ thẻ nào thì báo, không gắn bừa
+        x = self.turn("tôi muốn khiếu nại", action="human", lock=True, tag="Báo hủy")
+        self.assertEqual((x["tagged"], "Tên MKT" in x["tag_err"], len(tags())), (False, True, 2))
+        r = pc.api("chat_trial_tags", {"names": "tí, Tèo", "pages": ["P1"]})["pages"][0]
+        self.assertEqual((r["chot"], r["don"], r["mkt"]), ("Chưa chốt đơn", "ĐơnchưalênData", ""))                  # 2 người thì phải chọn
+        self.assertEqual(pc.api("chat_trial_tags", {"mkt": {"P1": "Page Tí"}, "pages": ["P1"]})["pages"][0]["mkt"], "Page Tí")
+        self.assertEqual(self.turn("sao chưa xử lý", action="human", lock=True)["tag"], "Page Tí")
+        self.assertEqual(tags()[-1], "6")
+        self.assertEqual(pc.api("chat_trial_tags", {"mkt": {"P1": ""}, "names": "tí", "pages": ["P1"]})["pages"][0]["mkt"], "Page Tí")
+        self.assertNotIn("Báo hủy", self.asked[-1]["messages"][0]["content"].split("ĐOẠN CHAT")[0])
+        c["tags"] = []
+        self.assertEqual(self.turn("có màu gì", action="human", lock=False)["tag"], "Chưa chốt đơn")                # cần người tư vấn
 
     def test_missing_info_does_not_lock_customer(self):
         pt.data()["auto"] = ["P1"]

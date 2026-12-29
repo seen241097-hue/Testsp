@@ -189,13 +189,13 @@ class TestChat(Base):
         self.load()
         box = {}
         seen = self.ai(lambda _: box["r"])
-        box["r"] = {"reply": "Dạ túi 259k, 2 túi 518k ạ", "tag": "vip", "order": {"phone": "0911111111", "address": "Hà Nội", "address_ok": False, "color": "đen", "qty": 2}}
+        box["r"] = {"reply": "Dạ túi 259k, 2 túi 518k ạ", "tag": "chot", "order": {"phone": "0911111111", "address": "Hà Nội", "address_ok": False, "color": "đen", "qty": 2}}
         d = pc.draft("P1", "c1")
-        self.assertEqual((d["text"], d["handoff"], d["warn"], d["tag"]["name"]), ("Dạ túi 259k, 2 túi 518k ạ", "", "", "VIP"))
+        self.assertEqual((d["text"], d["handoff"], d["warn"], d["tag"]), ("Dạ túi 259k, 2 túi 518k ạ", "", "", None))
         self.assertEqual(d["order"]["missing"], ["số điện thoại", "địa chỉ đủ xã, huyện, tỉnh"])         # số AI tự bịa, khách chưa nhắn → không nhận
-        box["r"] = {"reply": "Dạ túi 199k ạ", "tag": "Chưa chốt đơn"}
+        box["r"] = {"reply": "Dạ túi 199k ạ", "tag": "vip"}
         d = pc.draft("P1", "c1")
-        self.assertEqual((d["tag"], "199k" in d["warn"]), (None, True))                          # thẻ đang có rồi; giá lạ → nhắc
+        self.assertEqual((d["tag"], "199k" in d["warn"]), (None, True))                          # thẻ ngoài quy định; giá lạ → nhắc
         box["r"] = {"reply": "x", "handoff": "khách muốn huỷ đơn"}
         self.assertEqual((pc.draft("P1", "c1")["text"], pc.draft("P1", "c1")["handoff"]), ("", "khách muốn huỷ đơn"))
         box["r"] = {"reply": "Anh chuyển khoản vào STK 123 ạ"}
